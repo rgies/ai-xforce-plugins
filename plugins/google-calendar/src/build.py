@@ -1,7 +1,7 @@
 """Erzeugt plugins/google-calendar/plugin.json (Code-Knoten sind hier lesbarer als im JSON). Danach: node tools/build.mjs"""
 import json, os
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '1.0.1'
+VERSION = '1.0.2'
 PG = {'postgres': {'id': '{{CREDENTIAL:Portal PostgreSQL}}', 'name': 'Postgres account'}}
 SA = {'googleApi': {'id': '{{PLUGIN_CREDENTIAL:Service Account}}', 'name': 'Google Calendar Service Account'}}
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
@@ -190,23 +190,30 @@ const when = v => v ? new Date(v).toLocaleString('de-DE', { timeZone: 'Europe/Be
 const ready = acc?.keyStatus === 'ok';
 const tone = a => a === 'write' ? 'ok' : a === 'read' ? 'warn' : 'error';
 const notice = $('Plan Request').isExecuted && $('Plan Request').first().json.route !== 'describe' ? null : null;
+const DOC = 'https://github.com/rgies/ai-xforce-plugins/blob/main/plugins/google-calendar/README.md';
+const linked = new Set(links.map(l => Number(l.memberId)));
+const open = agents.filter(p => !linked.has(Number(p.memberId)));
 const sections = [
-  { type: 'status', id: 'account', title: 'Dienstkonto', text: ready ? 'Diese Adresse trägt man in Google unter „Für bestimmte Personen oder Gruppen freigeben“ ein.' : 'Noch kein gültiger Schlüssel. Ohne Schlüssel liefern die Werkzeuge keine Daten.',
+  { type: 'status', id: 'account', title: 'Dienstkonto', text: ready ? 'Diese Adresse in Google bei jedem Kalender eintragen, den ein KI-Mitarbeiter nutzen soll (Schritt 2).' : 'Noch kein gültiger Schlüssel. Ohne Schlüssel liefern die Werkzeuge keine Daten.',
+    links: [{ label: 'Anleitung', url: DOC }],
     items: [ { label: 'Schlüssel', value: !acc ? 'nicht hochgeladen' : acc.keyStatus === 'ok' ? 'gültig' : (acc.message || 'abgelehnt'), tone: !acc ? 'neutral' : acc.keyStatus === 'ok' ? 'ok' : 'error' },
       ...(acc?.email ? [{ label: 'Adresse zum Freigeben', value: acc.email, copy: true }] : []),
       ...(acc?.projectId ? [{ label: 'Google-Cloud-Projekt', value: acc.projectId }] : []),
       { label: 'Letzter Test', value: when(acc?.checkedAt) } ] },
-  { type: 'form', id: 'key', title: ready ? 'Schlüssel ersetzen' : 'Schlüssel hochladen',
-    text: 'Google Cloud Console: Calendar API aktivieren, Dienstkonto anlegen (ohne Rollen), unter „Schlüssel“ einen JSON-Schlüssel erzeugen. Er wird bei Google geprüft und nur als n8n-Zugang gespeichert.',
+  { type: 'form', id: 'key', title: ready ? 'Schritt 1 · Schlüssel ersetzen' : 'Schritt 1 · Schlüssel hochladen (einmalig)',
+    text: '1. Google Cloud Console: Projekt wählen oder anlegen.\n2. Google Calendar API aktivieren.\n3. Dienstkonto anlegen (Rollen überspringen).\n4. Dienstkonto öffnen → Schlüssel → Schlüssel hinzufügen → JSON.\n5. Datei hier hochladen, danach lokal löschen. Sie wird bei Google geprüft und nur als n8n-Zugang gespeichert.',
+    links: [{ label: 'Calendar API aktivieren', url: 'https://console.cloud.google.com/apis/library/calendar-json.googleapis.com' }, { label: 'Dienstkonto anlegen', url: 'https://console.cloud.google.com/iam-admin/serviceaccounts/create' }],
     fields: [{ name: 'key', label: 'JSON-Schlüsseldatei', type: 'file', accept: '.json,application/json', maxBytes: 8192, required: true }], submit: { label: 'Prüfen und speichern', action: 'key-upload' } },
+  ...(ready ? [{ type: 'form', id: 'link', title: 'Schritt 2 · Kalender freigeben und zuordnen',
+    text: '1. Google Kalender → Einstellungen → den Kalender wählen → „Für bestimmte Personen oder Gruppen freigeben“.\n2. Die Adresse des Dienstkontos eintragen (oben kopieren), Berechtigung „Änderungen an Terminen vornehmen“ (nur Lesen: „Alle Termindetails anzeigen“).\n3. Hier KI-Mitarbeiter und Kalender-ID wählen. Beim Hauptkalender ist die ID die Adresse des Google-Kontos; sonst steht sie unter „Kalender integrieren“.\nEine vorhandene Zuordnung wird ersetzt. Google braucht manchmal eine Minute, bis die Freigabe wirkt.',
+    links: [{ label: 'Google-Kalender-Einstellungen', url: 'https://calendar.google.com/calendar/u/0/r/settings' }],
+    fields: [{ name: 'memberId', label: 'KI-Mitarbeiter', type: 'select', required: true, options: agents.map(p => ({ value: String(p.memberId), label: p.name })), ...(open.length === 1 ? { default: String(open[0].memberId) } : {}) },
+             { name: 'calendarId', label: 'Kalender-ID', type: 'text', placeholder: 'name@gmail.com', required: true }], submit: { label: 'Zuordnen und testen', action: 'link-set' } }] : []),
   { type: 'rows', id: 'links', title: 'Kalender der KI-Mitarbeiter',
-    text: 'Welchen Kalender ein KI-Mitarbeiter nutzt. In Google für die Dienstkonto-Adresse freigeben: „Änderungen an Terminen vornehmen“ für Lesen und Schreiben, „Alle Termindetails anzeigen“ nur zum Lesen.',
+    text: 'Schritt 3: In der Personalakte des KI-Mitarbeiters unter Fähigkeiten „Google Calendar Read“ und „Google Calendar Write“ freigeben.',
     columns: [{ key: 'agent', label: 'KI-Mitarbeiter' }, { key: 'calendar', label: 'Kalender-ID' }, { key: 'checked', label: 'Geprüft' }],
     rows: links.sort((a, b) => name(a.memberId).localeCompare(name(b.memberId))).map(l => ({ id: String(l.id), cells: { agent: name(l.memberId), calendar: l.calendarId, checked: when(l.checkedAt) }, tone: tone(l.access), status: l.message || '–' })),
     actions: [{ label: 'Testen', action: 'link-test' }, { label: 'Entfernen', action: 'link-remove', danger: true }] },
-  ...(ready ? [{ type: 'form', id: 'link', title: 'Kalender zuordnen', text: 'Hauptkalender: die Gmail-Adresse. Sonst die Kalender-ID aus den Kalendereinstellungen. Eine vorhandene Zuordnung wird ersetzt.',
-    fields: [{ name: 'memberId', label: 'KI-Mitarbeiter', type: 'select', required: true, options: agents.map(p => ({ value: String(p.memberId), label: p.name })) },
-             { name: 'calendarId', label: 'Kalender-ID', type: 'text', placeholder: 'name@gmail.com', required: true }], submit: { label: 'Zuordnen und testen', action: 'link-set' } }] : []),
 ];
 const status = !ready ? { label: acc ? 'Schlüssel ungültig' : 'Einrichtung offen', tone: acc ? 'error' : 'warn' } : links.some(l => l.access === 'none') ? { label: 'Prüfen', tone: 'warn' } : { label: 'Bereit', tone: 'ok' };
 const msg = $('Action Message').isExecuted ? $('Action Message').first().json.message : undefined;
