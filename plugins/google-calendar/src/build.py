@@ -1,7 +1,7 @@
 """Erzeugt plugins/google-calendar/plugin.json (Code-Knoten sind hier lesbarer als im JSON). Danach: node tools/build.mjs"""
 import json, os
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 PG = {'postgres': {'id': '{{CREDENTIAL:Portal PostgreSQL}}', 'name': 'Postgres account'}}
 SA = {'googleApi': {'id': '{{PLUGIN_CREDENTIAL:Service Account}}', 'name': 'Google Calendar Service Account'}}
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
@@ -13,12 +13,13 @@ def table(name, ref, p): return {'name': name, 'type': 'n8n-nodes-base.dataTable
 def iff(name, expr, p):
     return {'name': name, 'type': 'n8n-nodes-base.if', 'typeVersion': 2.2, 'position': p, 'parameters': {'conditions': {'options': {'caseSensitive': True, 'leftValue': '', 'typeValidation': 'strict', 'version': 2},
             'conditions': [{'leftValue': expr, 'rightValue': True, 'operator': {'type': 'boolean', 'operation': 'true', 'singleValue': True}}], 'combinator': 'and'}, 'options': {}}}
-def google(name, p):
-    # Google Calendar API mit dem Dienstkonto; Methode, URL und Körper kommen aus dem Item, Antworten nie als Fehler.
-    return {'name': name, 'type': 'n8n-nodes-base.httpRequest', 'typeVersion': 4.4, 'position': p, 'onError': 'continueRegularOutput', 'credentials': SA,
-            'parameters': {'method': '={{ $json.method }}', 'url': '={{ $json.url }}', 'authentication': 'predefinedCredentialType', 'nodeCredentialType': 'googleApi',
-                           'sendBody': '={{ $json.body !== undefined }}', 'specifyBody': 'json', 'jsonBody': '={{ JSON.stringify($json.body ?? {}) }}',
-                           'options': {'timeout': 20000, 'response': {'response': {'fullResponse': True, 'neverError': True}}}}}
+def google(name, p, post=False):
+    # Google Calendar API mit dem Dienstkonto; URL (und bei POST der Körper) kommen aus dem Item, Antworten nie als Fehler.
+    # sendBody ist fest: n8n wertet dort keinen Ausdruck aus (sonst geht ein POST ohne Inhalt hinaus).
+    prm = {'method': 'POST' if post else 'GET', 'url': '={{ $json.url }}', 'authentication': 'predefinedCredentialType', 'nodeCredentialType': 'googleApi',
+           'options': {'timeout': 20000, 'response': {'response': {'fullResponse': True, 'neverError': True}}}}
+    if post: prm.update({'sendBody': True, 'specifyBody': 'json', 'jsonBody': '={{ JSON.stringify($json.body) }}'})
+    return {'name': name, 'type': 'n8n-nodes-base.httpRequest', 'typeVersion': 4.4, 'position': p, 'onError': 'continueRegularOutput', 'credentials': SA, 'parameters': prm}
 def n8napi(name, p):
     return {'name': name, 'type': 'n8n-nodes-base.httpRequest', 'typeVersion': 4.4, 'position': p, 'onError': 'continueRegularOutput', 'credentials': N8N,
             'parameters': {'method': '={{ $json.method }}', 'url': '={{ $json.url }}', 'authentication': 'predefinedCredentialType', 'nodeCredentialType': 'n8nApi',
@@ -104,12 +105,16 @@ tool_nodes.append(pg('Read Receipt', "SELECT sender_class FROM public.ai_xforce_
     "={{ [ String($json.channel ?? ''), String($json.memberId ?? 0), String($json.sender ?? '') ] }}", [1100, 0]))
 tool_nodes.append(code('Prepare Call', prepare_tool, [1320, 0]))
 tool_nodes.append(iff('Call Google?', '={{ $json.ok === true }}', [1540, 0]))
-tool_nodes.append(google('Google Calendar API', [1760, -100]))
-tool_nodes.append(code('Format Result', format_tool, [1980, -100]))
+tool_nodes.append(iff('Write?', "={{ $json.op === 'write' }}", [1760, -100]))
+tool_nodes.append(google('Google Write', [1980, -200], post=True))
+tool_nodes.append(google('Google Read', [1980, 0]))
+tool_nodes.append(code('Format Result', format_tool, [2200, -100]))
 for a, b in [('Start', 'Resolve MCP Context'), ('Resolve MCP Context', 'Read Personnel'), ('Read Personnel', 'Read Links'), ('Read Links', 'Plan Call'), ('Plan Call', 'Read Receipt'),
-             ('Read Receipt', 'Prepare Call'), ('Prepare Call', 'Call Google?'), ('Google Calendar API', 'Format Result')]: link(tc, a, b)
-tool_nodes.append(code('Refused', 'return [{ json: { ok: false, error: $json.error } }];', [1760, 100]))
-link(tc, 'Call Google?', 'Google Calendar API', 'Refused')
+             ('Read Receipt', 'Prepare Call'), ('Prepare Call', 'Call Google?')]: link(tc, a, b)
+tool_nodes.append(code('Refused', 'return [{ json: { ok: false, error: $json.error } }];', [1760, 200]))
+link(tc, 'Call Google?', 'Write?', 'Refused')
+link(tc, 'Write?', 'Google Write', 'Google Read')
+link(tc, 'Google Write', 'Format Result'); link(tc, 'Google Read', 'Format Result')
 tool_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -420], 'parameters': {'width': 820, 'height': 340, 'content':
   "## 📅 Google Calendar\n**Funktion:** Ziel der Werkzeuge `Google_Calendar_Read` und `Google_Calendar_Write` (Plugin google-calendar), Aufruf nur über das Autonomy Gate.\n\n**Kalender:** der dem aufrufenden KI-Mitarbeiter zugeordnete (Tabelle *Google Calendar Links*). Zugang über das Dienstkonto *Google Calendar Service Account*.\n\n**Sichtbarkeit:** Läufe aus E-Mails ohne internen Absender sehen nur belegte Zeiten; sonst Titel, Ort und Zeit. Beschreibung und Teilnehmer nie.\n\n**Eintragen:** nur mit Google-Freigabe *Änderungen an Terminen vornehmen*, ohne Gäste, `sendUpdates=none`; in Läufen aus externen E-Mails verlangt das Gate eine Freigabe."}})
 tool_wf = {'name': '📅 Google Calendar', 'description': 'Liest und schreibt den zugeordneten Google Kalender eines KI-Mitarbeiters (Plugin google-calendar).', 'nodes': tool_nodes, 'connections': tc,
@@ -168,8 +173,10 @@ const role = r.statusCode === 200 ? r.body?.accessRole : null;
 const access = role === 'owner' || role === 'writer' ? 'write' : role === 'reader' || role === 'freeBusyReader' ? 'read' : 'none';
 const message = access === 'write' ? 'Lesen und Schreiben' : access === 'read' ? (role === 'freeBusyReader' ? 'Nur frei/belegt' : 'Nur Lesen')
   : ins.statusCode === 404 || r.statusCode === 404 ? 'Nicht freigegeben' : (r.statusCode ?? ins.statusCode) ? 'Nicht erreichbar (HTTP ' + (r.statusCode ?? ins.statusCode) + ')' : 'Google nicht erreichbar';
+const why = x => String(x?.body?.error?.message ?? '').slice(0, 160);
+const detail = access === 'none' && (why(ins) || why(r)) ? message + ' – Google: ' + (why(ins) || why(r)) + ' (HTTP ' + (ins.statusCode ?? '?') + '/' + (r.statusCode ?? '?') + ')' : message;
 const existing = $('Read Links').all().map(x => x.json).find(l => l && Number(l.memberId) === t.memberId);
-return [{ json: { rowId: existing?.id ?? null, row: { memberId: t.memberId, calendarId: t.calendarId, access, timeZone: String(r.body?.timeZone ?? '').slice(0, 60), checkedAt: new Date().toISOString(), message } } }];
+return [{ json: { rowId: existing?.id ?? null, row: { memberId: t.memberId, calendarId: t.calendarId, access, timeZone: String(r.body?.timeZone ?? '').slice(0, 60), checkedAt: new Date().toISOString(), message: detail.slice(0, 280) } } }];
 """
 describe = r"""
 // Seite aus drei Bausteinen (Statusliste, Formular, Zeilenliste); das Portal rendert sie generisch.
@@ -230,7 +237,7 @@ api_nodes.append({'name': 'Write Account', 'type': 'n8n-nodes-base.dataTable', '
         {'id': c, 'displayName': c, 'required': False, 'defaultMatch': False, 'display': True, 'type': t, 'canBeUsedToMatch': True} for c, t in [('email', 'string'), ('projectId', 'string'), ('keyStatus', 'string'), ('checkedAt', 'dateTime'), ('message', 'string')]]}, 'options': {}}})
 api_nodes.append(code('Key Failed', "return [{ json: { status: $('Check Key Saved').first().json.status, body: { version: 1, error: $('Check Key Saved').first().json.error } } }];", [1980, -200]))
 # Zuordnung testen und schreiben
-api_nodes.append(google('Insert Into List', [1320, 0]))
+api_nodes.append(google('Insert Into List', [1320, 0], post=True))
 api_nodes.append(code('Plan Role', """const t = $('Plan Request').first().json;
 return [{ json: { method: 'GET', url: '""" + API + """/users/me/calendarList/' + encodeURIComponent(t.calendarId) + '?fields=accessRole,timeZone' } }];""", [1540, 0]))
 api_nodes.append(google('Read Role', [1760, 0]))

@@ -71,3 +71,14 @@ test("Seite: Upload prüft den Schlüssel; Zuordnung erst mit gültigem Schlüss
   assert.equal(req({ action: "link-set", values: { memberId: "3", calendarId: "robert@example.com" } }, ready).route, "test");
   assert.equal(req({ action: "link-set", values: { memberId: "9", calendarId: "robert@example.com" } }, ready).status, 400);
 });
+
+test("HTTP-Knoten: POST mit festem Körper, GET ohne (n8n wertet sendBody nicht als Ausdruck aus)", () => {
+  const http = p.workflows.flatMap((w) => w.workflow.nodes).filter((n) => n.type === "n8n-nodes-base.httpRequest" && n.parameters.nodeCredentialType === "googleApi");
+  assert.ok(http.length >= 5);
+  for (const n of http) {
+    assert.ok(["GET", "POST"].includes(n.parameters.method), n.name);
+    if (n.parameters.method === "POST") assert.equal(n.parameters.sendBody, true, n.name);
+    else assert.equal(n.parameters.sendBody, undefined, n.name);
+  }
+  assert.deepEqual(http.filter((n) => n.parameters.method === "POST").map((n) => n.name).sort(), ["Google Write", "Insert Into List"]);
+});

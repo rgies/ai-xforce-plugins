@@ -2,7 +2,7 @@
  "format": 1,
  "id": "google-calendar",
  "name": "Google Kalender",
- "version": "1.0.0",
+ "version": "1.0.1",
  "pluginApi": 1,
  "description": "Termine im Google Kalender lesen und eintragen über ein Google-Dienstkonto. Werkzeuge Google Calendar Read und Write; Zuordnung je KI-Mitarbeiter.",
  "requires": [
@@ -295,12 +295,44 @@
       }
      },
      {
-      "name": "Google Calendar API",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.4,
+      "name": "Write?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
       "position": [
        1760,
        -100
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.op === 'write' }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Google Write",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       1980,
+       -200
       ],
       "onError": "continueRegularOutput",
       "credentials": {
@@ -310,13 +342,44 @@
        }
       },
       "parameters": {
-       "method": "={{ $json.method }}",
+       "method": "POST",
        "url": "={{ $json.url }}",
        "authentication": "predefinedCredentialType",
        "nodeCredentialType": "googleApi",
-       "sendBody": "={{ $json.body !== undefined }}",
+       "options": {
+        "timeout": 20000,
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       },
+       "sendBody": true,
        "specifyBody": "json",
-       "jsonBody": "={{ JSON.stringify($json.body ?? {}) }}",
+       "jsonBody": "={{ JSON.stringify($json.body) }}"
+      }
+     },
+     {
+      "name": "Google Read",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       1980,
+       0
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "googleApi": {
+        "id": "{{PLUGIN_CREDENTIAL:Service Account}}",
+        "name": "Google Calendar Service Account"
+       }
+      },
+      "parameters": {
+       "method": "GET",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "googleApi",
        "options": {
         "timeout": 20000,
         "response": {
@@ -333,7 +396,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-       1980,
+       2200,
        -100
       ],
       "parameters": {
@@ -347,7 +410,7 @@
       "typeVersion": 2,
       "position": [
        1760,
-       100
+       200
       ],
       "parameters": {
        "mode": "runOnceForAllItems",
@@ -447,7 +510,43 @@
        ]
       ]
      },
-     "Google Calendar API": {
+     "Call Google?": {
+      "main": [
+       [
+        {
+         "node": "Write?",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Refused",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Write?": {
+      "main": [
+       [
+        {
+         "node": "Google Write",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Google Read",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Google Write": {
       "main": [
        [
         {
@@ -458,18 +557,11 @@
        ]
       ]
      },
-     "Call Google?": {
+     "Google Read": {
       "main": [
        [
         {
-         "node": "Google Calendar API",
-         "type": "main",
-         "index": 0
-        }
-       ],
-       [
-        {
-         "node": "Refused",
+         "node": "Format Result",
          "type": "main",
          "index": 0
         }
@@ -813,13 +905,10 @@
        }
       },
       "parameters": {
-       "method": "={{ $json.method }}",
+       "method": "GET",
        "url": "={{ $json.url }}",
        "authentication": "predefinedCredentialType",
        "nodeCredentialType": "googleApi",
-       "sendBody": "={{ $json.body !== undefined }}",
-       "specifyBody": "json",
-       "jsonBody": "={{ JSON.stringify($json.body ?? {}) }}",
        "options": {
         "timeout": 20000,
         "response": {
@@ -976,13 +1065,10 @@
        }
       },
       "parameters": {
-       "method": "={{ $json.method }}",
+       "method": "POST",
        "url": "={{ $json.url }}",
        "authentication": "predefinedCredentialType",
        "nodeCredentialType": "googleApi",
-       "sendBody": "={{ $json.body !== undefined }}",
-       "specifyBody": "json",
-       "jsonBody": "={{ JSON.stringify($json.body ?? {}) }}",
        "options": {
         "timeout": 20000,
         "response": {
@@ -991,7 +1077,10 @@
           "neverError": true
          }
         }
-       }
+       },
+       "sendBody": true,
+       "specifyBody": "json",
+       "jsonBody": "={{ JSON.stringify($json.body) }}"
       }
      },
      {
@@ -1023,13 +1112,10 @@
        }
       },
       "parameters": {
-       "method": "={{ $json.method }}",
+       "method": "GET",
        "url": "={{ $json.url }}",
        "authentication": "predefinedCredentialType",
        "nodeCredentialType": "googleApi",
-       "sendBody": "={{ $json.body !== undefined }}",
-       "specifyBody": "json",
-       "jsonBody": "={{ JSON.stringify($json.body ?? {}) }}",
        "options": {
         "timeout": 20000,
         "response": {
@@ -1051,7 +1137,7 @@
       ],
       "parameters": {
        "mode": "runOnceForAllItems",
-       "jsCode": "const t = $('Plan Request').first().json, ins = $('Insert Into List').first().json, r = $input.first().json;\nconst role = r.statusCode === 200 ? r.body?.accessRole : null;\nconst access = role === 'owner' || role === 'writer' ? 'write' : role === 'reader' || role === 'freeBusyReader' ? 'read' : 'none';\nconst message = access === 'write' ? 'Lesen und Schreiben' : access === 'read' ? (role === 'freeBusyReader' ? 'Nur frei/belegt' : 'Nur Lesen')\n  : ins.statusCode === 404 || r.statusCode === 404 ? 'Nicht freigegeben' : (r.statusCode ?? ins.statusCode) ? 'Nicht erreichbar (HTTP ' + (r.statusCode ?? ins.statusCode) + ')' : 'Google nicht erreichbar';\nconst existing = $('Read Links').all().map(x => x.json).find(l => l && Number(l.memberId) === t.memberId);\nreturn [{ json: { rowId: existing?.id ?? null, row: { memberId: t.memberId, calendarId: t.calendarId, access, timeZone: String(r.body?.timeZone ?? '').slice(0, 60), checkedAt: new Date().toISOString(), message } } }];"
+       "jsCode": "const t = $('Plan Request').first().json, ins = $('Insert Into List').first().json, r = $input.first().json;\nconst role = r.statusCode === 200 ? r.body?.accessRole : null;\nconst access = role === 'owner' || role === 'writer' ? 'write' : role === 'reader' || role === 'freeBusyReader' ? 'read' : 'none';\nconst message = access === 'write' ? 'Lesen und Schreiben' : access === 'read' ? (role === 'freeBusyReader' ? 'Nur frei/belegt' : 'Nur Lesen')\n  : ins.statusCode === 404 || r.statusCode === 404 ? 'Nicht freigegeben' : (r.statusCode ?? ins.statusCode) ? 'Nicht erreichbar (HTTP ' + (r.statusCode ?? ins.statusCode) + ')' : 'Google nicht erreichbar';\nconst why = x => String(x?.body?.error?.message ?? '').slice(0, 160);\nconst detail = access === 'none' && (why(ins) || why(r)) ? message + ' – Google: ' + (why(ins) || why(r)) + ' (HTTP ' + (ins.statusCode ?? '?') + '/' + (r.statusCode ?? '?') + ')' : message;\nconst existing = $('Read Links').all().map(x => x.json).find(l => l && Number(l.memberId) === t.memberId);\nreturn [{ json: { rowId: existing?.id ?? null, row: { memberId: t.memberId, calendarId: t.calendarId, access, timeZone: String(r.body?.timeZone ?? '').slice(0, 60), checkedAt: new Date().toISOString(), message: detail.slice(0, 280) } } }];"
       }
      },
      {
