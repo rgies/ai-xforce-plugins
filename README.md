@@ -5,6 +5,7 @@ Geprüfter Katalog der Plugins für [AI-XForce](https://github.com/rgies/ai-xfor
 | Plugin | Stufe | Werkzeuge |
 |---|---|---|
 | [Google Kalender](plugins/google-calendar/README.md) | Offiziell | `Google_Calendar` |
+| [ICS-Kalender](plugins/ics-calendar/README.md) | Offiziell | `Ics_Calendar` |
 
 ## Aufbau
 - `plugins/<id>/plugin.json`: Quelle des Plugins (Paketformat 1, Plugin-Vertrag 2, siehe [Workforce-Integration](https://github.com/rgies/ai-xforce-community/blob/main/docs/workforce-integration.md#plugin-paket-format-1-plugin-vertrag-2)); optional `icon.png` (PNG, quadratisch, höchstens 128×128 Pixel und 12 KB).
