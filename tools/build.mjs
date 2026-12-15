@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Baut den Katalog: je plugins/<id>/plugin.json ein Paket in dist/ und einen Eintrag in catalog.json.
+// Baut und prüft den Katalog: je plugins/<id>/plugin.json ein Paket in dist/ und einen Eintrag in catalog.json.
 // Die Prüfsumme gilt der kanonischen Form JSON.stringify(JSON.parse(Paket)) (so prüft die Plugins API in n8n).
+// Die Prüfregeln entsprechen denen der Plugins API (Knoten „Plan Apply“) und gehen an einigen Stellen darüber hinaus (Prüfliste in README.md).
 // usage: node tools/build.mjs [--check]   (--check: nur prüfen, ob dist/ und catalog.json aktuell sind)
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync } from "node:fs";
@@ -8,32 +9,113 @@ import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
 const BASE = "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/";
+const PLUGIN_API = 2; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
 const meta = JSON.parse(readFileSync(join(root, "plugins.json"), "utf8"));
 const fail = (m) => { console.error("FEHLER: " + m); process.exit(1); };
-const ID = /^[a-z][a-z0-9-]{1,39}$/, VER = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/, TOOL = /^[A-Z][A-Za-z0-9]*(_[A-Z][A-Za-z0-9]*)+$/;
-const ALLOWED_CONFIG = ["CONFIG:n8n API Base URL", "CONFIG:Internal n8n URL", "CONFIG:Public n8n URL"];
-const check = process.argv.includes("--check");
-const entries = [];
-mkdirSync(join(root, "dist"), { recursive: true });
-for (const id of readdirSync(join(root, "plugins")).sort()) {
-  const p = JSON.parse(readFileSync(join(root, "plugins", id, "plugin.json"), "utf8"));
-  const m = meta.plugins[id] ?? fail(`${id}: Eintrag in plugins.json fehlt (Autor, Lizenz, Stufe).`);
-  if (p.format !== 1 || p.id !== id || !ID.test(id) || !VER.test(p.version) || p.pluginApi !== 1) fail(`${id}: Format, ID, Version oder Plugin-API ungültig.`);
-  const text = JSON.stringify(p);
+const ID = /^[a-z][a-z0-9-]{1,39}$/, VER = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/, TOOL = /^[A-Z][A-Za-z0-9]*(_[A-Z][A-Za-z0-9]*)*$/, KEY = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
+const PUBLIC = ["WORKFLOW:Autonomy Gate", "TABLE:Personnel", "CREDENTIAL:Portal Header Auth", "CREDENTIAL:n8n API", "CONFIG:n8n API Base URL", "CONFIG:Internal n8n URL", "CONFIG:Public n8n URL"];
+const LEGACY = ["CREDENTIAL:Portal PostgreSQL"]; // nur Plugin-Vertrag 1
+const RESERVED = ["mcpContextHeader", "xforce", "mode", "approvalId", "tool", "target", "effect", "args", "display"];
+const EFFECTS = ["read", "internal", "external"];
+const HEADER = "={{ $json.headers?.['x-xforce-context'] ?? '' }}";
+const TRIGGER = /\.(webhook|mcpTrigger|formTrigger|chatTrigger)$/i;
+const noTmpl = (s) => typeof s === "string" && !/\{\{|\}\}|`|\$\{/.test(s);
+const cmp = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
+const hash = (text) => createHash("sha256").update(JSON.stringify(JSON.parse(text))).digest("hex");
+
+/** Prüfliste je Plugin (siehe README.md); gibt die Fehler als Liste zurück. */
+export function validate(p, id) {
+  const err = [];
+  const need = (ok, m) => { if (!ok) err.push(m); };
+  need(p.format === 1 && p.id === id && ID.test(id) && VER.test(p.version) && Number.isInteger(p.pluginApi) && p.pluginApi >= 1 && p.pluginApi <= PLUGIN_API, "Format, ID, Version oder Plugin-API ungültig");
+  const tables = p.tables ?? [], creds = p.credentials ?? [], wfs = p.workflows ?? [], tools = p.tools ?? [], requires = p.requires ?? [];
+  for (const [list, what] of [[tables, "Tabellen"], [creds, "Zugänge"], [wfs, "Workflows"]]) need(list.every((x) => KEY.test(x?.key)) && new Set(list.map((x) => x.key)).size === list.length, what + ": Schlüssel ungültig oder doppelt");
+  need(tables.every((t) => t.columns?.every((c) => /^[A-Za-z][A-Za-z0-9_]{0,59}$/.test(c.name) && ["string", "number", "boolean", "date"].includes(c.type))), "Tabellenspalten ungültig");
+  // Kernbezüge nur aus der öffentlichen Kernschnittstelle und nur über requires.
+  const text = JSON.stringify({ wfs, tools });
   const used = [...new Set([...text.matchAll(/\{\{(TABLE|WORKFLOW|CREDENTIAL|CONFIG):([^{}]+)\}\}/g)].map((x) => x[1] + ":" + x[2]))];
-  const undeclared = used.filter((k) => !p.requires.includes(k));
-  if (undeclared.length) fail(`${id}: Kernbezug nicht in requires: ${undeclared.join(", ")}`);
-  if (p.requires.some((k) => k.startsWith("CONFIG:") && !ALLOWED_CONFIG.includes(k))) fail(`${id}: nur die n8n-Adressen sind als CONFIG erlaubt.`);
-  for (const t of p.tools ?? []) if (!TOOL.test(t.name)) fail(`${id}: Werkzeugname ${t.name} folgt nicht <Objekt>_<Aktion>.`);
-  for (const w of p.workflows) for (const n of w.workflow.nodes) if (/\.(webhook|mcpTrigger|formTrigger|chatTrigger)$/.test(n.type) && !String(n.parameters?.path ?? "").startsWith("ai-xforce/plugin/" + id)) fail(`${id}: Webhook-Pfad ${n.parameters?.path}`);
-  const file = `${id}-${p.version}.xforce-plugin.json`;
-  const body = JSON.stringify(p, null, 1) + "\n";
-  const sha256 = createHash("sha256").update(JSON.stringify(JSON.parse(body))).digest("hex");
-  if (check) { if (!existsSync(join(root, "dist", file)) || readFileSync(join(root, "dist", file), "utf8") !== body) fail(`${id}: dist/${file} ist nicht aktuell (node tools/build.mjs).`); }
-  else writeFileSync(join(root, "dist", file), body);
-  entries.push({ id, name: p.name, version: p.version, description: p.description, author: m.author, license: m.license, tier: m.tier, pluginApi: p.pluginApi,
-    bundleUrl: BASE + file, sha256, access: p.access ?? {}, tools: (p.tools ?? []).map((t) => t.name) });
+  const undeclared = used.filter((k) => !requires.includes(k));
+  need(!undeclared.length, "Kernbezug nicht in requires: " + undeclared.join(", "));
+  const allowed = [...PUBLIC, ...(p.pluginApi < 2 ? LEGACY : [])];
+  const notPublic = requires.filter((k) => !allowed.includes(k));
+  need(!notPublic.length, "kein öffentlicher Kernbaustein: " + notPublic.join(", "));
+  const own = [...text.matchAll(/\{\{PLUGIN_(TABLE|WORKFLOW|CREDENTIAL):([^{}]+)\}\}/g)].filter((x) => !{ TABLE: tables, WORKFLOW: wfs, CREDENTIAL: creds }[x[1]].some((y) => y.key === x[2]));
+  need(!own.length, "unbekannter Plugin-Bezug: " + own.map((x) => x[0]).join(", "));
+  // Keine fest eingetragenen n8n-IDs: Zugänge, Tabellen und Workflows nur über Platzhalter oder Ausdrücke.
+  const placeholder = (v) => typeof v === "string" && (/^\{\{(PLUGIN_)?(TABLE|WORKFLOW|CREDENTIAL):[^{}]+\}\}$/.test(v) || v.startsWith("="));
+  for (const w of wfs) for (const n of w.workflow?.nodes ?? []) {
+    for (const c of Object.values(n.credentials ?? {})) need(placeholder(c?.id), `${w.key}/${n.name}: Zugang ohne Platzhalter`);
+    for (const k of ["dataTableId", "workflowId"]) if (n.parameters?.[k]) need(placeholder(n.parameters[k].value ?? n.parameters[k]), `${w.key}/${n.name}: ${k} ohne Platzhalter`);
+  }
+  // Webhooks: genau ai-xforce/plugin/<id> ist die Plugin-Seite (Header-Auth des Portals), öffentliche Endpunkte nur unter …/public/ und in access.public genannt.
+  const page = "ai-xforce/plugin/" + id;
+  for (const w of wfs) for (const n of (w.workflow?.nodes ?? []).filter((x) => TRIGGER.test(x.type))) {
+    const path = String(n.parameters?.path ?? "");
+    if (path === page) need(w.key === p.api && n.parameters?.authentication === "headerAuth" && n.credentials?.httpHeaderAuth?.id === "{{CREDENTIAL:Portal Header Auth}}", "Plugin-Seite ohne Header-Auth des Portals");
+    else need(path.startsWith(page + "/public/") && (p.access?.public ?? []).includes(path), `Webhook ${path}: nur ${page} oder ${page}/public/… (in access.public genannt)`);
+  }
+  // Die Plugin-Seite trägt Geheimnisse (Schlüssel-Uploads): Läufe nie speichern.
+  const api = wfs.find((w) => w.key === p.api);
+  if (p.api !== undefined) need(api && api.workflow.settings?.saveDataSuccessExecution === "none" && api.workflow.settings?.saveDataErrorExecution === "none", "Seiten-Workflow speichert Läufe");
+  // Werkzeuge: Name mit Plugin-ID, nur über das Autonomy Gate; ab Vertrag 2 deklarativ.
+  const ns = (n) => n.toLowerCase().replace(/_/g, "-");
+  for (const t of tools) {
+    need(TOOL.test(t?.name) && t.name.length <= 64 && (ns(t.name) === id || ns(t.name).startsWith(id + "-")), `Werkzeug ${t?.name}: Name muss zur Plugin-ID passen (${id} → z. B. ${id.split("-").map((x) => x[0].toUpperCase() + x.slice(1)).join("_")})`);
+    let target = null;
+    if (t.node === undefined) {
+      const params = t.params ?? [];
+      target = t.workflow;
+      need(noTmpl(t.description) && t.description.length <= 2000, `Werkzeug ${t.name}: Beschreibung`);
+      need(Array.isArray(params) && params.length <= 20 && new Set(params.map((x) => x.name)).size === params.length && params.every((x) => /^[a-z][A-Za-z0-9]{0,39}$/.test(x.name) && !RESERVED.includes(x.name)
+        && ["string", "number", "boolean"].includes(x.type) && noTmpl(x.description) && x.description.length <= 300 && (x.default === undefined || typeof x.default === x.type)), `Werkzeug ${t.name}: Parameter (reserviert: ${RESERVED.join(", ")})`);
+      const e = t.effect;
+      need(EFFECTS.includes(e) || (e && params.some((x) => x.name === e.field) && Object.values(e.map ?? {}).every((v) => EFFECTS.includes(v)) && EFFECTS.includes(e.default ?? "external")), `Werkzeug ${t.name}: Wirkung`);
+    } else {
+      need(p.pluginApi < 2, `Werkzeug ${t.name}: ab Plugin-Vertrag 2 deklarativ (ohne node)`);
+      const v = t.node?.parameters?.workflowInputs?.value ?? {};
+      need(t.node?.name === t.name && t.node?.parameters?.workflowId?.value === "{{WORKFLOW:Autonomy Gate}}" && v.tool === t.name && v.mcpContextHeader === HEADER, `Werkzeug ${t.name}: nur über das Autonomy Gate`);
+      target = (String(v.target ?? "").match(/^\{\{PLUGIN_WORKFLOW:([^{}]+)\}\}$/) ?? [])[1] ?? null;
+    }
+    const wf = wfs.find((w) => w.key === target);
+    need(wf && wf.workflow.settings?.callerPolicy === "workflowsFromAList" && wf.workflow.settings?.callerIds === "{{WORKFLOW:Autonomy Gate}}", `Werkzeug ${t.name}: Ziel-Workflow nur vom Autonomy Gate aufrufbar (callerPolicy)`);
+  }
+  need(new Set(tools.map((t) => t.name)).size === tools.length, "Werkzeugnamen doppelt");
+  return err;
 }
-const catalog = JSON.stringify({ format: 1, plugins: entries }, null, 1) + "\n";
-if (check) { if (readFileSync(join(root, "catalog.json"), "utf8") !== catalog) fail("catalog.json ist nicht aktuell (node tools/build.mjs)."); console.log("Katalog aktuell:", entries.length, "Plugin(s)"); }
-else { writeFileSync(join(root, "catalog.json"), catalog); console.log("Katalog gebaut:", entries.map((e) => e.id + " " + e.version).join(", ")); }
+
+/** Icon: plugins/<id>/icon.png, PNG bis 128×128 Pixel und 12 KB; im Katalog als data-URL. */
+function icon(id) {
+  const f = join(root, "plugins", id, "icon.png");
+  if (!existsSync(f)) return undefined;
+  const b = readFileSync(f);
+  if (b.length > 12288 || b.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a" || b.subarray(12, 16).toString() !== "IHDR") fail(`${id}: icon.png ist kein PNG bis 12 KB.`);
+  const wd = b.readUInt32BE(16), ht = b.readUInt32BE(20);
+  if (wd > 128 || ht > 128 || wd !== ht) fail(`${id}: icon.png muss quadratisch und höchstens 128×128 Pixel sein.`);
+  return "data:image/png;base64," + b.toString("base64");
+}
+
+const check = process.argv.includes("--check");
+if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
+  const entries = [];
+  mkdirSync(join(root, "dist"), { recursive: true });
+  for (const id of readdirSync(join(root, "plugins")).sort()) {
+    const p = JSON.parse(readFileSync(join(root, "plugins", id, "plugin.json"), "utf8"));
+    const m = meta.plugins[id] ?? fail(`${id}: Eintrag in plugins.json fehlt (Autor, Lizenz, Stufe).`);
+    if (!existsSync(join(root, "plugins", id, "README.md"))) fail(`${id}: README.md fehlt.`);
+    const errors = validate(p, id);
+    if (errors.length) fail(`${id}: ` + errors.join("; "));
+    const file = `${id}-${p.version}.xforce-plugin.json`;
+    const body = JSON.stringify(p, null, 1) + "\n";
+    if (check) { if (!existsSync(join(root, "dist", file)) || readFileSync(join(root, "dist", file), "utf8") !== body) fail(`${id}: dist/${file} ist nicht aktuell (node tools/build.mjs).`); }
+    else writeFileSync(join(root, "dist", file), body);
+    // Ältere Versionen aus dist/ bleiben installierbar (Reparatur, Rückfall), jeweils mit Prüfsumme und Plugin-Vertrag.
+    const previous = readdirSync(join(root, "dist")).map((f) => f.match(new RegExp(`^${id}-(\\d+\\.\\d+\\.\\d+)\\.xforce-plugin\\.json$`))).filter((x) => x && cmp(x[1], p.version) < 0)
+      .sort((a, b) => cmp(b[1], a[1])).slice(0, 50).map((x) => { const t = readFileSync(join(root, "dist", x[0]), "utf8"); return { version: x[1], pluginApi: JSON.parse(t).pluginApi, bundleUrl: BASE + x[0], sha256: hash(t) }; });
+    const ic = icon(id);
+    entries.push({ id, name: p.name, version: p.version, description: p.description, author: m.author, license: m.license, tier: m.tier, pluginApi: p.pluginApi,
+      bundleUrl: BASE + file, sha256: hash(body), access: p.access ?? {}, requires: p.requires ?? [], tools: (p.tools ?? []).map((t) => t.name), ...(ic ? { icon: ic } : {}), previous });
+  }
+  const catalog = JSON.stringify({ format: 1, plugins: entries }, null, 1) + "\n";
+  if (check) { if (readFileSync(join(root, "catalog.json"), "utf8") !== catalog) fail("catalog.json ist nicht aktuell (node tools/build.mjs)."); console.log("Katalog aktuell:", entries.length, "Plugin(s)"); }
+  else { writeFileSync(join(root, "catalog.json"), catalog); console.log("Katalog gebaut:", entries.map((e) => e.id + " " + e.version).join(", ")); }
+}

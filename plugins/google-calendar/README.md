@@ -5,7 +5,7 @@ KI-Mitarbeiter lesen Termine, tragen neue in Google Kalender ein und ändern ode
 **Aufwand:** einmal pro Installation etwa 5 Minuten (Schritt 1), danach pro Kalender etwa 1 Minute (Schritt 2 und 3).
 
 ## Voraussetzungen
-- AI-XForce mit Plugin-Unterstützung, Rolle Administrator.
+- AI-XForce mit Plugin-Vertrag 2, Rolle Administrator.
 - Ein Google-Konto für die Google Cloud Console. Kosten entstehen für die Calendar API nicht.
 - Für jeden Kalender: Zugriff auf dessen Einstellungen (Inhaber oder „Änderungen vornehmen und Freigabe verwalten“).
 
@@ -18,7 +18,7 @@ KI-Mitarbeiter lesen Termine, tragen neue in Google Kalender ein und ändern ode
 3. [Dienstkonto anlegen](https://console.cloud.google.com/iam-admin/serviceaccounts/create): Name z. B. „ai-xforce-kalender“, Rollen und Zugriff überspringen, *Fertig*.
 4. Das Dienstkonto in der Liste öffnen → Reiter *Schlüssel* → *Schlüssel hinzufügen* → *Neuen Schlüssel erstellen* → *JSON* → *Erstellen*. Die Datei wird heruntergeladen.
 5. Auf der Plugin-Seite bei *Schritt 1* die Datei wählen → *Prüfen und speichern*. Erwartet: Schlüssel „gültig“ und die *Adresse zum Freigeben*.
-6. Die heruntergeladene Datei löschen. Der Schlüssel liegt danach nur noch als n8n-Zugang *Google Calendar Service Account* vor.
+6. Die heruntergeladene Datei löschen. Der Schlüssel liegt danach nur noch als n8n-Zugang *plugin google-calendar · Service Account* vor.
 
 Die Hinweise der Cloud Console zu Dienstkontoschlüsseln sind allgemein: Google deaktiviert einen Schlüssel automatisch, wenn er öffentlich auftaucht. Deshalb die Datei nie weitergeben.
 
@@ -65,14 +65,14 @@ Ein unbekannter Kalendername liefert die Liste der zugeordneten Namen. Die Werkz
 | Agent meldet „Mir ist kein Kalender zugeordnet“ | Schritt 2.4 fehlt für diesen KI-Mitarbeiter | Zuordnung anlegen |
 
 ## Updates
-Von 2.0 auf 2.1: *Einstellungen → Plugins → Installiert → Aktualisieren*; Schlüssel und Zuordnungen bleiben erhalten.
+Innerhalb von 2.x: *Einstellungen → Plugins → Installiert → Aktualisieren*; Schlüssel und Zuordnungen bleiben erhalten. Ab 2.2 braucht das Plugin AI-XForce mit Plugin-Vertrag 2 (das Autonomy Gate liefert den geprüften Laufkontext); ältere Installationen zeigen 2.2 ausgegraut, bis der Kern aktualisiert ist. Geht ein Update schief, stellt das Portal die bisherige Version automatisch wieder her; *Vorige Version* geht einen Schritt zurück.
 
 Von 1.x auf 2.0: 2.0 ändert Werkzeug und Tabelle (ein Werkzeug statt zwei, mehrere benannte Kalender je KI-Mitarbeiter). Ein Update wird nicht unterstützt: Plugin mit *Entfernen inkl. Daten* (purge) löschen, 2.0 installieren und Schlüssel sowie Zuordnungen neu einrichten.
 
 ## Daten und Betrieb ohne Portal
-- Zugang *Google Calendar Service Account* (n8n-Credential, Typ Google Service Account, Bereich Kalender).
-- Tabelle *Google Calendar Links*: je Zeile KI-Mitarbeiter (`memberId`), Name, Kalender-ID, gewünschtes Recht (`allow`: `read`/`write`), Googles Freigabe beim letzten Test (`access`: `write`/`read`/`none`), Zeitzone, letzter Test.
-- Tabelle *Google Calendar Account*: Adresse und Projekt des Dienstkontos, Ergebnis des letzten Schlüsseltests (kein Schlüssel).
+- Zugang *plugin google-calendar · Service Account* (n8n-Credential, Typ Google Service Account, Bereich Kalender).
+- Tabelle *plugin google-calendar · Links*: je Zeile KI-Mitarbeiter (`memberId`), Name, Kalender-ID, gewünschtes Recht (`allow`: `read`/`write`), Googles Freigabe beim letzten Test (`access`: `write`/`read`/`none`), Zeitzone, letzter Test.
+- Tabelle *plugin google-calendar · Account*: Adresse und Projekt des Dienstkontos, Ergebnis des letzten Schlüsseltests (kein Schlüssel).
 
 Ohne Portal den Zugang in n8n pflegen und die Zeilen der beiden Tabellen bearbeiten.
 

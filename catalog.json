@@ -4,14 +4,14 @@
   {
    "id": "google-calendar",
    "name": "Google Kalender",
-   "version": "2.1.0",
+   "version": "2.2.0",
    "description": "Termine im Google Kalender lesen und eintragen über ein Google-Dienstkonto. Werkzeug Google Calendar (lesen, eintragen, eigene Termine ändern und löschen); je KI-Mitarbeiter mehrere benannte Kalender mit eigenem Recht.",
    "author": "AI-XForce",
    "license": "Apache-2.0",
    "tier": "official",
-   "pluginApi": 1,
-   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-calendar-2.1.0.xforce-plugin.json",
-   "sha256": "7d74e738ec654ef874c1b4b77d84e3ce21b23cf50c9b707ca2698a3202fc7281",
+   "pluginApi": 2,
+   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-calendar-2.2.0.xforce-plugin.json",
+   "sha256": "017a18cb570ce5a06d16d370946d1ed8357d95990efe847c31a56a2984143d0d",
    "access": {
     "internet": [
      "www.googleapis.com",
@@ -19,14 +19,53 @@
     ],
     "coreData": [
      "Personalakten (Name, Workflow) zur Zuordnung",
-     "Laufkontext und Eingangsbelege (intern/extern)"
+     "Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)"
     ],
     "notes": [
      "Speichert den Dienstkonto-Schlüssel als n8n-Zugang über die n8n-API."
     ]
    },
+   "requires": [
+    "WORKFLOW:Autonomy Gate",
+    "TABLE:Personnel",
+    "CREDENTIAL:Portal Header Auth",
+    "CREDENTIAL:n8n API",
+    "CONFIG:n8n API Base URL"
+   ],
    "tools": [
     "Google_Calendar"
+   ],
+   "previous": [
+    {
+     "version": "2.1.0",
+     "pluginApi": 1,
+     "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-calendar-2.1.0.xforce-plugin.json",
+     "sha256": "7d74e738ec654ef874c1b4b77d84e3ce21b23cf50c9b707ca2698a3202fc7281"
+    },
+    {
+     "version": "2.0.0",
+     "pluginApi": 1,
+     "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-calendar-2.0.0.xforce-plugin.json",
+     "sha256": "7eb74f101ba7fc9b421bdad4e91048112396f6d528e381bc604e202edb15269e"
+    },
+    {
+     "version": "1.0.2",
+     "pluginApi": 1,
+     "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-calendar-1.0.2.xforce-plugin.json",
+     "sha256": "b7a06a1403a633e688de8879c01f6e0be3748adf1e55303149bea6c49395b1c6"
+    },
+    {
+     "version": "1.0.1",
+     "pluginApi": 1,
+     "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-calendar-1.0.1.xforce-plugin.json",
+     "sha256": "51e11e71eb1fc7fc5590014f3f65125f63017addae95dd69535f3ab00044a17a"
+    },
+    {
+     "version": "1.0.0",
+     "pluginApi": 1,
+     "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-calendar-1.0.0.xforce-plugin.json",
+     "sha256": "44f747d327ef10d2a714ff12ad7a8b3cadad84422b05fc1387f5e8c5d800a5f7"
+    }
    ]
   }
  ]

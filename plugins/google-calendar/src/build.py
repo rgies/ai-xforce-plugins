@@ -1,10 +1,9 @@
 """Erzeugt plugins/google-calendar/plugin.json (Code-Knoten sind hier lesbarer als im JSON). Danach: node tools/build.mjs"""
 import json, os
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '2.1.0'
+VERSION = '2.2.0'
 MAX_CALENDARS = 10  # je KI-Mitarbeiter
-PG = {'postgres': {'id': '{{CREDENTIAL:Portal PostgreSQL}}', 'name': 'Postgres account'}}
-SA = {'googleApi': {'id': '{{PLUGIN_CREDENTIAL:Service Account}}', 'name': 'Google Calendar Service Account'}}
+SA = {'googleApi': {'id': '{{PLUGIN_CREDENTIAL:Service Account}}', 'name': 'plugin google-calendar · Service Account'}}
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
 PORTAL = {'httpHeaderAuth': {'id': '{{CREDENTIAL:Portal Header Auth}}', 'name': 'AI-XForce Portal Auth account'}}
 
@@ -28,21 +27,16 @@ def n8napi(name, p):
                            'sendBody': True, 'specifyBody': 'json', 'jsonBody': '={{ JSON.stringify($json.body ?? {}) }}',
                            'options': {'timeout': 20000, 'response': {'response': {'fullResponse': True, 'neverError': True}}}}}
 def link(c, a, *outs): c[a] = {'main': [[{'node': b, 'type': 'main', 'index': 0}] if b else [] for b in outs]}
-def pg(name, query, params, p):
-    return {'name': name, 'type': 'n8n-nodes-base.postgres', 'typeVersion': 2.6, 'position': p, 'alwaysOutputData': True, 'executeOnce': True, 'credentials': PG,
-            'parameters': {'operation': 'executeQuery', 'query': query, 'options': {'queryReplacement': params}}}
 API = 'https://www.googleapis.com/calendar/v3'
 
 # ---------------- Werkzeug-Workflow ----------------
 plan_tool = r"""
 // Google_Calendar: benannte Kalender des aufrufenden KI-Mitarbeiters, je Zuordnung mit Recht (Plugin-Tabelle Links).
-const i = $('Start').first().json, ctx = $('Resolve MCP Context').first().json.context;
+// Aufrufer und Herkunft liefert das Autonomy Gate geprüft im Feld xforce (Plugin-Vertrag 2); das Plugin liest keine Kerntabellen.
+const i = $('Start').first().json, x = i.xforce;
 const out = (error) => [{ json: { ok: false, error } }];
-if (!ctx || typeof ctx !== 'object') return out('Kein gültiger Laufkontext.');
-const people = $('Read Personnel').all().map(x => x.json).filter(p => p && p.id !== undefined);
-const me = people.find(p => p.workflowId === ctx.callerWorkflowId && p.name === ctx.agentName) ?? people.find(p => p.workflowId === ctx.callerWorkflowId);
-if (!me) return out('KI-Mitarbeiter nicht eindeutig.');
-const memberId = Number(me.memberId);
+if (!x || typeof x !== 'object' || x.version !== 1 || !Number.isSafeInteger(x.memberId)) return out('Kein gültiger Laufkontext.');
+const memberId = x.memberId;
 const mine = $('Read Links').all().map(x => x.json).filter(l => l && Number(l.memberId) === memberId && l.calendarId && l.name)
   .sort((a, b) => String(a.name).localeCompare(String(b.name))).slice(0, """ + str(MAX_CALENDARS) + r""");
 if (!mine.length) return out('Mir ist kein Kalender zugeordnet.');
@@ -62,16 +56,14 @@ else {
   targets = writable;
 }
 if (action !== 'read' && targets[0].allow !== 'write') return out('Im Kalender „' + targets[0].name + '“ darf ich nur lesen.');
-const senderMatch = typeof ctx.sessionId === 'string' ? ctx.sessionId.match(/_dialog_email_(.+)$/) : null;
-return [{ json: { ok: true, action, memberId, agentName: ctx.agentName, channel: ctx.sourceChannel ?? '', sender: senderMatch ? senderMatch[1].toLowerCase() : '', targets } }];
+return [{ json: { ok: true, action, memberId, agentName: String(x.agentName ?? ''), external: x.external === true, targets } }];
 """
 prepare_tool = r"""
 // Ein Item je Kalender (Lesen) bzw. genau eins (Eintragen); der HTTP-Knoten fragt die Kalender parallel ab.
 const p = $('Plan Call').first().json, i = $('Start').first().json;
 if (!p.ok) return [{ json: p }];
-const receipt = $('Read Receipt').all().map(x => x.json).find(r => r && r.sender_class);
-// Extern nur bei E-Mail-Läufen ohne internen Absender; alle anderen Kanäle gelten als intern.
-const external = p.channel === 'Email' && receipt?.sender_class !== 'internal';
+// Extern (E-Mail-Lauf ohne internen Absender) entscheidet das Autonomy Gate.
+const external = p.external === true;
 const iso = v => typeof v === 'string' && v.length <= 40 && Number.isFinite(Date.parse(v)) ? v : null;
 const fail = error => [{ json: { ok: false, error } }];
 const cal = l => '""" + API + r"""/calendars/' + encodeURIComponent(l.calendarId) + '/events';
@@ -159,14 +151,9 @@ return [{ json: { ok: true, action: 'update', url: c.base + '?sendUpdates=none&f
 """
 tool_nodes, tc = [], {}
 tool_nodes.append({'name': 'Start', 'type': 'n8n-nodes-base.executeWorkflowTrigger', 'typeVersion': 1.1, 'position': [0, 0],
-    'parameters': {'workflowInputs': {'values': [{'name': n} for n in ['action', 'calendar', 'eventId', 'from', 'to', 'title', 'start', 'end', 'location', 'note', 'mcpContextHeader']]}}})
-tool_nodes.append(pg('Resolve MCP Context', "SELECT (SELECT context FROM public.ai_xforce_mcp_context WHERE $1::text ~ '^v1[.][0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' AND token_hash=encode(sha256(convert_to($1::text,'UTF8')),'hex') AND expires_at>now() AND context->>'purpose'='agent-task' AND context->>'version'='1') AS context;",
-    "={{ [ String($json.mcpContextHeader ?? '') ] }}", [220, 0]))
-tool_nodes.append(table('Read Personnel', '{{TABLE:Personnel}}', [440, 0]))
+    'parameters': {'workflowInputs': {'values': [{'name': n} for n in ['action', 'calendar', 'eventId', 'from', 'to', 'title', 'start', 'end', 'location', 'note', 'mcpContextHeader']] + [{'name': 'xforce', 'type': 'object'}]}}})
 tool_nodes.append(table('Read Links', '{{PLUGIN_TABLE:Links}}', [660, 0]))
 tool_nodes.append(code('Plan Call', plan_tool, [880, 0]))
-tool_nodes.append(pg('Read Receipt', "SELECT sender_class FROM public.ai_xforce_ingress WHERE $1::text = 'Email' AND channel = 'Email' AND status = 'processing' AND member_id = $2::int AND sender = $3::text ORDER BY claimed_at DESC, id DESC LIMIT 1;",
-    "={{ [ String($json.channel ?? ''), String($json.memberId ?? 0), String($json.sender ?? '') ] }}", [1100, 0]))
 tool_nodes.append(code('Prepare Call', prepare_tool, [1320, 0]))
 tool_nodes.append(iff('Call Google?', '={{ $json.ok === true }}', [1540, 0]))
 tool_nodes.append({'name': 'Route Action', 'type': 'n8n-nodes-base.switch', 'typeVersion': 3.2, 'position': [1760, -100], 'parameters': {'rules': {'values': [
@@ -181,8 +168,7 @@ tool_nodes.append(iff('Delete?', "={{ $json.action === 'delete' }}", [2640, 0]))
 tool_nodes.append(google('Google Delete', [2860, -60], method='DELETE'))
 tool_nodes.append(google('Google Patch', [2860, 120], method='PATCH'))
 tool_nodes.append(code('Format Result', format_tool, [3080, -100]))
-for a, b in [('Start', 'Resolve MCP Context'), ('Resolve MCP Context', 'Read Personnel'), ('Read Personnel', 'Read Links'), ('Read Links', 'Plan Call'), ('Plan Call', 'Read Receipt'),
-             ('Read Receipt', 'Prepare Call'), ('Prepare Call', 'Call Google?')]: link(tc, a, b)
+for a, b in [('Start', 'Read Links'), ('Read Links', 'Plan Call'), ('Plan Call', 'Prepare Call'), ('Prepare Call', 'Call Google?')]: link(tc, a, b)
 tool_nodes.append(code('Refused', 'return [{ json: { ok: false, error: $json.error } }];', [2640, 320]))
 link(tc, 'Call Google?', 'Route Action', 'Refused')
 link(tc, 'Route Action', 'Google Read', 'Google Write', 'Google Get Event')
@@ -191,7 +177,7 @@ link(tc, 'Own?', 'Delete?', 'Refused')
 link(tc, 'Delete?', 'Google Delete', 'Google Patch')
 for n in ['Google Read', 'Google Write', 'Google Delete', 'Google Patch']: link(tc, n, 'Format Result')
 tool_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -420], 'parameters': {'width': 820, 'height': 340, 'content':
-  "## 📅 Google Calendar\n**Funktion:** Ziel des Werkzeugs `Google_Calendar` (Plugin google-calendar), Aufruf nur über das Autonomy Gate. Aktion `read` (Wirkung Lesen), `create`, `update` oder `delete` (Wirkung Intern).\n\n**Kalender:** die dem aufrufenden KI-Mitarbeiter zugeordneten, je mit Namen und Recht (Tabelle *Google Calendar Links*, höchstens 10). Lesen ohne `calendar` fragt alle parallel ab. Zugang über das Dienstkonto *Google Calendar Service Account*.\n\n**Sichtbarkeit:** Läufe aus E-Mails ohne internen Absender sehen nur belegte Zeiten, zusammengeführt und ohne Kalendernamen; sonst Titel, Ort und Zeit je Kalender. Beschreibung und Teilnehmer nie.\n\n**Schreiben:** nur mit Recht *Lesen und Eintragen* in der Zuordnung und Google-Freigabe *Änderungen an Terminen vornehmen*, ohne Gäste, `sendUpdates=none`. Ändern und Löschen nur bei Terminen mit privatem Merkmal `aiXforce=1` (von AI-XForce angelegt); geprüft direkt vor der Ausführung."}})
+  "## 📅 Google Calendar\n**Funktion:** Ziel des Werkzeugs `Google_Calendar` (Plugin google-calendar), Aufruf nur über das Autonomy Gate. Aktion `read` (Wirkung Lesen), `create`, `update` oder `delete` (Wirkung Intern).\n\n**Kalender:** die dem aufrufenden KI-Mitarbeiter zugeordneten, je mit Namen und Recht (Tabelle *plugin google-calendar · Links*, höchstens 10). Lesen ohne `calendar` fragt alle parallel ab. Zugang über das Dienstkonto *plugin google-calendar · Service Account*.\n\n**Sichtbarkeit:** Läufe aus E-Mails ohne internen Absender sehen nur belegte Zeiten, zusammengeführt und ohne Kalendernamen; sonst Titel, Ort und Zeit je Kalender. Beschreibung und Teilnehmer nie.\n\n**Schreiben:** nur mit Recht *Lesen und Eintragen* in der Zuordnung und Google-Freigabe *Änderungen an Terminen vornehmen*, ohne Gäste, `sendUpdates=none`. Ändern und Löschen nur bei Terminen mit privatem Merkmal `aiXforce=1` (von AI-XForce angelegt); geprüft direkt vor der Ausführung."}})
 tool_wf = {'name': '📅 Google Calendar', 'description': 'Liest und schreibt die zugeordneten Google Kalender eines KI-Mitarbeiters (Plugin google-calendar).', 'nodes': tool_nodes, 'connections': tc,
            'settings': {'executionOrder': 'v1', 'saveDataSuccessExecution': 'none', 'saveDataErrorExecution': 'all', 'callerPolicy': 'workflowsFromAList', 'callerIds': '{{WORKFLOW:Autonomy Gate}}'}}
 
@@ -362,32 +348,29 @@ link(ac, 'Route', 'Describe', 'Save Key', 'Insert Into List', 'Remove Link', 'Re
 link(ac, 'Key Saved?', 'Test Key', 'Key Failed')
 link(ac, 'Existing Link?', 'Update Link', 'Insert Link')
 api_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -560], 'parameters': {'width': 820, 'height': 360, 'content':
-  "## 📅 Google Calendar - Seite\n**Funktion:** Seite des Plugins google-calendar im Portal (`POST /webhook/ai-xforce/plugin/google-calendar`, Header-Auth des Portals): `describe`, `key-upload`, `link-set`, `link-test`, `link-remove`.\n\n**Schlüssel:** wird nur ins n8n-Credential *Google Calendar Service Account* geschrieben (n8n-API), dann bei Google geprüft. Läufe werden nicht gespeichert.\n\n**Zuordnung:** KI-Mitarbeiter (memberId) + Name → Kalender-ID mit Recht (`allow`: read/write) in *Google Calendar Links*, höchstens 10 je KI-Mitarbeiter. Test: Kalender in die Liste des Dienstkontos aufnehmen, Rolle lesen (`access`: write, read, none).\n\n**Ohne Portal:** Credential in n8n pflegen, Zeilen in den beiden Tabellen bearbeiten."}})
+  "## 📅 Google Calendar - Seite\n**Funktion:** Seite des Plugins google-calendar im Portal (`POST /webhook/ai-xforce/plugin/google-calendar`, Header-Auth des Portals): `describe`, `key-upload`, `link-set`, `link-test`, `link-remove`.\n\n**Schlüssel:** wird nur ins n8n-Credential *plugin google-calendar · Service Account* geschrieben (n8n-API), dann bei Google geprüft. Läufe werden nicht gespeichert.\n\n**Zuordnung:** KI-Mitarbeiter (memberId) + Name → Kalender-ID mit Recht (`allow`: read/write) in *plugin google-calendar · Links*, höchstens 10 je KI-Mitarbeiter. Test: Kalender in die Liste des Dienstkontos aufnehmen, Rolle lesen (`access`: write, read, none).\n\n**Ohne Portal:** Credential in n8n pflegen, Zeilen in den beiden Tabellen bearbeiten."}})
 api_wf = {'name': '📅 Google Calendar - Seite', 'description': 'Seite des Plugins google-calendar: Dienstkonto-Schlüssel und Kalender-Zuordnungen (Plugin-API).', 'nodes': api_nodes, 'connections': ac,
           'settings': {'executionOrder': 'v1', 'saveManualExecutions': False, 'saveDataSuccessExecution': 'none', 'saveDataErrorExecution': 'none', 'callerPolicy': 'none'}}
 
-# ---------------- Werkzeuge ----------------
-def tool(name, effect, desc, args, display):
-    schema = [{'id': k, 'displayName': k, 'required': False, 'defaultMatch': False, 'display': True, 'canBeUsedToMatch': True, 'type': t, 'removed': False}
-              for k, t in [('tool', 'string'), ('target', 'string'), ('effect', 'string'), ('args', 'object'), ('mcpContextHeader', 'string'), ('display', 'string')]]
-    return {'name': name, 'node': {'name': name, 'type': '@n8n/n8n-nodes-langchain.toolWorkflow', 'typeVersion': 2.2, 'position': [0, 0], 'parameters': {
-        'description': desc, 'source': 'database', 'workflowId': {'__rl': True, 'mode': 'id', 'value': '{{WORKFLOW:Autonomy Gate}}'},
-        'workflowInputs': {'mappingMode': 'defineBelow', 'matchingColumns': [], 'attemptToConvertTypes': False, 'convertFieldsToString': False, 'schema': schema,
-            'value': {'tool': name, 'target': '{{PLUGIN_WORKFLOW:Calendar}}', 'effect': effect, 'args': args, 'mcpContextHeader': "={{ $json.headers?.['x-xforce-context'] ?? '' }}", 'display': json.dumps(display, ensure_ascii=False)}}}}}
-EFFECT = json.dumps({'field': 'action', 'map': {'read': 'read', 'create': 'internal', 'update': 'internal', 'delete': 'internal'}, 'default': 'external'})  # Autonomy Gate: Wirkung je Aktion
-calendar_tool = tool('Google_Calendar', EFFECT,
-  'Google Kalender des KI-Mitarbeiters. action=read: Termine bzw. belegte Zeiten eines Zeitraums (höchstens 31 Tage, ohne from/to die nächsten 7 Tage); ohne calendar alle zugeordneten Kalender. action=create: Termin eintragen, ohne Gäste und ohne Benachrichtigung; vorher mit read prüfen, dass der Zeitraum frei ist. action=update/delete: Termin ändern bzw. löschen, nur Termine mit id aus read (von AI-XForce angelegt); bei update nur die zu ändernden Felder angeben. calendar = Name eines zugeordneten Kalenders; ein unbekannter Name liefert die verfügbaren. Zeiten als ISO 8601 mit Uhrzeit. Bei Fragen zur Verfügbarkeit alle verfügbaren Kalender-Werkzeuge prüfen. Erfolg nur melden, wenn die Änderung ausgeführt oder eine Freigabe angelegt wurde. Beschreibung und Teilnehmer werden nie geliefert.',
-  "={{ { action: $fromAI('action', `read, create, update oder delete`, 'string'), calendar: $fromAI('calendar', `Name des Kalenders; bei read leer = alle zugeordneten`, 'string', ''), eventId: $fromAI('eventId', `update/delete: id des Termins aus read`, 'string', ''), from: $fromAI('from', `read: Beginn des Zeitraums, ISO 8601 mit Uhrzeit, z. B. 2026-12-18T08:00:00+01:00; leer = jetzt`, 'string', ''), to: $fromAI('to', `read: Ende des Zeitraums; leer = 7 Tage nach Beginn`, 'string', ''), title: $fromAI('title', `create/update: Titel des Termins, kurz und eindeutig`, 'string', ''), start: $fromAI('start', `create/update: Beginn, ISO 8601 mit Uhrzeit`, 'string', ''), end: $fromAI('end', `create/update: Ende, ISO 8601 mit Uhrzeit`, 'string', ''), location: $fromAI('location', `create/update: Ort oder Video, sonst leer`, 'string', ''), note: $fromAI('note', `create/update: kurze Notiz im Termin, sonst leer`, 'string', '') } }}",
-  {'version': 1, 'action': 'den Kalender ändern', 'fields': [{'label': 'Aktion', 'path': 'action'}, {'label': 'Kalender', 'path': 'calendar'}, {'label': 'Termin', 'path': 'eventId'}, {'label': 'Titel', 'path': 'title'}, {'label': 'Beginn', 'path': 'start'}, {'label': 'Ende', 'path': 'end'}, {'label': 'Ort', 'path': 'location'}, {'label': 'Notiz', 'path': 'note'}]})
+# ---------------- Werkzeug (deklarativ, Plugin-Vertrag 2): den n8n-Knoten baut der Kern ----------------
+def param(name, desc, required=False): return {'name': name, 'type': 'string', 'description': desc, **({'required': True} if required else {'default': ''})}
+calendar_tool = {'name': 'Google_Calendar', 'workflow': 'Calendar',
+  'effect': {'field': 'action', 'map': {'read': 'read', 'create': 'internal', 'update': 'internal', 'delete': 'internal'}, 'default': 'external'},
+  'description': 'Google Kalender des KI-Mitarbeiters. action=read: Termine bzw. belegte Zeiten eines Zeitraums (höchstens 31 Tage, ohne from/to die nächsten 7 Tage); ohne calendar alle zugeordneten Kalender. action=create: Termin eintragen, ohne Gäste und ohne Benachrichtigung; vorher mit read prüfen, dass der Zeitraum frei ist. action=update/delete: Termin ändern bzw. löschen, nur Termine mit id aus read (von AI-XForce angelegt); bei update nur die zu ändernden Felder angeben. calendar = Name eines zugeordneten Kalenders; ein unbekannter Name liefert die verfügbaren. Zeiten als ISO 8601 mit Uhrzeit. Bei Fragen zur Verfügbarkeit alle verfügbaren Kalender-Werkzeuge prüfen. Erfolg nur melden, wenn die Änderung ausgeführt oder eine Freigabe angelegt wurde. Beschreibung und Teilnehmer werden nie geliefert.',
+  'params': [param('action', 'read, create, update oder delete', True), param('calendar', 'Name des Kalenders; bei read leer = alle zugeordneten'), param('eventId', 'update/delete: id des Termins aus read'),
+             param('from', 'read: Beginn des Zeitraums, ISO 8601 mit Uhrzeit, z. B. 2026-12-18T08:00:00+01:00; leer = jetzt'), param('to', 'read: Ende des Zeitraums; leer = 7 Tage nach Beginn'),
+             param('title', 'create/update: Titel des Termins, kurz und eindeutig'), param('start', 'create/update: Beginn, ISO 8601 mit Uhrzeit'), param('end', 'create/update: Ende, ISO 8601 mit Uhrzeit'),
+             param('location', 'create/update: Ort oder Video, sonst leer'), param('note', 'create/update: kurze Notiz im Termin, sonst leer')],
+  'display': {'version': 1, 'action': 'den Kalender ändern', 'fields': [{'label': 'Aktion', 'path': 'action'}, {'label': 'Kalender', 'path': 'calendar'}, {'label': 'Termin', 'path': 'eventId'}, {'label': 'Titel', 'path': 'title'}, {'label': 'Beginn', 'path': 'start'}, {'label': 'Ende', 'path': 'end'}, {'label': 'Ort', 'path': 'location'}, {'label': 'Notiz', 'path': 'note'}]}}
 
-bundle = {'format': 1, 'id': 'google-calendar', 'name': 'Google Kalender', 'version': VERSION, 'pluginApi': 1,
+bundle = {'format': 1, 'id': 'google-calendar', 'name': 'Google Kalender', 'version': VERSION, 'pluginApi': 2,
   'description': 'Termine im Google Kalender lesen und eintragen über ein Google-Dienstkonto. Werkzeug Google Calendar (lesen, eintragen, eigene Termine ändern und löschen); je KI-Mitarbeiter mehrere benannte Kalender mit eigenem Recht.',
-  'requires': ['WORKFLOW:Autonomy Gate', 'TABLE:Personnel', 'CREDENTIAL:Portal PostgreSQL', 'CREDENTIAL:Portal Header Auth', 'CREDENTIAL:n8n API', 'CONFIG:n8n API Base URL'],
-  'access': {'internet': ['www.googleapis.com', 'oauth2.googleapis.com'], 'coreData': ['Personalakten (Name, Workflow) zur Zuordnung', 'Laufkontext und Eingangsbelege (intern/extern)'],
+  'requires': ['WORKFLOW:Autonomy Gate', 'TABLE:Personnel', 'CREDENTIAL:Portal Header Auth', 'CREDENTIAL:n8n API', 'CONFIG:n8n API Base URL'],
+  'access': {'internet': ['www.googleapis.com', 'oauth2.googleapis.com'], 'coreData': ['Personalakten (Name, Workflow) zur Zuordnung', 'Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)'],
              'notes': ['Speichert den Dienstkonto-Schlüssel als n8n-Zugang über die n8n-API.']},
-  'tables': [{'key': 'Links', 'name': 'Google Calendar Links', 'columns': [{'name': c, 'type': {'dateTime': 'date'}.get(t, t)} for c, t in cols]},
-             {'key': 'Account', 'name': 'Google Calendar Account', 'columns': [{'name': c, 'type': t} for c, t in [('email', 'string'), ('projectId', 'string'), ('keyStatus', 'string'), ('checkedAt', 'date'), ('message', 'string')]]}],
-  'credentials': [{'key': 'Service Account', 'name': 'Google Calendar Service Account', 'type': 'googleApi',
+  'tables': [{'key': 'Links', 'columns': [{'name': c, 'type': {'dateTime': 'date'}.get(t, t)} for c, t in cols]},
+             {'key': 'Account', 'columns': [{'name': c, 'type': t} for c, t in [('email', 'string'), ('projectId', 'string'), ('keyStatus', 'string'), ('checkedAt', 'date'), ('message', 'string')]]}],
+  'credentials': [{'key': 'Service Account', 'type': 'googleApi',
                    'data': {'email': 'not-configured@not-configured.iam.gserviceaccount.com', 'privateKey': 'not-configured', 'httpNode': True, 'scopes': 'https://www.googleapis.com/auth/calendar', 'inpersonate': False, 'region': 'global'}}],
   'workflows': [{'key': 'Calendar', 'workflow': tool_wf}, {'key': 'Page', 'workflow': api_wf}],
   'tools': [calendar_tool], 'api': 'Page'}
