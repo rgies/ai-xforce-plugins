@@ -12,10 +12,11 @@ function run(key, name, input, nodes) {
   return new Function("$input", "$", code(key, name))({ first: () => items(input)[0], all: () => items(input) }, $).map((i) => i.json);
 }
 const link = (name = "Robert", allow = "write", access = "write", calendarId = "robert@example.com") => ({ id: name, memberId: 3, name, calendarId, allow, access, timeZone: "Europe/Berlin" });
-const plan = (over = {}) => ({ ok: true, action: "read", memberId: 3, agentName: "Eva", channel: "PortalChat", sender: "", targets: [link()], ...over });
-const prepare = (start, p0, receipt = []) => run("Calendar", "Prepare Call", [], { "Plan Call": [p0], Start: [start], "Read Receipt": receipt });
-const ctx = { callerWorkflowId: "runtime-3", agentName: "Eva", sourceChannel: "Email", sessionId: "Eva_dialog_email_Anna@Example.org" };
-const planCall = (start, links) => run("Calendar", "Plan Call", [], { Start: [start], "Resolve MCP Context": [{ context: ctx }], "Read Personnel": [{ id: 1, memberId: 3, name: "Eva", workflowId: "runtime-3" }], "Read Links": links })[0];
+const plan = (over = {}) => ({ ok: true, action: "read", memberId: 3, agentName: "Eva", external: false, targets: [link()], ...over });
+const prepare = (start, p0) => run("Calendar", "Prepare Call", [], { "Plan Call": [p0], Start: [start] });
+// Geprüfter Kontext vom Autonomy Gate (Plugin-Vertrag 2).
+const xforce = (over = {}) => ({ version: 1, memberId: 3, agentName: "Eva", callerWorkflowId: "runtime-3", sourceChannel: "Email", external: true, taskId: null, userContext: null, ...over });
+const planCall = (start, links, x = xforce()) => run("Calendar", "Plan Call", [], { Start: [{ ...start, xforce: x }], "Read Links": links })[0];
 const events = (summary) => ({ statusCode: 200, body: { timeZone: "Europe/Berlin", items: [
   { summary, location: "Praxis", start: { dateTime: "2026-12-15T09:00:00+01:00" }, end: { dateTime: "2026-12-15T10:00:00+01:00" } },
   { summary: "Frei", transparency: "transparent", start: { date: "2026-12-16" }, end: { date: "2026-12-17" } },
@@ -23,11 +24,15 @@ const events = (summary) => ({ statusCode: 200, body: { timeZone: "Europe/Berlin
 
 test("Werkzeug Google_Calendar: über das Autonomy Gate, Wirkung je Aktion (read → Lesen, create → Intern, sonst Außenwirkung)", () => {
   assert.deepEqual(p.tools.map((t) => t.name), ["Google_Calendar"]);
-  const v = p.tools[0].node.parameters.workflowInputs.value;
-  assert.deepEqual(JSON.parse(v.effect), { field: "action", map: { read: "read", create: "internal", update: "internal", delete: "internal" }, default: "external" });
-  assert.match(v.args, /\$fromAI\('action'/);
-  assert.equal(p.tools[0].node.parameters.workflowId.value, "{{WORKFLOW:Autonomy Gate}}");
-  assert.match(p.tools[0].node.parameters.description, /alle verfügbaren Kalender-Werkzeuge/);
+  const t = p.tools[0];
+  assert.equal(p.pluginApi, 2); assert.equal(t.node, undefined, "deklarativ: den Knoten baut der Kern");
+  assert.equal(t.workflow, "Calendar");
+  assert.deepEqual(t.effect, { field: "action", map: { read: "read", create: "internal", update: "internal", delete: "internal" }, default: "external" });
+  assert.deepEqual(t.params.filter((x) => x.required).map((x) => x.name), ["action"]);
+  assert.match(t.description, /alle verfügbaren Kalender-Werkzeuge/);
+  assert.ok(!p.requires.includes("CREDENTIAL:Portal PostgreSQL"), "keine Kerntabellen über die Datenbank");
+  assert.ok(wf("Calendar").nodes.every((n) => n.type !== "n8n-nodes-base.postgres"));
+  assert.ok(wf("Calendar").nodes.find((n) => n.name === "Start").parameters.workflowInputs.values.some((v) => v.name === "xforce" && v.type === "object"));
   assert.equal(wf("Calendar").settings.callerIds, "{{WORKFLOW:Autonomy Gate}}");
   assert.equal(wf("Page").settings.saveDataSuccessExecution, "none");
   assert.equal(wf("Page").settings.saveDataErrorExecution, "none");
@@ -38,7 +43,10 @@ test("Zuordnung: Kalender nach Namen, Lesen ohne Namen = alle, Eintragen nur mit
   const links = [link("Vertrieb", "write"), link("Company", "read", "read", "company@example.com"), { ...link("Fremd"), memberId: 9 }];
   const all = planCall({ action: "read" }, links);
   assert.deepEqual(all.targets.map((t) => t.name), ["Company", "Vertrieb"]);
-  assert.equal(all.sender, "anna@example.org");
+  assert.equal(all.external, true); assert.equal(all.memberId, 3);
+  assert.equal(planCall({ action: "read" }, links, xforce({ external: false })).external, false);
+  assert.match(planCall({ action: "read" }, links, null).error, /Laufkontext/);
+  assert.match(planCall({ action: "read" }, links, { memberId: 3 }).error, /Laufkontext/, "nur Vertrag-1-Kontext vom Gate");
   assert.deepEqual(planCall({ action: "read", calendar: "vertrieb" }, links).targets.map((t) => t.name), ["Vertrieb"]);
   assert.match(planCall({ action: "read", calendar: "Fremd" }, links).error, /nicht zugeordnet\. Verfügbar: Company, Vertrieb/);
   assert.deepEqual(planCall({ action: "create" }, links).targets.map((t) => t.name), ["Vertrieb"]);
@@ -50,8 +58,8 @@ test("Zuordnung: Kalender nach Namen, Lesen ohne Namen = alle, Eintragen nur mit
 });
 
 test("Lesen: ein Abruf je Kalender; externe E-Mail-Läufe nur belegt und ohne Namen; nie Beschreibung oder Teilnehmer", () => {
-  const two = plan({ channel: "Email", sender: "anna@example.org", targets: [link("Vertrieb"), link("Privat", "read", "read", "privat@example.com")] });
-  const ext = prepare({ action: "read", from: "2026-12-15T00:00:00+01:00", to: "2026-12-20T00:00:00+01:00" }, two, [{ sender_class: "external" }]);
+  const two = plan({ external: true, targets: [link("Vertrieb"), link("Privat", "read", "read", "privat@example.com")] });
+  const ext = prepare({ action: "read", from: "2026-12-15T00:00:00+01:00", to: "2026-12-20T00:00:00+01:00" }, two);
   assert.equal(ext.length, 2); assert.equal(ext[0].external, true);
   assert.match(ext[1].url, /calendars\/privat%40example\.com\/events\?/);
   assert.match(ext[0].url, /fields=timeZone,items\(id,summary,location,start,end,transparency,status,extendedProperties\/private\)/);
@@ -60,7 +68,7 @@ test("Lesen: ein Abruf je Kalender; externe E-Mail-Läufe nur belegt und ohne Na
   assert.deepEqual(busy.busy, [{ start: "2026-12-15T09:00:00+01:00", end: "2026-12-15T10:00:00+01:00" }]);
   assert.equal(busy.incomplete, true);
   for (const word of ["Arzt", "Vertrieb", "Privat"]) assert.ok(!JSON.stringify(busy).includes(word), word);
-  const internal = prepare({ action: "read" }, { ...two, channel: "PortalChat" });
+  const internal = prepare({ action: "read" }, { ...two, external: false });
   assert.equal(internal[0].external, false);
   const details = run("Calendar", "Format Result", [events("Arzt"), { statusCode: 404, body: {} }], { "Prepare Call": internal })[0];
   assert.deepEqual(details.calendars[0].events.map((e) => e.title), ["Arzt", "Frei"]);

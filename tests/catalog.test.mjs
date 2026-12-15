@@ -1,0 +1,26 @@
+// Prüfliste des Katalogs (tools/build.mjs): gleiche Regeln wie die Plugins API, plus Regeln für die Aufnahme.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { validate } from "../tools/build.mjs";
+
+const cal = JSON.parse(readFileSync(new URL("../plugins/google-calendar/plugin.json", import.meta.url), "utf8"));
+const copy = () => structuredClone(cal);
+const errs = (p) => validate(p, "google-calendar").join(" | ");
+
+test("Google Kalender erfüllt die Prüfliste", () => assert.equal(errs(cal), ""));
+
+test("Kernschnittstelle, Werkzeuge, Webhooks, Läufe und feste IDs", () => {
+  let p = copy(); p.requires.push("TABLE:Agent Logs"); assert.match(errs(p), /kein öffentlicher Kernbaustein/);
+  p = copy(); p.requires.push("CREDENTIAL:Portal PostgreSQL"); assert.match(errs(p), /kein öffentlicher Kernbaustein/, "Datenbank nur Vertrag 1");
+  p = copy(); p.tools[0].name = "Calendar_Read"; assert.match(errs(p), /Name muss zur Plugin-ID passen/);
+  p = copy(); p.tools[0].params.push({ name: "xforce", type: "string", description: "x" }); assert.match(errs(p), /reserviert/);
+  p = copy(); p.tools[0].node = {}; assert.match(errs(p), /ab Plugin-Vertrag 2 deklarativ/);
+  p = copy(); p.workflows[0].workflow.settings.callerPolicy = "any"; assert.match(errs(p), /callerPolicy/);
+  p = copy(); delete p.workflows[1].workflow.nodes[0].parameters.authentication; assert.match(errs(p), /Header-Auth/);
+  p = copy(); p.workflows[1].workflow.nodes.push({ name: "Hook", type: "n8n-nodes-base.webhook", parameters: { path: "ai-xforce/plugin/google-calendar/public/cb" } });
+  assert.match(errs(p), /access\.public/); p.access.public = ["ai-xforce/plugin/google-calendar/public/cb"]; assert.equal(errs(p), "");
+  p = copy(); p.workflows[1].workflow.settings.saveDataSuccessExecution = "all"; assert.match(errs(p), /speichert Läufe/);
+  p = copy(); p.workflows[0].workflow.nodes.find((n) => n.credentials).credentials.googleApi.id = "AbCdEfGh12345678"; assert.match(errs(p), /Zugang ohne Platzhalter/);
+  p = copy(); p.pluginApi = 3; assert.match(errs(p), /Plugin-API/);
+});
