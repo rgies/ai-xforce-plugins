@@ -4,14 +4,14 @@
   {
    "id": "google-calendar",
    "name": "Google Kalender",
-   "version": "1.0.2",
-   "description": "Termine im Google Kalender lesen und eintragen über ein Google-Dienstkonto. Werkzeuge Google Calendar Read und Write; Zuordnung je KI-Mitarbeiter.",
+   "version": "2.0.0",
+   "description": "Termine im Google Kalender lesen und eintragen über ein Google-Dienstkonto. Werkzeug Google Calendar; je KI-Mitarbeiter mehrere benannte Kalender mit eigenem Recht.",
    "author": "AI-XForce",
    "license": "Apache-2.0",
    "tier": "official",
    "pluginApi": 1,
-   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-calendar-1.0.2.xforce-plugin.json",
-   "sha256": "b7a06a1403a633e688de8879c01f6e0be3748adf1e55303149bea6c49395b1c6",
+   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-calendar-2.0.0.xforce-plugin.json",
+   "sha256": "7eb74f101ba7fc9b421bdad4e91048112396f6d528e381bc604e202edb15269e",
    "access": {
     "internet": [
      "www.googleapis.com",
@@ -26,8 +26,7 @@
     ]
    },
    "tools": [
-    "Google_Calendar_Read",
-    "Google_Calendar_Write"
+    "Google_Calendar"
    ]
   }
  ]

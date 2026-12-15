@@ -1,6 +1,6 @@
 # Google Kalender
 
-KI-Mitarbeiter lesen Termine und tragen neue in einen Google Kalender ein. Der Zugang läuft über ein **Google-Dienstkonto**: ein technisches Google-Konto deiner Installation. Jede Person gibt ihren Kalender in Google selbst für dieses Konto frei; AI-XForce sieht nur Kalender, die so freigegeben sind.
+KI-Mitarbeiter lesen Termine und tragen neue in Google Kalender ein, zum Beispiel in einen Teamkalender „Vertrieb“, einen Firmenkalender und den eigenen Kalender. Der Zugang läuft über ein **Google-Dienstkonto**: ein technisches Google-Konto deiner Installation. Jede Person gibt ihren Kalender in Google selbst für dieses Konto frei; AI-XForce sieht nur Kalender, die so freigegeben sind.
 
 **Aufwand:** einmal pro Installation etwa 5 Minuten (Schritt 1), danach pro Kalender etwa 1 Minute (Schritt 2 und 3).
 
@@ -29,19 +29,23 @@ Die Hinweise der Cloud Console zu Dienstkontoschlüsseln sind allgemein: Google 
    - **Änderungen an Terminen vornehmen** – Lesen und Eintragen.
    - **Alle Termindetails anzeigen** – nur Lesen.
    Dass Google die Adresse nicht benachrichtigen kann, ist normal.
-4. Auf der Plugin-Seite bei *Schritt 2* den KI-Mitarbeiter und die **Kalender-ID** wählen → *Zuordnen und testen*. Die ID des Hauptkalenders ist die Adresse des Google-Kontos (z. B. `name@gmail.com`); bei weiteren Kalendern steht sie in deren Einstellungen unter *Kalender integrieren*.
-5. Erwartet in der Liste: **Lesen und Schreiben** (bzw. **Nur Lesen**). Google braucht manchmal eine Minute, bis eine neue Freigabe wirkt; dann *Testen* erneut klicken.
+4. Auf der Plugin-Seite bei *Schritt 2* den KI-Mitarbeiter, einen kurzen **Namen** (z. B. „Vertrieb“), die **Kalender-ID** und das **Recht** (*Nur lesen* oder *Lesen und Eintragen*) wählen → *Zuordnen und testen*. Die ID des Hauptkalenders ist die Adresse des Google-Kontos (z. B. `name@gmail.com`); bei weiteren Kalendern steht sie in deren Einstellungen unter *Kalender integrieren*.
+5. Erwartet in der Liste: **Lesen und Eintragen** (bzw. **Nur Lesen**). Google braucht manchmal eine Minute, bis eine neue Freigabe wirkt; dann *Testen* erneut klicken.
 
-Jeder KI-Mitarbeiter nutzt genau einen Kalender; eine neue Zuordnung ersetzt die alte.
+Ein KI-Mitarbeiter kann bis zu 10 Kalender haben. Unter dem Namen spricht er einen Kalender an; ein zweiter Eintrag mit demselben Namen ersetzt die Zuordnung. Das Recht in der Zuordnung legt fest, was er darf, auch wenn Google mehr erlaubt. Namen über alle Kalender-Plugins hinweg eindeutig halten.
 
 ## Schritt 3 · Werkzeuge freigeben
-In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* **Google Calendar Read** und **Google Calendar Write** freigeben. Ob Termine ohne Rückfrage eingetragen werden, bestimmt seine Autonomiestufe; bei Läufen aus E-Mails externer Absender fragt AI-XForce immer nach.
+In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* **Google Calendar** freigeben. Lesen läuft ohne Rückfrage. Ob Termine ohne Rückfrage eingetragen werden, bestimmt seine Autonomiestufe; bei Läufen aus E-Mails externer Absender fragt AI-XForce immer nach.
 
-## Was die Werkzeuge tun
-| Werkzeug | Wirkung | Verhalten |
+## Was das Werkzeug tut
+Ein Werkzeug `Google_Calendar` mit dem Parameter `action`. Das Autonomy Gate leitet die Wirkung aus der Aktion ab.
+
+| Aktion | Wirkung | Verhalten |
 |---|---|---|
-| `Google_Calendar_Read` | Lesen | Termine eines Zeitraums (höchstens 31 Tage). Interne Läufe: Titel, Ort, Zeit. Läufe aus E-Mails ohne internen Absender: nur belegte Zeiten. Beschreibung und Teilnehmer nie. |
-| `Google_Calendar_Write` | Intern | Legt einen Termin an, ohne Gäste und ohne Benachrichtigung durch Google, markiert als von AI-XForce angelegt. Nur mit Schreibfreigabe in Google. |
+| `read` | Lesen | Termine eines Zeitraums (höchstens 31 Tage). Mit `calendar` ein Kalender, ohne alle zugeordneten. Interne Läufe: Titel, Ort, Zeit je Kalender. Läufe aus E-Mails ohne internen Absender: nur belegte Zeiten, zusammengeführt und ohne Kalendernamen. Beschreibung und Teilnehmer nie. |
+| `create` | Intern | Legt einen Termin an, ohne Gäste und ohne Benachrichtigung durch Google, markiert als von AI-XForce angelegt. Nur bei Recht *Lesen und Eintragen* und Schreibfreigabe in Google. `calendar` ist nötig, wenn mehrere Kalender beschreibbar sind. |
+
+Ein unbekannter Kalendername liefert die Liste der zugeordneten Namen. Die Werkzeugbeschreibung weist den KI-Mitarbeiter an, bei Fragen zur Verfügbarkeit alle verfügbaren Kalender-Werkzeuge zu prüfen.
 
 ## Wenn etwas nicht klappt
 | Anzeige | Ursache | Lösung |
@@ -52,12 +56,16 @@ In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* **Google Calendar R
 | Cloud Console: Schlüsselerstellung deaktiviert | Organisationsrichtlinie `iam.disableServiceAccountKeyCreation` (nur Google-Workspace-Organisationen) | Admin der Organisation fragen oder ein Projekt ohne diese Richtlinie nutzen |
 | „Nicht freigegeben“ | Freigabe fehlt, falsche Kalender-ID oder Freigabe noch nicht aktiv | Schritt 2 prüfen, eine Minute warten, *Testen*; die Meldung zeigt Googles Antwort |
 | Adresse lässt sich in Google nicht hinzufügen | Google Workspace erlaubt keine Freigabe nach außen | Admin-Konsole → Kalender → Freigabeeinstellungen |
-| „Nur Lesen“, obwohl Eintragen gewünscht | Berechtigung „Alle Termindetails anzeigen“ | Auf „Änderungen an Terminen vornehmen“ ändern, *Testen* |
+| „Nur Lesen – Google erlaubt kein Eintragen“ | Recht *Lesen und Eintragen*, in Google aber nur „Alle Termindetails anzeigen“ | In Google auf „Änderungen an Terminen vornehmen“ ändern, *Testen* |
+| Agent meldet „… ist mir nicht zugeordnet“ | Kalendername falsch oder Zuordnung fehlt | Namen in der Liste prüfen oder Zuordnung anlegen |
 | Agent meldet „Mir ist kein Kalender zugeordnet“ | Schritt 2.4 fehlt für diesen KI-Mitarbeiter | Zuordnung anlegen |
+
+## Von Version 1.x auf 2.0
+Version 2.0 ändert Werkzeug und Tabelle (ein Werkzeug statt zwei, mehrere benannte Kalender je KI-Mitarbeiter). Ein Update wird nicht unterstützt: Plugin mit *Entfernen inkl. Daten* (purge) löschen, 2.0 installieren und Schlüssel sowie Zuordnungen neu einrichten.
 
 ## Daten und Betrieb ohne Portal
 - Zugang *Google Calendar Service Account* (n8n-Credential, Typ Google Service Account, Bereich Kalender).
-- Tabelle *Google Calendar Links*: KI-Mitarbeiter (`memberId`) → Kalender-ID, Zugriff, Zeitzone, letzter Test.
+- Tabelle *Google Calendar Links*: je Zeile KI-Mitarbeiter (`memberId`), Name, Kalender-ID, gewünschtes Recht (`allow`: `read`/`write`), Googles Freigabe beim letzten Test (`access`: `write`/`read`/`none`), Zeitzone, letzter Test.
 - Tabelle *Google Calendar Account*: Adresse und Projekt des Dienstkontos, Ergebnis des letzten Schlüsseltests (kein Schlüssel).
 
 Ohne Portal den Zugang in n8n pflegen und die Zeilen der beiden Tabellen bearbeiten.
@@ -65,5 +73,6 @@ Ohne Portal den Zugang in n8n pflegen und die Zeilen der beiden Tabellen bearbei
 ## Grenzen
 - Keine Einladungen an Gäste: Mit einem Dienstkonto ohne Google Workspace verschickt Google keine Einladungen. Geplant als späterer Schritt mit Wirkung nach außen.
 - Ändern und Löschen von Terminen folgt in einer späteren Version (nur selbst angelegte Termine).
+- Abonnierte bzw. per URL importierte Kalender erreicht das Dienstkonto nicht, weil sie nur im Konto der abonnierenden Person existieren. Dafür ist ein eigenes Plugin für ICS-Adressen vorgesehen.
 - Ein neuer Schlüssel ersetzt den alten sofort; lehnt Google ihn ab, zeigt die Seite „Schlüssel ungültig“, bis ein gültiger hochgeladen ist.
 - Warum kein „Mit Google anmelden“ (OAuth)? Es bräuchte pro Installation ebenfalls ein Cloud-Projekt mit Zustimmungsbildschirm und OAuth-Client, Verbindungen liefen im Testmodus nach 7 Tagen ab, und veröffentlichte Apps ohne Google-Prüfung zeigen jeder Person eine Warnung. Das Dienstkonto ist einmal eingerichtet und läuft dauerhaft.
