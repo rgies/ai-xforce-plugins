@@ -4,7 +4,7 @@ Geprüfter Katalog der Plugins für [AI-XForce](https://github.com/rgies/ai-xfor
 
 | Plugin | Stufe | Werkzeuge |
 |---|---|---|
-| [Google Kalender](plugins/google-calendar/README.md) | Offiziell | `Google_Calendar_Read`, `Google_Calendar_Write` |
+| [Google Kalender](plugins/google-calendar/README.md) | Offiziell | `Google_Calendar` |
 
 ## Aufbau
 - `plugins/<id>/plugin.json`: Quelle des Plugins (Paketformat 1, siehe [Workforce-Integration](https://github.com/rgies/ai-xforce-community/blob/main/docs/workforce-integration.md#plugin-paket-format-1)).
@@ -15,7 +15,7 @@ Geprüfter Katalog der Plugins für [AI-XForce](https://github.com/rgies/ai-xfor
 ## Ein Plugin aufnehmen (auch von Dritten)
 Per Pull Request mit `plugins/<id>/plugin.json`, README des Plugins, Tests und dem gebauten `dist/` bzw. `catalog.json`. Ein Maintainer prüft vor dem Merge:
 1. Paketformat und CI (`node tools/build.mjs --check`, Tests).
-2. Kernbezüge nur über `requires`; Webhooks nur unter `ai-xforce/plugin/<id>`; Werkzeugnamen `<Objekt>_<Aktion>`; Werkzeuge nur über das Autonomy Gate mit passender Wirkung (`read`, `internal`, `external`).
+2. Kernbezüge nur über `requires`; Webhooks nur unter `ai-xforce/plugin/<id>`; Werkzeugnamen `<Objekt>_<Aktion>` (ein Werkzeug mit mehreren Aktionen: `<Objekt>` plus Parameter `action` und Wirkung je Aktion); Werkzeuge nur über das Autonomy Gate mit passender Wirkung (`read`, `internal`, `external`).
 3. Code-Knoten und HTTP-Aufrufe vollständig gelesen: keine Daten an andere Ziele als die in `access` genannten, keine Geheimnisse in Tabellen, Antworten oder gespeicherten Läufen.
 4. Plugin-Daten in eigenen Tabellen und Zugängen, ohne Portal in n8n pflegbar.
 

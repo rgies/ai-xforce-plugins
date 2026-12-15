@@ -11,52 +11,74 @@ function run(key, name, input, nodes) {
   const $ = (n) => ({ isExecuted: n in nodes, first: () => items(nodes[n])[0], all: () => items(nodes[n]) });
   return new Function("$input", "$", code(key, name))({ first: () => items(input)[0], all: () => items(input) }, $).map((i) => i.json);
 }
-const link = (access = "write") => ({ memberId: 3, calendarId: "robert@example.com", access, timeZone: "Europe/Berlin" });
-const plan = (over = {}) => ({ ok: true, op: "read", memberId: 3, agentName: "Eva", channel: "PortalChat", sender: "", link: link(), ...over });
-const prepare = (start, p0, receipt = []) => run("Calendar", "Prepare Call", [], { "Plan Call": [p0], Start: [start], "Read Receipt": receipt })[0];
+const link = (name = "Robert", allow = "write", access = "write", calendarId = "robert@example.com") => ({ id: name, memberId: 3, name, calendarId, allow, access, timeZone: "Europe/Berlin" });
+const plan = (over = {}) => ({ ok: true, action: "read", memberId: 3, agentName: "Eva", channel: "PortalChat", sender: "", targets: [link()], ...over });
+const prepare = (start, p0, receipt = []) => run("Calendar", "Prepare Call", [], { "Plan Call": [p0], Start: [start], "Read Receipt": receipt });
+const ctx = { callerWorkflowId: "runtime-3", agentName: "Eva", sourceChannel: "Email", sessionId: "Eva_dialog_email_Anna@Example.org" };
+const planCall = (start, links) => run("Calendar", "Plan Call", [], { Start: [start], "Resolve MCP Context": [{ context: ctx }], "Read Personnel": [{ id: 1, memberId: 3, name: "Eva", workflowId: "runtime-3" }], "Read Links": links })[0];
+const events = (summary) => ({ statusCode: 200, body: { timeZone: "Europe/Berlin", items: [
+  { summary, location: "Praxis", start: { dateTime: "2026-12-15T09:00:00+01:00" }, end: { dateTime: "2026-12-15T10:00:00+01:00" } },
+  { summary: "Frei", transparency: "transparent", start: { date: "2026-12-16" }, end: { date: "2026-12-17" } },
+  { summary: "Abgesagt", status: "cancelled", start: { dateTime: "x" }, end: { dateTime: "y" } }] } });
 
-test("Werkzeuge: Namen <Objekt>_<Aktion>, über das Autonomy Gate, Wirkung Lesen bzw. Intern", () => {
-  assert.deepEqual(p.tools.map((t) => [t.name, t.node.parameters.workflowInputs.value.effect]), [["Google_Calendar_Read", "read"], ["Google_Calendar_Write", "internal"]]);
-  for (const t of p.tools) assert.equal(t.node.parameters.workflowId.value, "{{WORKFLOW:Autonomy Gate}}");
+test("Werkzeug Google_Calendar: über das Autonomy Gate, Wirkung je Aktion (read → Lesen, create → Intern, sonst Außenwirkung)", () => {
+  assert.deepEqual(p.tools.map((t) => t.name), ["Google_Calendar"]);
+  const v = p.tools[0].node.parameters.workflowInputs.value;
+  assert.deepEqual(JSON.parse(v.effect), { field: "action", map: { read: "read", create: "internal" }, default: "external" });
+  assert.match(v.args, /\$fromAI\('action'/);
+  assert.equal(p.tools[0].node.parameters.workflowId.value, "{{WORKFLOW:Autonomy Gate}}");
+  assert.match(p.tools[0].node.parameters.description, /alle verfügbaren Kalender-Werkzeuge/);
   assert.equal(wf("Calendar").settings.callerIds, "{{WORKFLOW:Autonomy Gate}}");
   assert.equal(wf("Page").settings.saveDataSuccessExecution, "none");
   assert.equal(wf("Page").settings.saveDataErrorExecution, "none");
+  assert.deepEqual(p.tables.find((t) => t.key === "Links").columns.map((c) => c.name), ["memberId", "name", "calendarId", "allow", "access", "timeZone", "checkedAt", "message"]);
 });
 
-test("Zuordnung: Kalender des aufrufenden KI-Mitarbeiters, sonst klare Absage", () => {
-  const ctx = { callerWorkflowId: "runtime-3", agentName: "Eva", sourceChannel: "Email", sessionId: "Eva_dialog_email_Anna@Example.org" };
-  const nodes = (links) => ({ Start: [{ op: "read" }], "Resolve MCP Context": [{ context: ctx }], "Read Personnel": [{ id: 1, memberId: 3, name: "Eva", workflowId: "runtime-3" }], "Read Links": links });
-  const ok = run("Calendar", "Plan Call", [], nodes([{ id: 1, ...link() }]))[0];
-  assert.equal(ok.memberId, 3); assert.equal(ok.sender, "anna@example.org");
-  assert.match(run("Calendar", "Plan Call", [], nodes([]))[0].error, /kein Kalender zugeordnet/);
+test("Zuordnung: Kalender nach Namen, Lesen ohne Namen = alle, Eintragen nur mit Recht", () => {
+  const links = [link("Vertrieb", "write"), link("Company", "read", "read", "company@example.com"), { ...link("Fremd"), memberId: 9 }];
+  const all = planCall({ action: "read" }, links);
+  assert.deepEqual(all.targets.map((t) => t.name), ["Company", "Vertrieb"]);
+  assert.equal(all.sender, "anna@example.org");
+  assert.deepEqual(planCall({ action: "read", calendar: "vertrieb" }, links).targets.map((t) => t.name), ["Vertrieb"]);
+  assert.match(planCall({ action: "read", calendar: "Fremd" }, links).error, /nicht zugeordnet\. Verfügbar: Company, Vertrieb/);
+  assert.deepEqual(planCall({ action: "create" }, links).targets.map((t) => t.name), ["Vertrieb"]);
+  assert.match(planCall({ action: "create", calendar: "Company" }, links).error, /„Company“ darf ich nur lesen/);
+  assert.match(planCall({ action: "create" }, [...links, link("Privat")]).error, /Bitte den Kalender angeben: Privat, Vertrieb/);
+  assert.match(planCall({ action: "create" }, [link("Company", "read")]).error, /in keinen meiner Kalender/);
+  assert.match(planCall({ action: "delete" }, links).error, /Unbekannte Aktion/);
+  assert.match(planCall({ action: "read" }, []).error, /kein Kalender zugeordnet/);
 });
 
-test("Lesen: externe E-Mail-Läufe nur belegt, interne mit Titel; nie Beschreibung oder Teilnehmer", () => {
-  const ext = prepare({ op: "read", from: "2026-12-15T00:00:00+01:00", to: "2026-12-20T00:00:00+01:00" }, plan({ channel: "Email", sender: "anna@example.org" }), [{ sender_class: "external" }]);
-  assert.equal(ext.external, true);
-  assert.match(ext.url, /fields=timeZone,items\(summary,location,start,end,transparency,status\)/);
-  const internal = prepare({ op: "read" }, plan({ channel: "Email" }), [{ sender_class: "internal" }]);
-  assert.equal(internal.external, false);
-  assert.match(prepare({ op: "read", from: "2026-12-01T00:00:00Z", to: "2027-01-15T00:00:00Z" }, plan()).error, /31 Tage/);
-  const events = { statusCode: 200, body: { timeZone: "Europe/Berlin", items: [
-    { summary: "Arzt", location: "Praxis", start: { dateTime: "2026-12-15T09:00:00+01:00" }, end: { dateTime: "2026-12-15T10:00:00+01:00" } },
-    { summary: "Frei", transparency: "transparent", start: { date: "2026-12-16" }, end: { date: "2026-12-17" } },
-    { summary: "Abgesagt", status: "cancelled", start: { dateTime: "x" }, end: { dateTime: "y" } }] } };
-  const busy = run("Calendar", "Format Result", [events], { "Prepare Call": [ext] })[0];
+test("Lesen: ein Abruf je Kalender; externe E-Mail-Läufe nur belegt und ohne Namen; nie Beschreibung oder Teilnehmer", () => {
+  const two = plan({ channel: "Email", sender: "anna@example.org", targets: [link("Vertrieb"), link("Privat", "read", "read", "privat@example.com")] });
+  const ext = prepare({ action: "read", from: "2026-12-15T00:00:00+01:00", to: "2026-12-20T00:00:00+01:00" }, two, [{ sender_class: "external" }]);
+  assert.equal(ext.length, 2); assert.equal(ext[0].external, true);
+  assert.match(ext[1].url, /calendars\/privat%40example\.com\/events\?/);
+  assert.match(ext[0].url, /fields=timeZone,items\(summary,location,start,end,transparency,status\)/);
+  assert.match(prepare({ action: "read", from: "2026-12-01T00:00:00Z", to: "2027-01-15T00:00:00Z" }, plan())[0].error, /31 Tage/);
+  const busy = run("Calendar", "Format Result", [events("Arzt"), { statusCode: 404, body: {} }], { "Prepare Call": ext })[0];
   assert.deepEqual(busy.busy, [{ start: "2026-12-15T09:00:00+01:00", end: "2026-12-15T10:00:00+01:00" }]);
-  assert.ok(!JSON.stringify(busy).includes("Arzt"));
-  const details = run("Calendar", "Format Result", [events], { "Prepare Call": [internal] })[0];
-  assert.deepEqual(details.events.map((e) => e.title), ["Arzt", "Frei"]);
+  assert.equal(busy.incomplete, true);
+  for (const word of ["Arzt", "Vertrieb", "Privat"]) assert.ok(!JSON.stringify(busy).includes(word), word);
+  const internal = prepare({ action: "read" }, { ...two, channel: "PortalChat" });
+  assert.equal(internal[0].external, false);
+  const details = run("Calendar", "Format Result", [events("Arzt"), { statusCode: 404, body: {} }], { "Prepare Call": internal })[0];
+  assert.deepEqual(details.calendars[0].events.map((e) => e.title), ["Arzt", "Frei"]);
+  assert.deepEqual(details.calendars[1], { calendar: "Privat", error: "nicht für AI-XForce freigegeben" });
+  assert.equal(run("Calendar", "Format Result", [{ statusCode: 404 }, { statusCode: 500 }], { "Prepare Call": internal })[0].ok, false);
 });
 
-test("Eintragen: nur mit Schreibrecht, ohne Gäste und Benachrichtigung, Zeitzone des Kalenders", () => {
-  const w = prepare({ op: "write", title: "Abstimmung", start: "2026-12-18T10:00:00", end: "2026-12-18T11:00:00", location: "Video" }, plan({ op: "write" }));
+test("Eintragen: nur mit Google-Schreibrecht, ohne Gäste und Benachrichtigung, Zeitzone des Kalenders", () => {
+  const w = prepare({ action: "create", title: "Abstimmung", start: "2026-12-18T10:00:00", end: "2026-12-18T11:00:00", location: "Video" }, plan({ action: "create" }))[0];
   assert.match(w.url, /\/events\?sendUpdates=none$/);
+  assert.equal(w.calendar, "Robert");
   assert.equal(w.body.attendees, undefined);
   assert.deepEqual(w.body.start, { dateTime: "2026-12-18T10:00:00", timeZone: "Europe/Berlin" });
   assert.equal(w.body.extendedProperties.private.aiXforce, "1");
-  assert.match(prepare({ op: "write", title: "X", start: "2026-12-18T10:00:00Z", end: "2026-12-18T11:00:00Z" }, plan({ op: "write", link: link("read") })).error, /nur lesen/);
-  assert.match(prepare({ op: "write", title: "X", start: "2026-12-18T11:00:00Z", end: "2026-12-18T10:00:00Z" }, plan({ op: "write" })).error, /Ende nach Beginn/);
+  assert.match(prepare({ action: "create", title: "X", start: "2026-12-18T10:00:00Z", end: "2026-12-18T11:00:00Z" }, plan({ action: "create", targets: [link("Robert", "write", "read")] }))[0].error, /Google erlaubt im Kalender „Robert“ nur das Lesen/);
+  assert.match(prepare({ action: "create", title: "X", start: "2026-12-18T11:00:00Z", end: "2026-12-18T10:00:00Z" }, plan({ action: "create" }))[0].error, /Ende nach Beginn/);
+  const done = run("Calendar", "Format Result", [{ statusCode: 200, body: { id: "e1", start: { dateTime: "a" }, end: { dateTime: "b" } } }], { "Prepare Call": [w] })[0];
+  assert.equal(done.ok, true); assert.equal(done.calendar, "Robert");
 });
 
 test("Seite: Upload prüft den Schlüssel; Zuordnung erst mit gültigem Schlüssel", () => {
@@ -66,10 +88,20 @@ test("Seite: Upload prüft den Schlüssel; Zuordnung erst mit gültigem Schlüss
   const key = { type: "service_account", client_email: "kal@proj.iam.gserviceaccount.com", private_key: "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n", project_id: "proj" };
   const up = req({ action: "key-upload", values: { key: JSON.stringify(key) } });
   assert.equal(up.route, "key"); assert.equal(up.method, "PATCH"); assert.equal(up.body.data.httpNode, true);
-  assert.equal(req({ action: "link-set", values: { memberId: "3", calendarId: "robert@example.com" } }).status, 409);
+  const set = (v) => ({ action: "link-set", values: { memberId: "3", name: "Vertrieb", calendarId: "vertrieb@example.com", allow: "write", ...v } });
+  assert.equal(req(set()).status, 409);
   const ready = { "Read Account": [{ id: 1, keyStatus: "ok", email: key.client_email }] };
-  assert.equal(req({ action: "link-set", values: { memberId: "3", calendarId: "robert@example.com" } }, ready).route, "test");
-  assert.equal(req({ action: "link-set", values: { memberId: "9", calendarId: "robert@example.com" } }, ready).status, 400);
+  const ok = req(set(), ready);
+  assert.deepEqual([ok.route, ok.name, ok.allow], ["test", "Vertrieb", "write"]);
+  assert.equal(req(set({ memberId: "9" }), ready).status, 400);
+  assert.equal(req(set({ name: "" }), ready).status, 400);
+  assert.equal(req(set({ allow: "admin" }), ready).status, 400);
+  const taken = { ...ready, "Read Links": [{ id: 7, memberId: 3, name: "Team", calendarId: "vertrieb@example.com", allow: "read" }] };
+  assert.match(req(set(), taken).body.error, /schon als „Team“/);
+  assert.equal(req(set({ name: "team" }), taken).route, "test");
+  const full = { ...ready, "Read Links": Array.from({ length: 10 }, (_, k) => ({ id: k, memberId: 3, name: "K" + k, calendarId: "k" + k + "@example.com" })) };
+  assert.match(req(set(), full).body.error, /Höchstens 10/);
+  assert.equal(req(set({ name: "k3", calendarId: "k3@example.com" }), full).route, "test");
 });
 
 test("HTTP-Knoten: POST mit festem Körper, GET ohne (n8n wertet sendBody nicht als Ausdruck aus)", () => {
@@ -81,4 +113,23 @@ test("HTTP-Knoten: POST mit festem Körper, GET ohne (n8n wertet sendBody nicht 
     else assert.equal(n.parameters.sendBody, undefined, n.name);
   }
   assert.deepEqual(http.filter((n) => n.parameters.method === "POST").map((n) => n.name).sort(), ["Google Write", "Insert Into List"]);
+});
+
+test("Seite: Test vergleicht gewünschtes Recht mit Googles Freigabe; Liste zeigt Name und Recht", () => {
+  const t = { route: "test", memberId: 3, name: "Vertrieb", allow: "write", calendarId: "v@example.com" };
+  const result = (role, allow = "write", links = []) => run("Page", "Test Result", [{ statusCode: 200, body: { accessRole: role, timeZone: "Europe/Berlin" } }],
+    { "Plan Request": [{ ...t, allow }], "Insert Into List": [{ statusCode: 200 }], "Read Links": links })[0];
+  assert.equal(result("writer").row.message, "Lesen und Eintragen");
+  assert.equal(result("reader").row.message, "Nur Lesen – Google erlaubt kein Eintragen");
+  assert.equal(result("writer", "read").row.message, "Nur Lesen");
+  assert.equal(result("writer", "write", [{ id: 5, memberId: 3, name: "vertrieb" }]).rowId, 5);
+  assert.equal(result("writer", "write", [{ id: 5, memberId: 3, name: "Company" }]).rowId, null);
+  const rows = [{ id: 1, memberId: 3, name: "Vertrieb", calendarId: "v@example.com", allow: "write", access: "read", message: "x" },
+                { id: 2, memberId: 3, name: "Company", calendarId: "c@example.com", allow: "read", access: "read", message: "y" }];
+  const page = run("Page", "Describe", [], { "Read Account": [{ id: 1, keyStatus: "ok", email: "kal@p.iam.gserviceaccount.com" }], "Read Links": rows,
+    "Read Personnel": [{ id: 1, memberId: 3, name: "Eva", workflowId: "runtime-3", profile: "{}" }], "Plan Request": [{ route: "describe" }] })[0].body;
+  const list = page.sections.find((s) => s.id === "links");
+  assert.deepEqual(list.rows.map((r) => [r.cells.name, r.cells.allow, r.tone]), [["Company", "Nur lesen", "ok"], ["Vertrieb", "Lesen und Eintragen", "warn"]]);
+  assert.equal(page.status.label, "Prüfen");
+  assert.deepEqual(page.sections.find((s) => s.id === "link").fields.map((f) => f.name), ["memberId", "name", "calendarId", "allow"]);
 });
