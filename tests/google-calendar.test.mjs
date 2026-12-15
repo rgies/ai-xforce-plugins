@@ -24,7 +24,7 @@ const events = (summary) => ({ statusCode: 200, body: { timeZone: "Europe/Berlin
 test("Werkzeug Google_Calendar: über das Autonomy Gate, Wirkung je Aktion (read → Lesen, create → Intern, sonst Außenwirkung)", () => {
   assert.deepEqual(p.tools.map((t) => t.name), ["Google_Calendar"]);
   const v = p.tools[0].node.parameters.workflowInputs.value;
-  assert.deepEqual(JSON.parse(v.effect), { field: "action", map: { read: "read", create: "internal" }, default: "external" });
+  assert.deepEqual(JSON.parse(v.effect), { field: "action", map: { read: "read", create: "internal", update: "internal", delete: "internal" }, default: "external" });
   assert.match(v.args, /\$fromAI\('action'/);
   assert.equal(p.tools[0].node.parameters.workflowId.value, "{{WORKFLOW:Autonomy Gate}}");
   assert.match(p.tools[0].node.parameters.description, /alle verfügbaren Kalender-Werkzeuge/);
@@ -44,8 +44,8 @@ test("Zuordnung: Kalender nach Namen, Lesen ohne Namen = alle, Eintragen nur mit
   assert.deepEqual(planCall({ action: "create" }, links).targets.map((t) => t.name), ["Vertrieb"]);
   assert.match(planCall({ action: "create", calendar: "Company" }, links).error, /„Company“ darf ich nur lesen/);
   assert.match(planCall({ action: "create" }, [...links, link("Privat")]).error, /Bitte den Kalender angeben: Privat, Vertrieb/);
-  assert.match(planCall({ action: "create" }, [link("Company", "read")]).error, /in keinen meiner Kalender/);
-  assert.match(planCall({ action: "delete" }, links).error, /Unbekannte Aktion/);
+  assert.match(planCall({ action: "create" }, [link("Company", "read")]).error, /in keinem meiner Kalender/);
+  assert.match(planCall({ action: "move" }, links).error, /Unbekannte Aktion/);
   assert.match(planCall({ action: "read" }, []).error, /kein Kalender zugeordnet/);
 });
 
@@ -54,7 +54,7 @@ test("Lesen: ein Abruf je Kalender; externe E-Mail-Läufe nur belegt und ohne Na
   const ext = prepare({ action: "read", from: "2026-12-15T00:00:00+01:00", to: "2026-12-20T00:00:00+01:00" }, two, [{ sender_class: "external" }]);
   assert.equal(ext.length, 2); assert.equal(ext[0].external, true);
   assert.match(ext[1].url, /calendars\/privat%40example\.com\/events\?/);
-  assert.match(ext[0].url, /fields=timeZone,items\(summary,location,start,end,transparency,status\)/);
+  assert.match(ext[0].url, /fields=timeZone,items\(id,summary,location,start,end,transparency,status,extendedProperties\/private\)/);
   assert.match(prepare({ action: "read", from: "2026-12-01T00:00:00Z", to: "2027-01-15T00:00:00Z" }, plan())[0].error, /31 Tage/);
   const busy = run("Calendar", "Format Result", [events("Arzt"), { statusCode: 404, body: {} }], { "Prepare Call": ext })[0];
   assert.deepEqual(busy.busy, [{ start: "2026-12-15T09:00:00+01:00", end: "2026-12-15T10:00:00+01:00" }]);
@@ -108,11 +108,12 @@ test("HTTP-Knoten: POST mit festem Körper, GET ohne (n8n wertet sendBody nicht 
   const http = p.workflows.flatMap((w) => w.workflow.nodes).filter((n) => n.type === "n8n-nodes-base.httpRequest" && n.parameters.nodeCredentialType === "googleApi");
   assert.ok(http.length >= 5);
   for (const n of http) {
-    assert.ok(["GET", "POST"].includes(n.parameters.method), n.name);
-    if (n.parameters.method === "POST") assert.equal(n.parameters.sendBody, true, n.name);
+    assert.ok(["GET", "POST", "PATCH", "DELETE"].includes(n.parameters.method), n.name);
+    if (["POST", "PATCH"].includes(n.parameters.method)) assert.equal(n.parameters.sendBody, true, n.name);
     else assert.equal(n.parameters.sendBody, undefined, n.name);
   }
   assert.deepEqual(http.filter((n) => n.parameters.method === "POST").map((n) => n.name).sort(), ["Google Write", "Insert Into List"]);
+  assert.deepEqual(http.filter((n) => ["PATCH", "DELETE"].includes(n.parameters.method)).map((n) => n.name + ":" + n.parameters.method).sort(), ["Google Delete:DELETE", "Google Patch:PATCH"]);
 });
 
 test("Seite: Test vergleicht gewünschtes Recht mit Googles Freigabe; Liste zeigt Name und Recht", () => {
@@ -132,4 +133,42 @@ test("Seite: Test vergleicht gewünschtes Recht mit Googles Freigabe; Liste zeig
   assert.deepEqual(list.rows.map((r) => [r.cells.name, r.cells.allow, r.tone]), [["Company", "Nur lesen", "ok"], ["Vertrieb", "Lesen und Eintragen", "warn"]]);
   assert.equal(page.status.label, "Prüfen");
   assert.deepEqual(page.sections.find((s) => s.id === "link").fields.map((f) => f.name), ["memberId", "name", "calendarId", "allow"]);
+});
+
+test("Lesen: id nur bei Terminen, die AI-XForce angelegt hat", () => {
+  const internal = prepare({ action: "read" }, plan());
+  const res = { statusCode: 200, body: { items: [
+    { id: "own1", summary: "Abstimmung", extendedProperties: { private: { aiXforce: "1" } }, start: { dateTime: "a" }, end: { dateTime: "b" } },
+    { id: "foreign", summary: "Arzt", start: { dateTime: "c" }, end: { dateTime: "d" } }] } };
+  const ev = run("Calendar", "Format Result", [res], { "Prepare Call": internal })[0].calendars[0].events;
+  assert.equal(ev[0].id, "own1"); assert.equal(ev[1].id, undefined);
+  assert.ok(!JSON.stringify(ev).includes("aiXforce"));
+});
+
+test("Ändern und Löschen: nur eigene Termine, Prüfung vor der Ausführung, ohne Benachrichtigung", () => {
+  const p0 = plan({ action: "update" });
+  assert.match(prepare({ action: "update", eventId: "x" }, p0)[0].error, /Termin-ID/);
+  assert.match(prepare({ action: "update", eventId: "own12345" }, p0)[0].error, /Nichts zu ändern/);
+  assert.match(planCall({ action: "delete", calendar: "Company" }, [link("Company", "read")]).error, /nur lesen/);
+  const get = prepare({ action: "update", eventId: "own12345", start: "2026-12-18T14:00:00" }, p0)[0];
+  assert.equal(get.method, "GET"); assert.match(get.url, /\/events\/own12345\?fields=/);
+  const event = (own, over = {}) => ({ statusCode: 200, body: { id: "own12345", status: "confirmed", start: { dateTime: "2026-12-18T10:00:00+01:00" }, end: { dateTime: "2026-12-18T11:00:00+01:00" },
+    ...(own ? { extendedProperties: { private: { aiXforce: "1" } } } : {}), ...over } });
+  const check = (c, r) => run("Calendar", "Check Own", [r], { "Prepare Call": [c] })[0];
+  assert.match(check(get, event(false)).error, /nicht angelegt/);
+  assert.match(check(get, { statusCode: 404, body: {} }).error, /nicht \(mehr\)/);
+  assert.match(check(get, event(true, { status: "cancelled" })).error, /nicht \(mehr\)/);
+  assert.match(check(get, event(true)).error, /Ende nach Beginn/);
+  const moved = check(prepare({ action: "update", eventId: "own12345", start: "2026-12-18T09:00:00", title: "Neu" }, p0)[0], event(true));
+  assert.equal(moved.action, "update"); assert.match(moved.url, /\/events\/own12345\?sendUpdates=none/);
+  assert.deepEqual(moved.body, { summary: "Neu", start: { dateTime: "2026-12-18T09:00:00", timeZone: "Europe/Berlin" }, end: { dateTime: "2026-12-18T11:00:00+01:00" } });
+  const rename = check(prepare({ action: "update", eventId: "own12345", title: "Nur Titel" }, p0)[0], event(true));
+  assert.deepEqual(rename.body, { summary: "Nur Titel" });
+  const delGet = prepare({ action: "delete", eventId: "own12345" }, plan({ action: "delete" }))[0];
+  const del = check(delGet, event(true));
+  assert.equal(del.action, "delete"); assert.match(del.url, /\/events\/own12345\?sendUpdates=none$/);
+  const done = run("Calendar", "Format Result", [{ statusCode: 204, body: "" }], { "Prepare Call": [delGet] })[0];
+  assert.equal(done.ok, true); assert.match(done.message, /gelöscht/);
+  const patched = run("Calendar", "Format Result", [{ statusCode: 200, body: { id: "own12345", summary: "Neu", start: { dateTime: "s" }, end: { dateTime: "e" } } }], { "Prepare Call": [get] })[0];
+  assert.deepEqual([patched.ok, patched.title, patched.start], [true, "Neu", "s"]);
 });
