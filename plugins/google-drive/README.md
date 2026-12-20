@@ -53,10 +53,13 @@ Jede Datei wird vor dem Zugriff geprüft: Sie muss in einer zugeordneten Ablage 
 | Agent meldet „Mir ist keine Ablage … zugeordnet“ | Schritt 2 fehlt für diesen KI-Mitarbeiter | Ablage zuordnen |
 | Sheet: „Bereich prüfen“ | Tabellenname im Bereich falsch | Bereich wie `Tabelle1!A1:F50` angeben |
 
+## Updates
+*Einstellungen → Plugins → Installiert → Aktualisieren*; Ablagen bleiben erhalten. 1.0.1 ersetzt 1.0.0, die sich nicht installieren ließ (Workflows verwiesen aufeinander und wurden gleichzeitig veröffentlicht).
+
 ## Daten und Betrieb ohne Portal
 - Zugang *plugin google-drive · Google* (n8n-Credential, Typ Google OAuth2 API, Bereich Drive).
 - Tabelle *plugin google-drive · Links*: je Zeile KI-Mitarbeiter (`memberId`), Name, Ordner-ID und -Name, gewünschtes Recht (`allow`: `read`/`write`), Googles Recht beim letzten Test (`access`: `write`/`read`/`none`), letzter Test.
-- Workflows: *Google Drive - Kern* (gemeinsame Logik, Grenzwerte im Knoten *Configuration*), je Werkzeug ein Einstieg, *Google Drive - Seite*.
+- Workflows: je Werkzeug ein eigenständiger Workflow mit derselben Logik (Werkzeug und Grenzwerte im Knoten *Configuration*), dazu *Google Drive - Seite*.
 
 Ohne Portal im Zugang Client-ID und -Secret eintragen, in n8n verbinden und die Zeilen der Tabelle bearbeiten.
 

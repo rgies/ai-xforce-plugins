@@ -3,7 +3,7 @@ import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools'))
 import google_oauth as G
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 MAX_ABLAGEN = 10  # je KI-Mitarbeiter
 # Eigene Google-Verbindung des Plugins (OAuth, Einrichtung auf der Plugin-Seite); das System Setup bleibt anbieterneutral.
 SCOPE = 'https://www.googleapis.com/auth/drive'
@@ -13,7 +13,7 @@ PORTAL = {'httpHeaderAuth': {'id': '{{CREDENTIAL:Portal Header Auth}}', 'name': 
 DRIVE = 'https://www.googleapis.com/drive/v3'
 UPLOAD = 'https://www.googleapis.com/upload/drive/v3'
 SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets'
-# Welche Aktionen zu welchem Werkzeug gehören: das Werkzeug ist in der Personalakte einzeln freigegeben, der Kern-Workflow führt nur dessen Aktionen aus.
+# Welche Aktionen zu welchem Werkzeug gehören: das Werkzeug ist in der Personalakte einzeln freigegeben, sein Workflow führt nur dessen Aktionen aus.
 ACTIONS = {'Google_Drive': ['search', 'read'], 'Google_Drive_Doc': ['create', 'append', 'overwrite'], 'Google_Drive_Sheet': ['read_rows', 'append_rows']}
 INPUTS = ['action', 'ablage', 'query', 'fileId', 'title', 'content', 'range', 'rows']
 
@@ -45,15 +45,15 @@ DOC_MIME = 'application/vnd.google-apps.document'
 SHEET_MIME = 'application/vnd.google-apps.spreadsheet'
 FOLDER_MIME = 'application/vnd.google-apps.folder'
 
-# ---------------- Kern-Workflow (Ziel aller drei Werkzeuge über ihren Einstieg) ----------------
+# ---------------- Werkzeug-Workflow (Vorlage, je Werkzeug ein eigenständiger Workflow) ----------------
 plan = r"""
 // Google Drive: Ablagen (Ordner) des aufrufenden KI-Mitarbeiters, je Zuordnung mit Recht (Tabelle Links).
-// Aufrufer und Herkunft liefert das Autonomy Gate geprüft im Feld xforce (Plugin-Vertrag 2); das Werkzeug bestimmt der Einstieg (tool).
-const i = $('Start').first().json, x = i.xforce, cfg = $('Configuration').first().json;
+// Aufrufer und Herkunft liefert das Autonomy Gate geprüft im Feld xforce (Plugin-Vertrag 2); das Werkzeug steht fest im Knoten Configuration.
+const i = $('Start').first().json, x = i.xforce, cfg = $('Configuration').first().json, tool = cfg.tool;
 const out = error => [{ json: { route: 'error', ok: false, error } }];
 const ACTIONS = """ + json.dumps(ACTIONS) + r""";
 if (!x || typeof x !== 'object' || x.version !== 1 || !Number.isSafeInteger(x.memberId)) return out('Kein gültiger Laufkontext.');
-const allowed = ACTIONS[i.tool];
+const allowed = ACTIONS[tool];
 if (!allowed) return out('Unbekanntes Werkzeug.');
 const action = allowed.includes(i.action) ? i.action : null;
 if (!action) return out('Unbekannte Aktion (' + allowed.join(', ') + ').');
@@ -67,7 +67,7 @@ const text = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
 const wanted = text(i.ablage, 60);
 const hit = wanted ? mine.find(l => String(l.name).toLowerCase() === wanted.toLowerCase()) : null;
 if (wanted && !hit) return out('Die Ablage „' + wanted + '“ ist mir nicht zugeordnet. Verfügbar: ' + names(mine) + '.');
-const base = { ok: true, tool: i.tool, action, memberId: x.memberId, agentName: String(x.agentName ?? '').slice(0, 60), links: mine.map(l => ({ name: l.name, folderId: l.folderId, allow: l.allow === 'write' ? 'write' : 'read' })) };
+const base = { ok: true, tool, action, memberId: x.memberId, agentName: String(x.agentName ?? '').slice(0, 60), links: mine.map(l => ({ name: l.name, folderId: l.folderId, allow: l.allow === 'write' ? 'write' : 'read' })) };
 const q = s => "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
 const ALL = '&supportsAllDrives=true&includeItemsFromAllDrives=true&corpora=allDrives';
 const FIELDS = 'files(id,name,mimeType,modifiedTime,webViewLink,parents)';
@@ -246,8 +246,9 @@ return [{ json: { ok: true, id: b.id ?? null, name: b.name ?? null, link: b.webV
 
 core_nodes, cc = [], {}
 core_nodes.append({'name': 'Start', 'type': 'n8n-nodes-base.executeWorkflowTrigger', 'typeVersion': 1.1, 'position': [0, 0],
-    'parameters': {'workflowInputs': {'values': [{'name': n} for n in ['tool'] + INPUTS + ['mcpContextHeader']] + [{'name': 'xforce', 'type': 'object'}]}}})
+    'parameters': {'workflowInputs': {'values': [{'name': n} for n in INPUTS + ['mcpContextHeader']] + [{'name': 'xforce', 'type': 'object'}]}}})
 core_nodes.append({'name': 'Configuration', 'type': 'n8n-nodes-base.set', 'typeVersion': 3.4, 'position': [220, 0], 'parameters': {'assignments': {'assignments': [
+    {'id': 'tool', 'name': 'tool', 'type': 'string', 'value': ''}] + [
     {'id': k, 'name': k, 'type': 'number', 'value': v} for k, v in [('searchPageSize', 50), ('maxSearchResults', 20), ('maxReadChars', 60000), ('maxWriteChars', 50000), ('maxRows', 200),
                                                                    ('maxMediaBytes', 1000000), ('maxDepth', 8), ('maxParentCalls', 40)]]}, 'options': {}}})
 core_nodes.append(table('Read Links', '{{PLUGIN_TABLE:Links}}', [440, 0]))
@@ -290,31 +291,18 @@ link(cc, 'HTML to Markdown', 'Format Read'); link(cc, 'Google Rows', 'Format Rea
 link(cc, 'Content to HTML', 'Build Upload'); link(cc, 'Build Upload', 'Route Upload'); link(cc, 'Route Upload', 'Google Create', 'Google Update', 'Result')
 link(cc, 'Google Create', 'Format Write'); link(cc, 'Google Update', 'Format Write'); link(cc, 'Google Append Rows', 'Format Write'); link(cc, 'Format Write', 'Result')
 core_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -560], 'parameters': {'width': 900, 'height': 460, 'content':
-  "## 📁 Google Drive - Kern\n**Funktion:** Gemeinsame Logik der Werkzeuge `Google_Drive` (search, read), `Google_Drive_Doc` (create, append, overwrite) und `Google_Drive_Sheet` (read_rows, append_rows) des Plugins google-drive. Aufruf nur über deren Einstieg-Workflows; das Werkzeug legt fest, welche Aktionen erlaubt sind.\n\n"
+  "## 📁 Google Drive\n**Funktion:** Ziel eines Werkzeugs des Plugins google-drive (`Google_Drive`: search, read; `Google_Drive_Doc`: create, append, overwrite; `Google_Drive_Sheet`: read_rows, append_rows). Aufruf nur über das Autonomy Gate. Das Werkzeug steht fest im Knoten *Configuration* (`tool`) und legt fest, welche Aktionen erlaubt sind. Alle drei Workflows haben dieselbe Logik; sie rufen einander nicht auf, weil die Plugins API alle Workflows gleichzeitig veröffentlicht.\n\n"
   "**Ablagen:** Ordner (auch geteilte Ablagen), dem aufrufenden KI-Mitarbeiter mit Namen und Recht zugeordnet (Tabelle *plugin google-drive · Links*, höchstens 10). Eine Datei gehört zu einer Ablage, wenn der Ordner über ihr liegt (Unterordner eingeschlossen); die Ordnerkette wird bei jedem Aufruf bei Google aufgelöst (höchstens maxDepth Ebenen). Suche: Name oder Inhalt im ganzen Konto, zurück gehen nur Treffer aus den Ablagen.\n\n"
   "**Zugang:** eigene Google-Verbindung *plugin google-drive · Google* (OAuth, eingerichtet auf der Plugin-Seite). Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien.\n\n"
   "**Schreiben:** Google Docs aus Markdown (Google wandelt HTML beim Hochladen um), anhängen und ersetzen nur in Ablagen mit Recht *Lesen und Schreiben*; ersetzen lässt den vorigen Stand im Versionsverlauf. Sheets: Zeilen anhängen als reine Werte (RAW, keine Formeln: Schutz vor eingeschleusten Formeln wie IMPORTXML). Kein Löschen, Verschieben oder Teilen.\n\n"
   "**Konfiguration:** Treffer, Lese- und Schreibgrenzen, Zeilen, Ebenen und Abrufe je Ebene im Knoten *Configuration*."}})
-core_wf = {'name': '📁 Google Drive - Kern', 'description': 'Gemeinsame Logik der Google-Drive-Werkzeuge: Ablagen prüfen, Dateien suchen und lesen, Google Docs und Sheets schreiben (Plugin google-drive).',
-           'nodes': core_nodes, 'connections': cc,
-           'settings': {'executionOrder': 'v1', 'saveDataSuccessExecution': 'none', 'saveDataErrorExecution': 'all', 'callerPolicy': 'workflowsFromAList',
-                        'callerIds': '{{PLUGIN_WORKFLOW:Drive}},{{PLUGIN_WORKFLOW:Doc}},{{PLUGIN_WORKFLOW:Sheet}}'}}
-
-def entry(key, tool, title, desc):
-    # Einstieg je Werkzeug: setzt das Werkzeug fest und ruft den Kern-Workflow; nur vom Autonomy Gate aufrufbar.
-    nodes = [{'name': 'Start', 'type': 'n8n-nodes-base.executeWorkflowTrigger', 'typeVersion': 1.1, 'position': [0, 0],
-              'parameters': {'workflowInputs': {'values': [{'name': n} for n in INPUTS + ['mcpContextHeader']] + [{'name': 'xforce', 'type': 'object'}]}}},
-             {'name': 'Set Tool', 'type': 'n8n-nodes-base.set', 'typeVersion': 3.4, 'position': [220, 0], 'parameters': {'assignments': {'assignments': [{'id': 'tool', 'name': 'tool', 'type': 'string', 'value': tool}]},
-              'mode': 'manual', 'includeOtherFields': True, 'options': {}}},
-             {'name': 'Run Core', 'type': 'n8n-nodes-base.executeWorkflow', 'typeVersion': 1.3, 'position': [440, 0],
-              'parameters': {'source': 'database', 'workflowId': {'__rl': True, 'mode': 'id', 'value': '{{PLUGIN_WORKFLOW:Core}}'},
-                             'workflowInputs': {'mappingMode': 'autoMapInputData', 'value': {}, 'matchingColumns': [], 'schema': [], 'attemptToConvertTypes': False, 'convertFieldsToString': False},
-                             'mode': 'once', 'options': {'waitForSubWorkflow': True}}},
-             {'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -260], 'parameters': {'width': 620, 'height': 200, 'content':
-              '## ' + title + '\n**Funktion:** Ziel des Werkzeugs `' + tool + '` (Plugin google-drive), Aufruf nur über das Autonomy Gate. Setzt das Werkzeug und ruft *Google Drive - Kern*, der nur die Aktionen dieses Werkzeugs ausführt.'}}]
-    c = {}; link(c, 'Start', 'Set Tool'); link(c, 'Set Tool', 'Run Core')
-    return {'key': key, 'workflow': {'name': title, 'description': desc, 'nodes': nodes, 'connections': c,
-            'settings': {'executionOrder': 'v1', 'saveDataSuccessExecution': 'none', 'saveDataErrorExecution': 'all', 'callerPolicy': 'workflowsFromAList', 'callerIds': '{{WORKFLOW:Autonomy Gate}}'}}}
+def tool_workflow(tool, title, desc):
+    # Eigenständiger Workflow je Werkzeug aus der gemeinsamen Vorlage; nur das Werkzeug in Configuration unterscheidet sie.
+    import copy
+    nodes = copy.deepcopy(core_nodes)
+    next(n for n in nodes if n['name'] == 'Configuration')['parameters']['assignments']['assignments'][0]['value'] = tool
+    return {'name': title, 'description': desc, 'nodes': nodes, 'connections': copy.deepcopy(cc),
+            'settings': {'executionOrder': 'v1', 'saveDataSuccessExecution': 'none', 'saveDataErrorExecution': 'all', 'callerPolicy': 'workflowsFromAList', 'callerIds': '{{WORKFLOW:Autonomy Gate}}'}}
 
 # ---------------- Plugin-Seite (API) ----------------
 plan_api = r"""
@@ -468,11 +456,10 @@ bundle = {'format': 1, 'id': 'google-drive', 'name': 'Google Drive', 'version': 
              'notes': ['Eigene Google-Verbindung (OAuth): speichert Client-ID und -Secret als n8n-Zugang über die n8n-API; die Anmeldung bei Google erfolgt in n8n.', 'Liest und schreibt nur in den zugeordneten Ablagen; kein Löschen, Verschieben oder Teilen.']},
   'tables': [{'key': 'Links', 'columns': [{'name': c, 'type': {'dateTime': 'date'}.get(t, t)} for c, t in cols]}],
   'credentials': [G.credential(SCOPE)],
-  # Reihenfolge: der Kern zuerst, damit n8n ihn vor den Einstiegen veröffentlicht, die ihn aufrufen.
-  'workflows': [{'key': 'Core', 'workflow': core_wf},
-                entry('Drive', 'Google_Drive', '📁 Google Drive', 'Ziel des Werkzeugs Google_Drive: Dateien in den Ablagen suchen und lesen (Plugin google-drive).'),
-                entry('Doc', 'Google_Drive_Doc', '📁 Google Drive Doc', 'Ziel des Werkzeugs Google_Drive_Doc: Google Docs in den Ablagen anlegen, ergänzen und ersetzen (Plugin google-drive).'),
-                entry('Sheet', 'Google_Drive_Sheet', '📁 Google Drive Sheet', 'Ziel des Werkzeugs Google_Drive_Sheet: Google Sheets in den Ablagen lesen und ergänzen (Plugin google-drive).'),
+  # Keine Verweise zwischen Plugin-Workflows: die Plugins API veröffentlicht alle gleichzeitig, n8n lehnt Aufrufe unveröffentlichter Workflows ab.
+  'workflows': [{'key': 'Drive', 'workflow': tool_workflow('Google_Drive', '📁 Google Drive', 'Ziel des Werkzeugs Google_Drive: Dateien in den Ablagen suchen und lesen (Plugin google-drive).')},
+                {'key': 'Doc', 'workflow': tool_workflow('Google_Drive_Doc', '📁 Google Drive Doc', 'Ziel des Werkzeugs Google_Drive_Doc: Google Docs in den Ablagen anlegen, ergänzen und ersetzen (Plugin google-drive).')},
+                {'key': 'Sheet', 'workflow': tool_workflow('Google_Drive_Sheet', '📁 Google Drive Sheet', 'Ziel des Werkzeugs Google_Drive_Sheet: Google Sheets in den Ablagen lesen und ergänzen (Plugin google-drive).')},
                 {'key': 'Page', 'workflow': api_wf}],
   'tools': tools, 'api': 'Page'}
 os.makedirs(os.path.dirname(OUT), exist_ok=True)

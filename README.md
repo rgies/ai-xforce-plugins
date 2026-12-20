@@ -28,6 +28,7 @@ Per Pull Request mit `plugins/<id>/plugin.json`, README des Plugins, Tests und d
 5. Code-Knoten und HTTP-Aufrufe vollständig gelesen: keine Daten an andere Ziele als die in `access` genannten, keine Geheimnisse in Tabellen, Antworten oder gespeicherten Läufen.
 6. Werkzeugbeschreibung erklärt Wirkung und Grenzen selbst (der Agent sieht nur sie); allgemein formuliert, ohne Annahmen über andere Plugins.
 7. Plugin-Daten in eigenen Tabellen und Zugängen, ohne Portal in n8n pflegbar; Identität und Herkunft nur aus `xforce`.
+   Plugin-Workflows rufen einander nicht auf (die Plugins API veröffentlicht sie gleichzeitig).
    Verbindungen zu Fremddiensten (Google, Microsoft …) stellt jedes Plugin selbst her (eigener Zugang, Einrichtung auf der Plugin-Seite); keine Verbindung aus dem Kern oder aus einem anderen Plugin.
 8. Hauptversion erhöht, wenn Werkzeuge entfallen oder sich das Datenmodell anders als durch neue Spalten ändert.
 
