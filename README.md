@@ -5,6 +5,7 @@ Geprüfter Katalog der Plugins für [AI-XForce](https://github.com/rgies/ai-xfor
 | Plugin | Stufe | Werkzeuge |
 |---|---|---|
 | [Google Kalender](plugins/google-calendar/README.md) | Offiziell | `Google_Calendar` |
+| [Google Drive](plugins/google-drive/README.md) | Offiziell | `Google_Drive`, `Google_Drive_Doc`, `Google_Drive_Sheet` |
 | [ICS-Kalender](plugins/ics-calendar/README.md) | Offiziell | `Ics_Calendar` |
 
 ## Aufbau
@@ -12,6 +13,7 @@ Geprüfter Katalog der Plugins für [AI-XForce](https://github.com/rgies/ai-xfor
 - `plugins.json`: Autor, Lizenz und Stufe (`official` oder `community`) je Plugin; nur Maintainer ändern diese Datei.
 - `dist/` und `catalog.json`: erzeugt mit `node tools/build.mjs`. Die Prüfsumme gilt der kanonischen Form `JSON.stringify(JSON.parse(Paket))`. Ältere Versionen bleiben in `dist/` und stehen im Katalog unter `previous` (Reparatur und Rückfall); nie löschen.
 - `tests/`: Tests je Plugin, ohne n8n und ohne externe Dienste (`node --test tests/*.test.mjs`).
+- `tools/google_oauth.py`: Bausteine für Plugins mit eigener Google-Verbindung (OAuth-Zugang, Seitenabschnitte, Client per n8n-API).
 
 ## Ein Plugin aufnehmen (auch von Dritten)
 Per Pull Request mit `plugins/<id>/plugin.json`, README des Plugins, Tests und dem gebauten `dist/` bzw. `catalog.json`.
@@ -26,6 +28,7 @@ Per Pull Request mit `plugins/<id>/plugin.json`, README des Plugins, Tests und d
 5. Code-Knoten und HTTP-Aufrufe vollständig gelesen: keine Daten an andere Ziele als die in `access` genannten, keine Geheimnisse in Tabellen, Antworten oder gespeicherten Läufen.
 6. Werkzeugbeschreibung erklärt Wirkung und Grenzen selbst (der Agent sieht nur sie); allgemein formuliert, ohne Annahmen über andere Plugins.
 7. Plugin-Daten in eigenen Tabellen und Zugängen, ohne Portal in n8n pflegbar; Identität und Herkunft nur aus `xforce`.
+   Verbindungen zu Fremddiensten (Google, Microsoft …) stellt jedes Plugin selbst her (eigener Zugang, Einrichtung auf der Plugin-Seite); keine Verbindung aus dem Kern oder aus einem anderen Plugin.
 8. Hauptversion erhöht, wenn Werkzeuge entfallen oder sich das Datenmodell anders als durch neue Spalten ändert.
 
 Plugins laufen in n8n mit vollem Vertrauen. Schutz sind diese Prüfung, die feste Prüfsumme und die Bestätigung der angezeigten Zugriffe beim Installieren.

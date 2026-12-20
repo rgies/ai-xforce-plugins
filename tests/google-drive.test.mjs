@@ -1,0 +1,199 @@
+// Plugin google-drive: Logik der Code-Knoten direkt aus dem Paket (ohne n8n, ohne Google).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { validate } from "../tools/build.mjs";
+
+const p = JSON.parse(readFileSync(new URL("../plugins/google-drive/plugin.json", import.meta.url), "utf8"));
+const wf = (key) => p.workflows.find((w) => w.key === key).workflow;
+const node = (key, name) => wf(key).nodes.find((n) => n.name === name);
+function run(key, name, input, nodes) {
+  const items = (rows) => rows.map((json) => ({ json }));
+  const $ = (n) => ({ isExecuted: n in nodes, first: () => items(nodes[n])[0], all: () => items(nodes[n]) });
+  return new Function("$input", "$", node(key, name).parameters.jsCode)({ first: () => items(input)[0], all: () => items(input) }, $).map((i) => i.json);
+}
+const cfg = Object.fromEntries(node("Core", "Configuration").parameters.assignments.assignments.map((a) => [a.name, a.value]));
+const xforce = (over = {}) => ({ version: 1, memberId: 3, agentName: "Katrin", callerWorkflowId: "runtime-3", sourceChannel: "PortalChat", external: false, taskId: null, userContext: null, ...over });
+const links = [{ id: 1, memberId: 3, name: "Belege", folderId: "FOLDER_BELEGE_0000000001", allow: "write" }, { id: 2, memberId: 3, name: "Marketing", folderId: "FOLDER_MARKETING_00000001", allow: "read" },
+  { id: 3, memberId: 9, name: "Fremd", folderId: "FOLDER_FREMD_000000000001", allow: "write" }];
+const plan = (input, x = xforce(), l = links) => run("Core", "Plan", [], { Start: [{ ...input, xforce: x }], Configuration: [cfg], "Read Links": l })[0];
+const DOC = "application/vnd.google-apps.document", SHEET = "application/vnd.google-apps.spreadsheet";
+const FILE = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
+// Ordnerbaum: Belege/2026/Dezember/Beleg.pdf, Marketing/Plan (Doc), Privat/geheim.txt
+const tree = { "Y2026_00000000000000000001": ["FOLDER_BELEGE_0000000001"], "DEZ_000000000000000000001": ["Y2026_00000000000000000001"], "PRIVAT_0000000000000000001": ["ROOT"], ROOT: [] };
+
+// Ordnerkette wie im Workflow auflösen: Next Parents → (Google Parent) → Merge Parents, bis Resolved, dann Evaluate.
+function walk(pl, files, fileStatus = 200) {
+  let st = run("Core", "Collect", [pl.action === "search" ? { statusCode: 200, body: { files } } : { statusCode: fileStatus, body: files[0] }], { Plan: [pl] })[0];
+  if (st.route !== "walk") return st;
+  let calls = 0;
+  for (let k = 0; k < 20; k++) {
+    const out = run("Core", "Next Parents", [{ state: st.state }], { Plan: [pl], Configuration: [cfg] });
+    if (out[0].done) return { ...run("Core", "Evaluate", [out[0]], { Plan: [pl], Configuration: [cfg] })[0], calls };
+    calls += out.length;
+    const res = out.map((o) => (o.fid in tree ? { statusCode: 200, body: { parents: tree[o.fid] } } : { statusCode: 404 }));
+    st = run("Core", "Merge Parents", res, { "Next Parents": out })[0];
+  }
+  throw new Error("Schleife endet nicht");
+}
+const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_").padEnd(26, "0"), name, mimeType, parents, webViewLink: "https://drive.google.com/x/" + name, ...extra });
+
+test("Paket: eigene Google-Verbindung, drei Werkzeuge über Einstiege zum Kern", () => {
+  assert.deepEqual(validate(p, "google-drive"), []);
+  assert.equal(p.pluginApi, 2);
+  assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
+  assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
+  assert.deepEqual(p.tools.map((t) => [t.name, t.workflow]), [["Google_Drive", "Drive"], ["Google_Drive_Doc", "Doc"], ["Google_Drive_Sheet", "Sheet"]]);
+  assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read" }, { create: "internal", append: "internal", overwrite: "internal" }, { read_rows: "read", append_rows: "internal" }]);
+  for (const t of p.tools) {
+    const e = wf(t.workflow);
+    assert.equal(e.settings.callerIds, "{{WORKFLOW:Autonomy Gate}}");
+    assert.equal(e.nodes.find((n) => n.name === "Set Tool").parameters.assignments.assignments[0].value, t.name, "Einstieg setzt sein Werkzeug fest");
+    assert.equal(e.nodes.find((n) => n.name === "Run Core").parameters.workflowId.value, "{{PLUGIN_WORKFLOW:Core}}");
+  }
+  assert.equal(wf("Core").settings.callerIds, "{{PLUGIN_WORKFLOW:Drive}},{{PLUGIN_WORKFLOW:Doc}},{{PLUGIN_WORKFLOW:Sheet}}", "Kern nur über die Einstiege");
+  assert.equal(p.workflows[0].key, "Core", "Kern zuerst (wird vor den Einstiegen veröffentlicht)");
+  const http = p.workflows.flatMap((w) => w.workflow.nodes).filter((n) => n.type === "n8n-nodes-base.httpRequest");
+  const google = http.filter((n) => n.parameters.nodeCredentialType === "googleOAuth2Api");
+  assert.ok(google.length >= 10 && google.every((n) => n.credentials.googleOAuth2Api.id === "{{PLUGIN_CREDENTIAL:Google}}"));
+  for (const n of google) if (["POST", "PATCH"].includes(n.parameters.method)) assert.equal(n.parameters.sendBody, true, n.name); else assert.equal(n.parameters.sendBody, undefined, n.name);
+  assert.ok(!JSON.stringify(p).match(/\/(delete|trash|permissions)\b/i), "kein Löschen, kein Teilen");
+  assert.equal(wf("Page").settings.saveDataSuccessExecution, "none");
+  assert.equal(cfg.maxReadChars, 60000);
+  assert.match(p.tools[1].description, /truncated\), nie overwrite, sondern append/, "kein Überschreiben nach gekürztem Lesen");
+});
+
+test("Plan: Laufkontext, Werkzeug bestimmt die erlaubten Aktionen, externe Absender ohne Dateien", () => {
+  assert.match(plan({ tool: "Google_Drive", action: "search" }, null).error, /Laufkontext/);
+  assert.match(plan({ tool: "Google_Drive", action: "create", title: "x", content: "y" }).error, /Unbekannte Aktion \(search, read\)/, "Doc-Aktion nicht über das Lese-Werkzeug");
+  assert.match(plan({ tool: "Google_Drive_Sheet", action: "overwrite" }).error, /Unbekannte Aktion/);
+  assert.match(plan({ tool: "Fremd", action: "read" }).error, /Unbekanntes Werkzeug/);
+  assert.match(plan({ tool: "Google_Drive", action: "search" }, xforce({ external: true })).error, /externer Absender/);
+  assert.match(plan({ tool: "Google_Drive", action: "search" }, xforce(), []).error, /keine Ablage/);
+  assert.match(plan({ tool: "Google_Drive", action: "search", ablage: "Fremd" }).error, /nicht zugeordnet\. Verfügbar: Belege, Marketing/);
+});
+
+test("Suche: ohne Begriff direkte Inhalte der Ablagen, mit Begriff Name oder Inhalt, Anführungszeichen maskiert", () => {
+  const all = plan({ tool: "Google_Drive", action: "search" });
+  const q = decodeURIComponent(all.url.match(/q=([^&]+)/)[1]);
+  assert.equal(q, "trashed=false and ('FOLDER_BELEGE_0000000001' in parents or 'FOLDER_MARKETING_00000001' in parents)");
+  assert.match(all.url, /orderBy=modifiedTime%20desc|orderBy=modifiedTime desc/);
+  const one = plan({ tool: "Google_Drive", action: "search", ablage: "belege", query: "Rechnung O'Neil" });
+  assert.deepEqual(one.only, ["FOLDER_BELEGE_0000000001"]);
+  assert.equal(decodeURIComponent(one.url.match(/q=([^&]+)/)[1]), "trashed=false and (name contains 'Rechnung O\\'Neil' or fullText contains 'Rechnung O\\'Neil')");
+  assert.match(one.url, /corpora=allDrives/);
+});
+
+test("Ablagen: nur Treffer in zugeordneten Ordnern (auch Unterordner), Fremdes und Privates fällt heraus", () => {
+  const pl = plan({ tool: "Google_Drive", action: "search", query: "x" });
+  const files = [f("Beleg.pdf", "application/pdf", ["DEZ_000000000000000000001"]), f("Plan", DOC, ["FOLDER_MARKETING_00000001"]), f("geheim.txt", "text/plain", ["PRIVAT_0000000000000000001"]),
+    f("Fremd.doc", DOC, ["FOLDER_FREMD_000000000001"])];
+  const r = walk(pl, files);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.files.map((x) => [x.name, x.type, x.ablage]), [["Beleg.pdf", "PDF", "Belege"], ["Plan", "Google Doc", "Marketing"]]);
+  assert.ok(r.calls <= 5, "Ordnerkette: je unbekanntem Ordner ein Abruf, bekannte werden wiederverwendet");
+  const only = walk(plan({ tool: "Google_Drive", action: "search", query: "x", ablage: "Marketing" }), files);
+  assert.deepEqual(only.files.map((x) => x.name), ["Plan"], "Suche in einer Ablage");
+  assert.match(walk(pl, [files[2]]).message, /Keine passenden Dateien/);
+});
+
+test("Lesen und Schreiben: Recht der Ablage, Dateityp passend zum Werkzeug", () => {
+  const doc = (parents) => [f("Konzept", DOC, parents, { id: FILE })];
+  const read = walk(plan({ tool: "Google_Drive", action: "read", fileId: "https://docs.google.com/document/d/" + FILE + "/edit" }), doc(["FOLDER_MARKETING_00000001"]));
+  assert.equal(read.route, "export"); assert.match(read.url, new RegExp(FILE + "/export\\?mimeType=text%2Fhtml"));
+  assert.match(walk(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "Neu" }), doc(["FOLDER_MARKETING_00000001"])).error, /„Marketing“ darf ich nur lesen/);
+  assert.equal(walk(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "Neu" }), doc(["Y2026_00000000000000000001"])).route, "export", "anhängen liest erst den Bestand");
+  assert.equal(walk(plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" }), doc(["FOLDER_BELEGE_0000000001"])).route, "write");
+  assert.match(walk(plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" }), doc(["PRIVAT_0000000000000000001"])).error, /in keiner meiner Ablagen/);
+  assert.match(walk(plan({ tool: "Google_Drive_Sheet", action: "read_rows", fileId: FILE }), doc(["FOLDER_BELEGE_0000000001"])).error, /kein Google Sheet/);
+  const sheet = [f("Belege 2026", SHEET, ["FOLDER_BELEGE_0000000001"], { id: FILE })];
+  const add = walk(plan({ tool: "Google_Drive_Sheet", action: "append_rows", fileId: FILE, rows: '[["2026-12-20","Beleg",12.5]]' }), sheet);
+  assert.equal(add.route, "append"); assert.deepEqual(add.body, { values: [["2026-12-20", "Beleg", 12.5]] });
+  assert.match(add.url, /values\/A1:append\?valueInputOption=RAW&insertDataOption=INSERT_ROWS/, "reine Werte, keine Formeln");
+  const rows = walk(plan({ tool: "Google_Drive_Sheet", action: "read_rows", fileId: FILE, range: "Tabelle1!A1:C10" }), sheet);
+  assert.match(rows.url, /values\/Tabelle1!A1%3AC10|values\/Tabelle1%21A1%3AC10/);
+  assert.equal(walk(plan({ tool: "Google_Drive", action: "read", fileId: FILE }), sheet).route, "rows", "Sheet über read: erste Tabelle");
+  const txt = walk(plan({ tool: "Google_Drive", action: "read", fileId: FILE }), [f("notiz.txt", "text/plain", ["FOLDER_BELEGE_0000000001"], { id: FILE, size: "120" })]);
+  assert.equal(txt.route, "media");
+  assert.match(walk(plan({ tool: "Google_Drive", action: "read", fileId: FILE }), [f("bild.png", "image/png", ["FOLDER_BELEGE_0000000001"], { id: FILE })]).message, /Bild/);
+  assert.match(run("Core", "Collect", [{ statusCode: 404 }], { Plan: [plan({ tool: "Google_Drive", action: "read", fileId: FILE })] })[0].error, /sieht sie nicht/);
+  assert.match(run("Core", "Collect", [{ error: { message: "Unable to sign without access token" } }], { Plan: [plan({ tool: "Google_Drive", action: "read", fileId: FILE })] })[0].error, /neu verbinden/);
+});
+
+test("Eingaben: Datei-ID aus Link, Grenzen für Inhalt und Zeilen, Ablage beim Anlegen", () => {
+  assert.match(plan({ tool: "Google_Drive", action: "read", fileId: "" }).error, /Datei-ID/);
+  assert.equal(plan({ tool: "Google_Drive", action: "read", fileId: "https://drive.google.com/file/d/" + FILE + "/view" }).fileId, FILE);
+  assert.match(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "" }).error, /Inhalt fehlt/);
+  assert.match(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "x".repeat(cfg.maxWriteChars + 1) }).error, /zu lang/);
+  assert.match(plan({ tool: "Google_Drive_Sheet", action: "append_rows", fileId: FILE, rows: "keine Liste" }).error, /JSON-Array/);
+  assert.match(plan({ tool: "Google_Drive_Sheet", action: "append_rows", fileId: FILE, rows: '[[{"a":1}]]' }).error, /JSON-Array/);
+  const create = plan({ tool: "Google_Drive_Doc", action: "create", title: "Monatsbericht", content: "# Hallo" });
+  assert.deepEqual([create.route, create.ablage, create.folderId], ["create", "Belege", "FOLDER_BELEGE_0000000001"], "einzige beschreibbare Ablage");
+  assert.match(plan({ tool: "Google_Drive_Doc", action: "create", ablage: "Marketing", title: "x", content: "y" }).error, /„Marketing“ darf ich nur lesen/);
+  assert.match(plan({ tool: "Google_Drive_Doc", action: "create", title: "x", content: "y" }, xforce(), [...links, { id: 4, memberId: 3, name: "Team", folderId: "FOLDER_TEAM_0000000000001", allow: "write" }]).error, /Bitte die Ablage angeben: Belege, Team/);
+  assert.match(plan({ tool: "Google_Drive_Doc", action: "create", content: "y" }).error, /Titel/);
+});
+
+test("Docs schreiben: Google wandelt HTML um; anhängen behält den Bestand, neues Doc in der Ablage", () => {
+  const base = plan({ tool: "Google_Drive_Doc", action: "create", title: "Bericht", content: "# Hallo" });
+  const created = run("Core", "Build Upload", [{ html: "<h1>Hallo</h1>" }], { Plan: [base] })[0];
+  assert.equal(created.route, "create");
+  assert.match(created.url, /upload\/drive\/v3\/files\?uploadType=multipart/);
+  const meta = JSON.parse(created.raw.split("\r\n\r\n")[1].split("\r\n")[0]);
+  assert.deepEqual([meta.name, meta.mimeType, meta.parents], ["Bericht", DOC, ["FOLDER_BELEGE_0000000001"]]);
+  assert.match(meta.description, /AI-XForce \(Katrin\)/);
+  const app = plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "Neu" });
+  const ev = { route: "export", file: { id: FILE, name: "Konzept", ablage: "Belege" } };
+  const appended = run("Core", "Build Upload", [{ html: "<p>Neu</p>" }], { Plan: [app], Evaluate: [ev], "Clean Export": [{ existing: "<html><body><p>Alt</p></body></html>" }] })[0];
+  assert.equal(appended.route, "update"); assert.match(appended.url, new RegExp("files/" + FILE + "\\?uploadType=multipart"));
+  assert.match(appended.raw, /<p>Alt<\/p><p><br><\/p><p>Neu<\/p><\/body>/);
+  const over = run("Core", "Build Upload", [{ html: "<p>Neu</p>" }], { Plan: [plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" })], Evaluate: [ev] })[0];
+  assert.ok(!over.raw.includes("Alt"));
+  const ok = run("Core", "Format Write", [{ statusCode: 200, body: { id: FILE, name: "Konzept", webViewLink: "https://docs.google.com/x" } }], { Plan: [app], Evaluate: [ev] })[0];
+  assert.deepEqual([ok.ok, ok.ablage, ok.message], [true, "Belege", "Text angehängt."]);
+  assert.match(run("Core", "Format Write", [{ statusCode: 500 }], { Plan: [app], Evaluate: [ev] })[0].error, /nicht blind wiederholen/);
+});
+
+test("Lesen formatiert: Markdown gekürzt, Zeilen begrenzt", () => {
+  const ev = (route) => ({ route, file: { id: FILE, name: "X", ablage: "Belege" } });
+  const md = run("Core", "Format Read", [{ markdown: "# Titel\n\n\n\nText" }], { Evaluate: [ev("export")], Configuration: [cfg] })[0];
+  assert.deepEqual([md.format, md.content], ["markdown", "# Titel\n\nText"]);
+  const long = run("Core", "Format Read", [{ markdown: "x".repeat(cfg.maxReadChars + 5) }], { Evaluate: [ev("export")], Configuration: [cfg] })[0];
+  assert.equal(long.truncated, true); assert.equal(long.content.length, cfg.maxReadChars);
+  const rows = run("Core", "Format Read", [{ statusCode: 200, body: { range: "Tabelle1!A1:C3", values: [["a", "b"], ["1", "2"]] } }], { Evaluate: [ev("rows")], Configuration: [cfg] })[0];
+  assert.deepEqual(rows.rows, [["a", "b"], ["1", "2"]]);
+  const clean = run("Core", "Clean Export", [{ statusCode: 200, body: '<html><head><style>p{}</style></head><body class="c"><p style="x" class="c1">Hallo</p></body></html>' }], { Evaluate: [ev("export")] })[0];
+  assert.equal(clean.html, "<p>Hallo</p>");
+});
+
+test("Seite: Ablage per Ordner-Link, Recht aus Googles Ordnerrechten, ohne Verbindung keine Zuordnung", () => {
+  const people = [{ id: 1, memberId: 3, name: "Katrin", workflowId: "runtime-3", profile: "{}" }];
+  const about = { statusCode: 200, body: { user: { emailAddress: "agenten@example.org" } } };
+  const req = (body, more = {}) => run("Page", "Plan Request", [], { Webhook: [{ body }], "Read Links": [], "Read Personnel": people, "Google About": [about], ...more })[0];
+  const set = (v) => ({ action: "link-set", values: { memberId: "3", name: "Belege", folder: "https://drive.google.com/drive/folders/" + FILE + "?usp=sharing", allow: "write", ...v } });
+  const ok = req(set());
+  assert.deepEqual([ok.route, ok.folderId, ok.allow], ["test", FILE, "write"]);
+  assert.match(ok.url, /capabilities\(canAddChildren/);
+  assert.equal(req(set({ folder: FILE })).folderId, FILE);
+  assert.match(req(set({ folder: "irgendwas" })).body.error, /Ordner-Link/);
+  assert.match(req(set(), { "Google About": [{ statusCode: 401 }] }).body.error, /Google-Verbindung oben einrichten/);
+  const client = req({ action: "client-set", values: { clientId: "123456789-abcdefghij.apps.googleusercontent.com", clientSecret: "GOCSPX-1234567890abcdef" } });
+  assert.deepEqual([client.route, client.body.data.scope], ["client", "https://www.googleapis.com/auth/drive"]);
+  assert.equal(req(set({ memberId: "9" })).status, 400);
+  const result = (body, allow = "write") => run("Page", "Test Result", [{ statusCode: 200, body }], { "Plan Request": [{ ...ok, allow }], "Read Links": [] })[0].row;
+  const folder = (add) => ({ id: FILE, name: "Belege", mimeType: "application/vnd.google-apps.folder", capabilities: { canAddChildren: add, canListChildren: true } });
+  assert.deepEqual([result(folder(true)).access, result(folder(true)).message, result(folder(true)).folderName], ["write", "Lesen und Schreiben", "Belege"]);
+  assert.equal(result(folder(false)).message, "Nur Lesen – Google erlaubt kein Schreiben");
+  assert.equal(result({ id: FILE, mimeType: DOC }).message, "Kein Ordner");
+  assert.equal(run("Page", "Test Result", [{ statusCode: 404 }], { "Plan Request": [ok], "Read Links": [] })[0].row.message, "Im verbundenen Google-Konto nicht sichtbar");
+  const page = (a) => run("Page", "Describe", [], { "Read Links": [{ id: 1, memberId: 3, name: "Belege", folderId: FILE, folderName: "Belege 2026", allow: "write", access: "write", message: "Lesen und Schreiben" }],
+    "Read Personnel": people, "Google About": [a], "Plan Request": [{ route: "describe" }] })[0].body;
+  const good = page(about);
+  assert.deepEqual(good.status, { label: "Bereit", tone: "ok" });
+  assert.equal(good.sections[0].items.find((i) => i.label === "Google-Konto").value, "agenten@example.org");
+  assert.deepEqual(good.sections.find((s) => s.id === "links").rows[0].cells.folder, "Belege 2026");
+  assert.deepEqual(good.sections.map((s) => s.id), ["connection", "client", "connect", "link", "links"]);
+  const off = page({ statusCode: 401 });
+  assert.deepEqual(off.status, { label: "Einrichtung offen", tone: "warn" });
+  assert.equal(off.sections.some((s) => s.id === "link"), false);
+});

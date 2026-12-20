@@ -1,0 +1,481 @@
+"""Erzeugt plugins/google-drive/plugin.json (Code-Knoten sind hier lesbarer als im JSON). Danach: node tools/build.mjs"""
+import json, os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools'))
+import google_oauth as G
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
+VERSION = '1.0.0'
+MAX_ABLAGEN = 10  # je KI-Mitarbeiter
+# Eigene Google-Verbindung des Plugins (OAuth, Einrichtung auf der Plugin-Seite); das System Setup bleibt anbieterneutral.
+SCOPE = 'https://www.googleapis.com/auth/drive'
+GOOGLE = G.node_credentials('google-drive')
+N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
+PORTAL = {'httpHeaderAuth': {'id': '{{CREDENTIAL:Portal Header Auth}}', 'name': 'AI-XForce Portal Auth account'}}
+DRIVE = 'https://www.googleapis.com/drive/v3'
+UPLOAD = 'https://www.googleapis.com/upload/drive/v3'
+SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets'
+# Welche Aktionen zu welchem Werkzeug gehören: das Werkzeug ist in der Personalakte einzeln freigegeben, der Kern-Workflow führt nur dessen Aktionen aus.
+ACTIONS = {'Google_Drive': ['search', 'read'], 'Google_Drive_Doc': ['create', 'append', 'overwrite'], 'Google_Drive_Sheet': ['read_rows', 'append_rows']}
+INPUTS = ['action', 'ablage', 'query', 'fileId', 'title', 'content', 'range', 'rows']
+
+def code(name, js, p): return {'name': name, 'type': 'n8n-nodes-base.code', 'typeVersion': 2, 'position': p, 'parameters': {'mode': 'runOnceForAllItems', 'jsCode': js.strip()}}
+def table(name, ref, p): return {'name': name, 'type': 'n8n-nodes-base.dataTable', 'typeVersion': 1.1, 'position': p, 'alwaysOutputData': True, 'executeOnce': True,
+                                  'parameters': {'operation': 'get', 'dataTableId': {'__rl': True, 'mode': 'id', 'value': ref}, 'returnAll': True}}
+def iff(name, expr, p):
+    return {'name': name, 'type': 'n8n-nodes-base.if', 'typeVersion': 2.2, 'position': p, 'parameters': {'conditions': {'options': {'caseSensitive': True, 'leftValue': '', 'typeValidation': 'strict', 'version': 2},
+            'conditions': [{'leftValue': expr, 'rightValue': True, 'operator': {'type': 'boolean', 'operation': 'true', 'singleValue': True}}], 'combinator': 'and'}, 'options': {}}}
+def switch(name, keys, p):
+    return {'name': name, 'type': 'n8n-nodes-base.switch', 'typeVersion': 3.2, 'position': p, 'parameters': {'rules': {'values': [
+        {'outputKey': k, 'renameOutput': True, 'conditions': {'options': {'caseSensitive': True, 'leftValue': '', 'typeValidation': 'strict', 'version': 2},
+         'conditions': [{'leftValue': '={{ $json.route }}', 'rightValue': k, 'operator': {'type': 'string', 'operation': 'equals'}}], 'combinator': 'and'}} for k in keys]}, 'options': {}}}
+def google(name, p, method='GET', body=None, text=False):
+    # Google-APIs mit der Google-Verbindung des Plugins; URL (und Körper) aus dem Item, Antworten nie als Fehler.
+    # Methode und sendBody fest je Knoten: n8n wertet sendBody nicht als Ausdruck aus.
+    opts = {'timeout': 30000, 'response': {'response': {'fullResponse': True, 'neverError': True, **({'responseFormat': 'text'} if text else {})}}}
+    prm = {'method': method, 'url': '={{ $json.url }}', 'authentication': 'predefinedCredentialType', 'nodeCredentialType': 'googleOAuth2Api', 'options': opts}
+    if body == 'json': prm.update({'sendBody': True, 'specifyBody': 'json', 'jsonBody': '={{ JSON.stringify($json.body) }}'})
+    if body == 'multipart': prm.update({'sendBody': True, 'contentType': 'raw', 'rawContentType': 'multipart/related; boundary=xforce', 'body': '={{ $json.raw }}'})
+    return {'name': name, 'type': 'n8n-nodes-base.httpRequest', 'typeVersion': 4.4, 'position': p, 'onError': 'continueRegularOutput', 'credentials': GOOGLE, 'parameters': prm}
+def n8napi(name, p):
+    return {'name': name, 'type': 'n8n-nodes-base.httpRequest', 'typeVersion': 4.4, 'position': p, 'onError': 'continueRegularOutput', 'credentials': N8N,
+            'parameters': {'method': '={{ $json.method }}', 'url': '={{ $json.url }}', 'authentication': 'predefinedCredentialType', 'nodeCredentialType': 'n8nApi',
+                           'sendBody': True, 'specifyBody': 'json', 'jsonBody': '={{ JSON.stringify($json.body ?? {}) }}',
+                           'options': {'timeout': 20000, 'response': {'response': {'fullResponse': True, 'neverError': True}}}}}
+def link(c, a, *outs): c[a] = {'main': [[{'node': b, 'type': 'main', 'index': 0}] if b else [] for b in outs]}
+DOC_MIME = 'application/vnd.google-apps.document'
+SHEET_MIME = 'application/vnd.google-apps.spreadsheet'
+FOLDER_MIME = 'application/vnd.google-apps.folder'
+
+# ---------------- Kern-Workflow (Ziel aller drei Werkzeuge über ihren Einstieg) ----------------
+plan = r"""
+// Google Drive: Ablagen (Ordner) des aufrufenden KI-Mitarbeiters, je Zuordnung mit Recht (Tabelle Links).
+// Aufrufer und Herkunft liefert das Autonomy Gate geprüft im Feld xforce (Plugin-Vertrag 2); das Werkzeug bestimmt der Einstieg (tool).
+const i = $('Start').first().json, x = i.xforce, cfg = $('Configuration').first().json;
+const out = error => [{ json: { route: 'error', ok: false, error } }];
+const ACTIONS = """ + json.dumps(ACTIONS) + r""";
+if (!x || typeof x !== 'object' || x.version !== 1 || !Number.isSafeInteger(x.memberId)) return out('Kein gültiger Laufkontext.');
+const allowed = ACTIONS[i.tool];
+if (!allowed) return out('Unbekanntes Werkzeug.');
+const action = allowed.includes(i.action) ? i.action : null;
+if (!action) return out('Unbekannte Aktion (' + allowed.join(', ') + ').');
+// Läufe aus E-Mails externer Absender: keine Dateien lesen oder schreiben (Schutz vor Abfluss über fremde Aufträge).
+if (x.external === true) return out('Bei Anfragen externer Absender arbeite ich nicht mit Dateien aus Google Drive.');
+const mine = $('Read Links').all().map(r => r.json).filter(l => l && Number(l.memberId) === x.memberId && l.folderId && l.name)
+  .sort((a, b) => String(a.name).localeCompare(String(b.name))).slice(0, """ + str(MAX_ABLAGEN) + r""");
+if (!mine.length) return out('Mir ist keine Ablage in Google Drive zugeordnet.');
+const names = l => l.map(z => z.name).join(', ');
+const text = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
+const wanted = text(i.ablage, 60);
+const hit = wanted ? mine.find(l => String(l.name).toLowerCase() === wanted.toLowerCase()) : null;
+if (wanted && !hit) return out('Die Ablage „' + wanted + '“ ist mir nicht zugeordnet. Verfügbar: ' + names(mine) + '.');
+const base = { ok: true, tool: i.tool, action, memberId: x.memberId, agentName: String(x.agentName ?? '').slice(0, 60), links: mine.map(l => ({ name: l.name, folderId: l.folderId, allow: l.allow === 'write' ? 'write' : 'read' })) };
+const q = s => "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+const ALL = '&supportsAllDrives=true&includeItemsFromAllDrives=true&corpora=allDrives';
+const FIELDS = 'files(id,name,mimeType,modifiedTime,webViewLink,parents)';
+if (action === 'search') {
+  const targets = hit ? [hit] : mine;
+  const words = text(i.query, 100);
+  // Ohne Suchbegriff: zuletzt geänderte Dateien direkt in den Ablagen; mit Suchbegriff: Name oder Inhalt im ganzen Konto, danach nur Treffer aus den Ablagen.
+  const where = words ? '(name contains ' + q(words) + ' or fullText contains ' + q(words) + ')' : '(' + targets.map(l => q(l.folderId) + ' in parents').join(' or ') + ')';
+  const order = words ? '' : '&orderBy=modifiedTime desc';
+  return [{ json: { ...base, route: 'list', only: targets.map(l => l.folderId), url: '""" + DRIVE + r"""/files?q=' + encodeURIComponent('trashed=false and ' + where) + '&fields=' + encodeURIComponent(FIELDS) + '&pageSize=' + cfg.searchPageSize + order + ALL } }];
+}
+if (action === 'create') {
+  const writable = (hit ? [hit] : mine).filter(l => l.allow === 'write');
+  if (hit && hit.allow !== 'write') return out('In der Ablage „' + hit.name + '“ darf ich nur lesen.');
+  if (writable.length !== 1) return out(writable.length ? 'Bitte die Ablage angeben: ' + names(writable) + '.' : 'Ich darf in keiner meiner Ablagen Dateien anlegen.');
+  const title = text(i.title, 201), content = typeof i.content === 'string' ? i.content : '';
+  if (!title || title.length > 200) return out('Titel fehlt oder ist zu lang (höchstens 200 Zeichen).');
+  if (!content.trim() || content.length > cfg.maxWriteChars) return out('Inhalt fehlt oder ist zu lang (höchstens ' + cfg.maxWriteChars + ' Zeichen Markdown).');
+  return [{ json: { ...base, route: 'create', title, content, ablage: writable[0].name, folderId: writable[0].folderId } }];
+}
+// Eine bestimmte Datei: ID oder Link aus search.
+const raw = text(i.fileId, 500), fileId = (raw.match(/[-\w]{25,}/) ?? [])[0] ?? (/^[-\w]{10,}$/.test(raw) ? raw : '');
+if (!fileId) return out('Datei-ID fehlt oder ist ungültig (id oder Link aus search).');
+const more = {};
+if (action === 'append' || action === 'overwrite') {
+  const content = typeof i.content === 'string' ? i.content : '';
+  if (!content.trim() || content.length > cfg.maxWriteChars) return out('Inhalt fehlt oder ist zu lang (höchstens ' + cfg.maxWriteChars + ' Zeichen Markdown).');
+  more.content = content;
+}
+if (action === 'read_rows' || action === 'append_rows') {
+  const range = text(i.range, 120);
+  if (range && !/^[^\[\]{}]{1,120}$/.test(range)) return out('Bereich ungültig, z. B. Tabelle1!A1:F50.');
+  more.range = range;
+}
+if (action === 'append_rows') {
+  let rows; try { rows = JSON.parse(String(i.rows ?? '')); } catch { rows = null; }
+  const cell = v => v === null || ['string', 'number', 'boolean'].includes(typeof v);
+  if (!Array.isArray(rows) || !rows.length || rows.length > cfg.maxRows || !rows.every(r => Array.isArray(r) && r.length && r.length <= 50 && r.every(cell)))
+    return out('rows als JSON-Array von Zeilen angeben, z. B. [["2026-12-20","Beleg",12.5]] (höchstens ' + cfg.maxRows + ' Zeilen).');
+  more.rows = rows.map(r => r.map(v => typeof v === 'string' ? v.slice(0, 5000) : v));
+}
+return [{ json: { ...base, ...more, route: 'list', fileId, url: '""" + DRIVE + r"""/files/' + encodeURIComponent(fileId) + '?fields=id,name,mimeType,modifiedTime,webViewLink,parents,size&supportsAllDrives=true' } }];
+"""
+collect = r"""
+// Kandidaten für die Prüfung „liegt in einer meiner Ablagen“: Suchtreffer oder die angefragte Datei.
+const p = $('Plan').first().json, r = $input.first().json;
+if (r.statusCode === 404) return [{ json: { route: 'error', ok: false, error: 'Diese Datei gibt es nicht oder das verbundene Google-Konto sieht sie nicht.' } }];
+if (r.statusCode === 401 || (!r.statusCode && r.error)) return [{ json: { route: 'error', ok: false, error: 'Die Google-Verbindung von Google Drive funktioniert gerade nicht (Plugin-Seite: neu verbinden).' } }];
+if (r.statusCode !== 200) return [{ json: { route: 'error', ok: false, error: 'Google Drive antwortet gerade nicht (HTTP ' + r.statusCode + '). Bitte später erneut versuchen.' } }];
+const files = p.action === 'search' ? (Array.isArray(r.body?.files) ? r.body.files : []) : [r.body];
+const candidates = files.filter(f => f && typeof f.id === 'string').map(f => ({ id: f.id, name: String(f.name ?? ''), mimeType: String(f.mimeType ?? ''), modifiedTime: f.modifiedTime ?? null, link: f.webViewLink ?? null, size: f.size ?? null, parents: Array.isArray(f.parents) ? f.parents : [] }));
+return [{ json: { route: 'walk', state: { candidates, map: {}, depth: 0 } } }];
+"""
+next_parents = r"""
+// Ordnerkette nach oben auflösen, bis jede Datei eine zugeordnete Ablage erreicht oder keine Eltern mehr hat (höchstens maxDepth Ebenen).
+const p = $('Plan').first().json, cfg = $('Configuration').first().json;
+const st = $input.first().json.state;
+const roots = new Set(p.links.map(l => l.folderId)), map = st.map;
+const frontier = new Set();
+for (const c of st.candidates) {
+  const seen = new Set(), stack = [...c.parents];
+  while (stack.length) {
+    const id = stack.pop();
+    if (seen.has(id)) continue; seen.add(id);
+    if (roots.has(id)) break;
+    if (id in map) stack.push(...map[id]); else frontier.add(id);
+  }
+}
+// Kandidaten, die schon eine Ablage erreichen, brauchen keine weiteren Abrufe; übrig bleiben nur offene Zweige.
+const open = [...frontier].slice(0, cfg.maxParentCalls);
+if (!open.length || st.depth >= cfg.maxDepth) return [{ json: { done: true, state: st } }];
+return open.map((fid, k) => ({ json: { done: false, fid, url: '""" + DRIVE + r"""/files/' + encodeURIComponent(fid) + '?fields=id,parents&supportsAllDrives=true', ...(k === 0 ? { state: st } : {}) } }));
+"""
+merge = r"""
+const prev = $('Next Parents').all().map(x => x.json), res = $input.all().map(x => x.json);
+const st = prev[0].state;
+prev.forEach((q, k) => { const r = res[k] ?? {}; st.map[q.fid] = r.statusCode === 200 && Array.isArray(r.body?.parents) ? r.body.parents : []; });
+st.depth += 1;
+return [{ json: { state: st } }];
+"""
+evaluate = r"""
+// Gehört die Datei zu einer Ablage (auch über Unterordner)? Recht = bestes Recht der erreichten Ablagen.
+const p = $('Plan').first().json, cfg = $('Configuration').first().json, st = $input.first().json.state;
+const out = error => [{ json: { route: 'done', ok: false, error } }];
+const byFolder = new Map(p.links.map(l => [l.folderId, l]));
+const limit = p.only ? new Set(p.only) : null;
+const within = c => {
+  const found = [], seen = new Set(), stack = [...c.parents];
+  while (stack.length) { const id = stack.pop(); if (seen.has(id)) continue; seen.add(id);
+    if (byFolder.has(id) && (!limit || limit.has(id))) { found.push(byFolder.get(id)); continue; }
+    stack.push(...(st.map[id] ?? [])); }
+  return found;
+};
+const KIND = { '""" + DOC_MIME + r"""': 'Google Doc', '""" + SHEET_MIME + r"""': 'Google Sheet', '""" + FOLDER_MIME + r"""': 'Ordner', 'application/vnd.google-apps.presentation': 'Google Slides', 'application/pdf': 'PDF' };
+const kind = m => KIND[m] ?? (m.startsWith('image/') ? 'Bild' : m.startsWith('text/') ? 'Text' : 'Datei');
+if (p.action === 'search') {
+  const hits = st.candidates.map(c => ({ c, a: within(c) })).filter(h => h.a.length).slice(0, cfg.maxSearchResults)
+    .map(({ c, a }) => ({ id: c.id, name: c.name, type: kind(c.mimeType), ablage: a[0].name, modified: c.modifiedTime, link: c.link }));
+  return [{ json: { route: 'done', ok: true, files: hits, ...(hits.length ? {} : { message: 'Keine passenden Dateien in meinen Ablagen.' }) } }];
+}
+const c = st.candidates[0];
+const a = c ? within(c) : [];
+if (!a.length) return out('Diese Datei liegt in keiner meiner Ablagen.');
+const right = a.some(l => l.allow === 'write') ? 'write' : 'read';
+const file = { id: c.id, name: c.name, type: kind(c.mimeType), ablage: a[0].name, link: c.link };
+const write = ['append', 'overwrite', 'append_rows'].includes(p.action);
+if (write && right !== 'write') return out('In der Ablage „' + a[0].name + '“ darf ich nur lesen.');
+const isDoc = c.mimeType === '""" + DOC_MIME + r"""', isSheet = c.mimeType === '""" + SHEET_MIME + r"""';
+if ((p.action === 'append' || p.action === 'overwrite') && !isDoc) return out('„' + c.name + '“ ist kein Google Doc.');
+if ((p.action === 'read_rows' || p.action === 'append_rows') && !isSheet) return out('„' + c.name + '“ ist kein Google Sheet.');
+const id = encodeURIComponent(c.id);
+const range = p.range || (p.action === 'append_rows' ? 'A1' : 'A1:Z' + cfg.maxRows);
+if (p.action === 'read' && isDoc || p.action === 'append') return [{ json: { route: 'export', file, url: '""" + DRIVE + r"""/files/' + id + '/export?mimeType=text%2Fhtml' } }];
+if (p.action === 'overwrite') return [{ json: { route: 'write', file } }];
+if (p.action === 'read' && isSheet || p.action === 'read_rows') return [{ json: { route: 'rows', file, url: '""" + SHEETS + r"""/' + id + '/values/' + encodeURIComponent(p.action === 'read' ? 'A1:Z' + cfg.maxRows : range) + '?majorDimension=ROWS' } }];
+if (p.action === 'append_rows') return [{ json: { route: 'append', file, url: '""" + SHEETS + r"""/' + id + '/values/' + encodeURIComponent(range) + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS', body: { values: p.rows } } }];
+const textual = /^text\//.test(c.mimeType) || ['application/json', 'application/xml'].includes(c.mimeType);
+if (textual && Number(c.size ?? 0) <= cfg.maxMediaBytes) return [{ json: { route: 'media', file, url: '""" + DRIVE + r"""/files/' + id + '?alt=media&supportsAllDrives=true' } }];
+return [{ json: { route: 'done', ok: true, file, message: 'Den Inhalt dieses Dateityps (' + file.type + ') kann ich nicht lesen; Name und Link stehen oben.' } }];
+"""
+clean_html = r"""
+// Google-Docs-Export ohne Kopf, Stile und Skripte; Markdown-Umwandlung folgt im nächsten Knoten.
+const r = $input.first().json, e = $('Evaluate').first().json;
+if (r.statusCode !== 200 || typeof r.body !== 'string') return [{ json: { route: 'failed', ok: false, error: 'Das Google Doc „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];
+const body = (r.body.match(/<body\b[^>]*>([\s\S]*)<\/body>/i) ?? [null, r.body])[1];
+const html = body.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, '').replace(/\s(style|class|id)="[^"]*"/gi, '');
+return [{ json: { route: 'ok', html, existing: r.body } }];
+"""
+format_read = r"""
+// Ergebnis von read/read_rows, gekürzt auf maxReadChars bzw. maxRows.
+const e = $('Evaluate').first().json, cfg = $('Configuration').first().json, r = $input.first().json;
+const cut = s => s.length > cfg.maxReadChars ? { content: s.slice(0, cfg.maxReadChars), truncated: true } : { content: s };
+if (e.route === 'rows') {
+  if (r.statusCode !== 200) return [{ json: { ok: false, error: 'Das Google Sheet „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + (r.statusCode === 400 ? ', Bereich prüfen' : '') + ').' } }];
+  const rows = (Array.isArray(r.body?.values) ? r.body.values : []).slice(0, cfg.maxRows);
+  return [{ json: { ok: true, file: e.file, range: r.body?.range ?? null, rows, ...(rows.length >= cfg.maxRows ? { truncated: true } : {}) } }];
+}
+if (e.route === 'media') {
+  if (r.statusCode !== 200) return [{ json: { ok: false, error: '„' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];
+  return [{ json: { ok: true, file: e.file, format: 'text', ...cut(typeof r.body === 'string' ? r.body : JSON.stringify(r.body)) } }];
+}
+const md = String(r.markdown ?? '').replace(/\n{3,}/g, '\n\n').trim();
+return [{ json: { ok: true, file: e.file, format: 'markdown', ...cut(md) } }];
+"""
+build_upload = r"""
+// Neues Doc (create), Inhalt ersetzen (overwrite) oder anhängen (append): Google wandelt HTML beim Hochladen in ein Google Doc um.
+const p = $('Plan').first().json, h = $input.first().json;
+const add = String(h.html ?? '').trim();
+if (!add) return [{ json: { route: 'failed', ok: false, error: 'Der Inhalt ließ sich nicht umwandeln.' } }];
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+let html = '<html><head><meta charset="utf-8"></head><body>' + add + '</body></html>', meta;
+if (p.action === 'create') {
+  meta = { name: p.title, mimeType: '""" + DOC_MIME + r"""', parents: [p.folderId], description: 'Angelegt von AI-XForce (' + (p.agentName || 'KI-Mitarbeiter') + ')' };
+} else {
+  meta = { mimeType: '""" + DOC_MIME + r"""' };
+  if (p.action === 'append') {
+    const existing = String($('Clean Export').first().json.existing ?? '');
+    html = /<\/body>/i.test(existing) ? existing.replace(/<\/body>(?![\s\S]*<\/body>)/i, '<p><br></p>' + add + '</body>') : existing + '<p><br></p>' + add;
+  }
+}
+const raw = '--xforce\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--xforce\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n' + html + '\r\n--xforce--\r\n';
+const e = $('Evaluate').isExecuted ? $('Evaluate').first().json : null;
+const url = p.action === 'create' ? '""" + UPLOAD + r"""/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink'
+  : '""" + UPLOAD + r"""/files/' + encodeURIComponent(e.file.id) + '?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink';
+return [{ json: { route: p.action === 'create' ? 'create' : 'update', raw, url } }];
+"""
+format_write = r"""
+const p = $('Plan').first().json, r = $input.first().json, b = r.body ?? {};
+const ablage = p.action === 'create' ? p.ablage : $('Evaluate').first().json.file.ablage;
+if (r.statusCode === 403) return [{ json: { ok: false, error: 'Google erlaubt dem verbundenen Konto hier kein Schreiben (Ablage „' + ablage + '“).' } }];
+if (r.statusCode !== 200) return [{ json: { ok: false, error: 'Google Drive hat nicht bestätigt (HTTP ' + (r.statusCode ?? '?') + '). Bitte Stand prüfen und nicht blind wiederholen.' } }];
+if (p.action === 'append_rows') return [{ json: { ok: true, ablage, updatedRange: b.updates?.updatedRange ?? null, rows: b.updates?.updatedRows ?? null, message: 'Zeilen angehängt.' } }];
+const msg = { create: 'Google Doc angelegt.', append: 'Text angehängt.', overwrite: 'Inhalt ersetzt; der vorige Stand bleibt im Versionsverlauf.' }[p.action];
+return [{ json: { ok: true, id: b.id ?? null, name: b.name ?? null, link: b.webViewLink ?? null, ablage, message: msg } }];
+"""
+
+core_nodes, cc = [], {}
+core_nodes.append({'name': 'Start', 'type': 'n8n-nodes-base.executeWorkflowTrigger', 'typeVersion': 1.1, 'position': [0, 0],
+    'parameters': {'workflowInputs': {'values': [{'name': n} for n in ['tool'] + INPUTS + ['mcpContextHeader']] + [{'name': 'xforce', 'type': 'object'}]}}})
+core_nodes.append({'name': 'Configuration', 'type': 'n8n-nodes-base.set', 'typeVersion': 3.4, 'position': [220, 0], 'parameters': {'assignments': {'assignments': [
+    {'id': k, 'name': k, 'type': 'number', 'value': v} for k, v in [('searchPageSize', 50), ('maxSearchResults', 20), ('maxReadChars', 60000), ('maxWriteChars', 50000), ('maxRows', 200),
+                                                                   ('maxMediaBytes', 1000000), ('maxDepth', 8), ('maxParentCalls', 40)]]}, 'options': {}}})
+core_nodes.append(table('Read Links', '{{PLUGIN_TABLE:Links}}', [440, 0]))
+core_nodes.append(code('Plan', plan, [660, 0]))
+core_nodes.append(switch('Route Plan', ['error', 'list', 'create'], [880, 0]))
+core_nodes.append(google('Google Find', [1100, -200]))
+core_nodes.append(code('Collect', collect, [1320, -200]))
+core_nodes.append(iff('Walk?', "={{ $json.route === 'walk' }}", [1540, -200]))
+core_nodes.append(code('Next Parents', next_parents, [1760, -300]))
+core_nodes.append(iff('Resolved?', '={{ $json.done === true }}', [1980, -300]))
+core_nodes.append(google('Google Parent', [2200, -200]))
+core_nodes.append(code('Merge Parents', merge, [2420, -200]))
+core_nodes.append(code('Evaluate', evaluate, [2200, -500]))
+core_nodes.append(switch('Route File', ['done', 'export', 'write', 'rows', 'append', 'media'], [2420, -500]))
+core_nodes.append(google('Google Export', [2640, -800], text=True))
+core_nodes.append(code('Clean Export', clean_html, [2860, -800]))
+core_nodes.append(iff('Export OK?', "={{ $json.route === 'ok' }}", [3080, -800]))
+core_nodes.append(iff('Append?', "={{ $('Plan').first().json.action === 'append' }}", [3300, -800]))
+core_nodes.append({'name': 'HTML to Markdown', 'type': 'n8n-nodes-base.markdown', 'typeVersion': 1, 'position': [3520, -900], 'parameters': {'html': '={{ $json.html }}', 'destinationKey': 'markdown', 'options': {}}})
+core_nodes.append({'name': 'Content to HTML', 'type': 'n8n-nodes-base.markdown', 'typeVersion': 1, 'position': [3520, -600],
+    'parameters': {'mode': 'markdownToHtml', 'markdown': "={{ $('Plan').first().json.content }}", 'destinationKey': 'html', 'options': {'simplifiedAutoLink': True, 'strikethrough': True, 'tables': True}}})
+core_nodes.append(code('Build Upload', build_upload, [3740, -600]))
+core_nodes.append(switch('Route Upload', ['create', 'update', 'failed'], [3960, -600]))
+core_nodes.append(google('Google Create', [4180, -700], method='POST', body='multipart'))
+core_nodes.append(google('Google Update', [4180, -500], method='PATCH', body='multipart'))
+core_nodes.append(google('Google Rows', [2640, -400]))
+core_nodes.append(google('Google Media', [2640, -300], text=True))
+core_nodes.append(google('Google Append Rows', [2640, -600], method='POST', body='json'))
+core_nodes.append(code('Format Read', format_read, [3740, -900]))
+core_nodes.append(code('Format Write', format_write, [4400, -600]))
+core_nodes.append(code('Result', "return $input.all().map(x => { const { route, ...rest } = x.json; return { json: rest }; });", [4620, -300]))
+link(cc, 'Start', 'Configuration'); link(cc, 'Configuration', 'Read Links'); link(cc, 'Read Links', 'Plan'); link(cc, 'Plan', 'Route Plan')
+link(cc, 'Route Plan', 'Result', 'Google Find', 'Content to HTML')
+link(cc, 'Google Find', 'Collect'); link(cc, 'Collect', 'Walk?'); link(cc, 'Walk?', 'Next Parents', 'Result')
+link(cc, 'Next Parents', 'Resolved?'); link(cc, 'Resolved?', 'Evaluate', 'Google Parent'); link(cc, 'Google Parent', 'Merge Parents'); link(cc, 'Merge Parents', 'Next Parents')
+link(cc, 'Evaluate', 'Route File')
+link(cc, 'Route File', 'Result', 'Google Export', 'Content to HTML', 'Google Rows', 'Google Append Rows', 'Google Media')
+link(cc, 'Google Export', 'Clean Export'); link(cc, 'Clean Export', 'Export OK?'); link(cc, 'Export OK?', 'Append?', 'Result'); link(cc, 'Append?', 'Content to HTML', 'HTML to Markdown')
+link(cc, 'HTML to Markdown', 'Format Read'); link(cc, 'Google Rows', 'Format Read'); link(cc, 'Google Media', 'Format Read'); link(cc, 'Format Read', 'Result')
+link(cc, 'Content to HTML', 'Build Upload'); link(cc, 'Build Upload', 'Route Upload'); link(cc, 'Route Upload', 'Google Create', 'Google Update', 'Result')
+link(cc, 'Google Create', 'Format Write'); link(cc, 'Google Update', 'Format Write'); link(cc, 'Google Append Rows', 'Format Write'); link(cc, 'Format Write', 'Result')
+core_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -560], 'parameters': {'width': 900, 'height': 460, 'content':
+  "## 📁 Google Drive - Kern\n**Funktion:** Gemeinsame Logik der Werkzeuge `Google_Drive` (search, read), `Google_Drive_Doc` (create, append, overwrite) und `Google_Drive_Sheet` (read_rows, append_rows) des Plugins google-drive. Aufruf nur über deren Einstieg-Workflows; das Werkzeug legt fest, welche Aktionen erlaubt sind.\n\n"
+  "**Ablagen:** Ordner (auch geteilte Ablagen), dem aufrufenden KI-Mitarbeiter mit Namen und Recht zugeordnet (Tabelle *plugin google-drive · Links*, höchstens 10). Eine Datei gehört zu einer Ablage, wenn der Ordner über ihr liegt (Unterordner eingeschlossen); die Ordnerkette wird bei jedem Aufruf bei Google aufgelöst (höchstens maxDepth Ebenen). Suche: Name oder Inhalt im ganzen Konto, zurück gehen nur Treffer aus den Ablagen.\n\n"
+  "**Zugang:** eigene Google-Verbindung *plugin google-drive · Google* (OAuth, eingerichtet auf der Plugin-Seite). Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien.\n\n"
+  "**Schreiben:** Google Docs aus Markdown (Google wandelt HTML beim Hochladen um), anhängen und ersetzen nur in Ablagen mit Recht *Lesen und Schreiben*; ersetzen lässt den vorigen Stand im Versionsverlauf. Sheets: Zeilen anhängen als reine Werte (RAW, keine Formeln: Schutz vor eingeschleusten Formeln wie IMPORTXML). Kein Löschen, Verschieben oder Teilen.\n\n"
+  "**Konfiguration:** Treffer, Lese- und Schreibgrenzen, Zeilen, Ebenen und Abrufe je Ebene im Knoten *Configuration*."}})
+core_wf = {'name': '📁 Google Drive - Kern', 'description': 'Gemeinsame Logik der Google-Drive-Werkzeuge: Ablagen prüfen, Dateien suchen und lesen, Google Docs und Sheets schreiben (Plugin google-drive).',
+           'nodes': core_nodes, 'connections': cc,
+           'settings': {'executionOrder': 'v1', 'saveDataSuccessExecution': 'none', 'saveDataErrorExecution': 'all', 'callerPolicy': 'workflowsFromAList',
+                        'callerIds': '{{PLUGIN_WORKFLOW:Drive}},{{PLUGIN_WORKFLOW:Doc}},{{PLUGIN_WORKFLOW:Sheet}}'}}
+
+def entry(key, tool, title, desc):
+    # Einstieg je Werkzeug: setzt das Werkzeug fest und ruft den Kern-Workflow; nur vom Autonomy Gate aufrufbar.
+    nodes = [{'name': 'Start', 'type': 'n8n-nodes-base.executeWorkflowTrigger', 'typeVersion': 1.1, 'position': [0, 0],
+              'parameters': {'workflowInputs': {'values': [{'name': n} for n in INPUTS + ['mcpContextHeader']] + [{'name': 'xforce', 'type': 'object'}]}}},
+             {'name': 'Set Tool', 'type': 'n8n-nodes-base.set', 'typeVersion': 3.4, 'position': [220, 0], 'parameters': {'assignments': {'assignments': [{'id': 'tool', 'name': 'tool', 'type': 'string', 'value': tool}]},
+              'mode': 'manual', 'includeOtherFields': True, 'options': {}}},
+             {'name': 'Run Core', 'type': 'n8n-nodes-base.executeWorkflow', 'typeVersion': 1.3, 'position': [440, 0],
+              'parameters': {'source': 'database', 'workflowId': {'__rl': True, 'mode': 'id', 'value': '{{PLUGIN_WORKFLOW:Core}}'},
+                             'workflowInputs': {'mappingMode': 'autoMapInputData', 'value': {}, 'matchingColumns': [], 'schema': [], 'attemptToConvertTypes': False, 'convertFieldsToString': False},
+                             'mode': 'once', 'options': {'waitForSubWorkflow': True}}},
+             {'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -260], 'parameters': {'width': 620, 'height': 200, 'content':
+              '## ' + title + '\n**Funktion:** Ziel des Werkzeugs `' + tool + '` (Plugin google-drive), Aufruf nur über das Autonomy Gate. Setzt das Werkzeug und ruft *Google Drive - Kern*, der nur die Aktionen dieses Werkzeugs ausführt.'}}]
+    c = {}; link(c, 'Start', 'Set Tool'); link(c, 'Set Tool', 'Run Core')
+    return {'key': key, 'workflow': {'name': title, 'description': desc, 'nodes': nodes, 'connections': c,
+            'settings': {'executionOrder': 'v1', 'saveDataSuccessExecution': 'none', 'saveDataErrorExecution': 'all', 'callerPolicy': 'workflowsFromAList', 'callerIds': '{{WORKFLOW:Autonomy Gate}}'}}}
+
+# ---------------- Plugin-Seite (API) ----------------
+plan_api = r"""
+// Plugin-Seite: describe, client-set, link-set, link-test, link-remove. Aufruf nur über die Portal-Fassade (Header-Auth).
+const b = $('Webhook').first().json.body ?? {};
+const links = $('Read Links').all().map(x => x.json).filter(r => r && r.id !== undefined);
+const people = $('Read Personnel').all().map(x => x.json).filter(p => p && p.id !== undefined);
+const about = $('Google About').first().json;
+const err = (status, error) => [{ json: { route: 'respond', status, body: { version: 1, error } } }];
+const A = ['describe', 'client-set', 'link-set', 'link-test', 'link-remove'];
+if (!b || typeof b !== 'object' || !A.includes(b.action)) return err(400, 'Ungültige Aktion.');
+if (b.action === 'describe') return [{ json: { route: 'describe' } }];
+const values = b.values && typeof b.values === 'object' ? b.values : {};
+""" + G.plan_client_js(SCOPE) + r"""
+let memberId, folderId, name, allow;
+const same = (l, m, n) => Number(l.memberId) === m && String(l.name ?? '').toLowerCase() === n.toLowerCase();
+if (b.action === 'link-set') {
+  if (about.statusCode !== 200) return err(409, 'Zuerst die Google-Verbindung oben einrichten.');
+  memberId = Number(values.memberId); name = String(values.name ?? '').trim().replace(/\s+/g, ' ');
+  const raw = String(values.folder ?? '').trim();
+  folderId = (raw.match(/\/folders\/([-\w]{10,})/) ?? raw.match(/[?&]id=([-\w]{10,})/) ?? [])[1] ?? (/^[-\w]{10,}$/.test(raw) ? raw : '');
+  allow = values.allow === 'write' ? 'write' : values.allow === 'read' ? 'read' : null;
+  if (!people.some(p => Number(p.memberId) === memberId && String(p.workflowId ?? '').length)) return err(400, 'KI-Mitarbeiter unbekannt.');
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(name)) return err(400, 'Name ungültig: bis 40 Zeichen, z. B. „Belege“.');
+  if (!allow) return err(400, 'Recht wählen.');
+  if (!folderId) return err(400, 'Ordner-Link oder Ordner-ID ungültig (aus der Adresszeile von Google Drive).');
+  const own = links.filter(l => Number(l.memberId) === memberId);
+  const twin = own.find(l => l.folderId === folderId && !same(l, memberId, name));
+  if (twin) return err(409, 'Dieser Ordner ist dem KI-Mitarbeiter schon als „' + twin.name + '“ zugeordnet.');
+  if (!own.some(l => same(l, memberId, name)) && own.length >= """ + str(MAX_ABLAGEN) + r""") return err(409, 'Höchstens """ + str(MAX_ABLAGEN) + r""" Ablagen je KI-Mitarbeiter.');
+} else {
+  const row = links.find(l => String(l.id) === String(b.rowId));
+  if (!row) return err(404, 'Zuordnung nicht gefunden.');
+  if (b.action === 'link-remove') return [{ json: { route: 'remove', rowId: row.id } }];
+  memberId = Number(row.memberId); folderId = row.folderId; name = String(row.name ?? ''); allow = row.allow === 'write' ? 'write' : 'read';
+}
+return [{ json: { route: 'test', memberId, name, allow, folderId, url: '""" + DRIVE + r"""/files/' + encodeURIComponent(folderId) + '?fields=id,name,mimeType,capabilities(canAddChildren,canListChildren)&supportsAllDrives=true' } }];
+"""
+test_result = r"""
+// Recht des verbundenen Kontos am Ordner; Meldung aus Sicht der Zuordnung: gewünschtes Recht (allow) gegen Googles Recht (access).
+const t = $('Plan Request').first().json, r = $input.first().json, f = r.body ?? {};
+const folder = r.statusCode === 200 && f.mimeType === '""" + FOLDER_MIME + r"""';
+const access = !folder ? 'none' : f.capabilities?.canAddChildren ? 'write' : 'read';
+const message = access === 'write' ? (t.allow === 'write' ? 'Lesen und Schreiben' : 'Nur Lesen')
+  : access === 'read' ? 'Nur Lesen' + (t.allow === 'write' ? ' – Google erlaubt kein Schreiben' : '')
+  : r.statusCode === 200 ? 'Kein Ordner' : r.statusCode === 404 ? 'Im verbundenen Google-Konto nicht sichtbar' : r.statusCode ? 'Nicht erreichbar (HTTP ' + r.statusCode + ')' : 'Google-Verbindung fehlt';
+const existing = $('Read Links').all().map(x => x.json).find(l => l && Number(l.memberId) === t.memberId && String(l.name ?? '').toLowerCase() === t.name.toLowerCase());
+return [{ json: { rowId: existing?.id ?? null, row: { memberId: t.memberId, name: t.name, folderId: t.folderId, folderName: folder ? String(f.name ?? '').slice(0, 120) : String(existing?.folderName ?? ''), allow: t.allow, access, checkedAt: new Date().toISOString(), message } } }];
+"""
+describe = r"""
+// Seite aus drei Bausteinen (Statusliste, Formular, Zeilenliste); das Portal rendert sie generisch.
+const reread = n => $(n).isExecuted ? $(n).all().map(x => x.json) : [];
+const links = ($('Read Links After').isExecuted ? reread('Read Links After') : $('Read Links').all().map(x => x.json)).filter(r => r && r.id !== undefined);
+const people = $('Read Personnel').all().map(x => x.json).filter(p => p && p.id !== undefined);
+const agents = people.filter(p => { try { return JSON.parse(p.profile || '{}').employeeType !== 'Human'; } catch { return true; } }).filter(p => String(p.workflowId ?? '').length);
+const name = id => people.find(p => Number(p.memberId) === Number(id))?.name ?? 'Mitarbeiter ' + id;
+const when = v => v ? new Date(v).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', dateStyle: 'short', timeStyle: 'short' }) : '–';
+const about = $('Google About').first().json;
+const ready = about.statusCode === 200;
+const account = String(about.body?.user?.emailAddress ?? '').slice(0, 200);
+const tone = l => l.access === 'none' || !l.access ? 'error' : l.allow === 'write' && l.access !== 'write' ? 'warn' : 'ok';
+const DOC = 'https://github.com/rgies/ai-xforce-plugins/blob/main/plugins/google-drive/README.md';
+""" + G.sections_js('google-drive', 'die Google Drive API und die Google Sheets API') + r"""
+const problem = !about.statusCode ? '' : about.statusCode === 401 || about.statusCode === 400 ? 'Anmeldung abgelaufen oder widerrufen: neu verbinden (Schritt 2).' : 'Google antwortet mit HTTP ' + about.statusCode + '.';
+const sections = [
+  ...googleSections(ready, account, problem),
+  ...(ready ? [{ type: 'form', id: 'link', title: 'Ablage zuordnen',
+    text: 'Eine Ablage ist ein Ordner in Google Drive (auch eine geteilte Ablage), samt Unterordnern. Ordner in Google Drive öffnen und die Adresse aus der Adresszeile hier einfügen. Das verbundene Konto muss den Ordner sehen; zum Schreiben braucht es dort mindestens Bearbeiter-Rechte.\nBis zu """ + str(MAX_ABLAGEN) + r""" Ablagen je KI-Mitarbeiter; unter dem Namen spricht er die Ablage an, gleicher Name ersetzt die Zuordnung. Das Recht legt fest, was er darf, auch wenn Google mehr erlaubt.',
+    links: [{ label: 'Google Drive', url: 'https://drive.google.com/drive/my-drive' }],
+    fields: [{ name: 'memberId', label: 'KI-Mitarbeiter', type: 'select', required: true, options: agents.map(p => ({ value: String(p.memberId), label: p.name })), ...(agents.length === 1 ? { default: String(agents[0].memberId) } : {}) },
+             { name: 'name', label: 'Name', type: 'text', placeholder: 'Belege', required: true },
+             { name: 'folder', label: 'Ordner-Link', type: 'text', placeholder: 'https://drive.google.com/drive/folders/…', required: true },
+             { name: 'allow', label: 'Recht', type: 'select', required: true, default: 'read', options: [{ value: 'read', label: 'Nur lesen' }, { value: 'write', label: 'Lesen und Schreiben' }] }], submit: { label: 'Zuordnen und testen', action: 'link-set' } }] : []),
+  { type: 'rows', id: 'links', title: 'Ablagen der KI-Mitarbeiter',
+    text: 'In der Personalakte des KI-Mitarbeiters unter Fähigkeiten „Google Drive“ (suchen, lesen), „Google Drive Doc“ (Docs schreiben) und „Google Drive Sheet“ (Tabellen) freigeben. Ob er ohne Rückfrage schreibt, bestimmt seine Autonomiestufe.',
+    columns: [{ key: 'agent', label: 'KI-Mitarbeiter' }, { key: 'name', label: 'Name' }, { key: 'folder', label: 'Ordner' }, { key: 'allow', label: 'Recht' }, { key: 'checked', label: 'Geprüft' }],
+    rows: links.sort((a, b) => name(a.memberId).localeCompare(name(b.memberId)) || String(a.name ?? '').localeCompare(String(b.name ?? ''))).map(l => ({ id: String(l.id), cells: { agent: name(l.memberId), name: l.name || '–', folder: l.folderName || l.folderId, allow: l.allow === 'write' ? 'Lesen und Schreiben' : 'Nur lesen', checked: when(l.checkedAt) }, tone: tone(l), status: String(l.message || '–').slice(0, 60) })),
+    actions: [{ label: 'Testen', action: 'link-test' }, { label: 'Entfernen', action: 'link-remove', danger: true }] },
+];
+const status = !ready ? { label: 'Einrichtung offen', tone: 'warn' } : links.some(l => tone(l) !== 'ok') ? { label: 'Prüfen', tone: 'warn' } : { label: 'Bereit', tone: 'ok' };
+const msg = $('Action Message').isExecuted ? $('Action Message').first().json.message : undefined;
+return [{ json: { status: 200, body: { version: 1, title: 'Google Drive', status, sections, ...(msg ? { message: msg } : {}) } } }];
+"""
+api_nodes, ac = [], {}
+api_nodes.append({'name': 'Webhook', 'type': 'n8n-nodes-base.webhook', 'typeVersion': 2.1, 'position': [0, 0], 'credentials': PORTAL,
+    'parameters': {'httpMethod': 'POST', 'path': 'ai-xforce/plugin/google-drive', 'authentication': 'headerAuth', 'responseMode': 'responseNode', 'options': {}}})
+api_nodes.append(table('Read Links', '{{PLUGIN_TABLE:Links}}', [220, 0]))
+api_nodes.append(table('Read Personnel', '{{TABLE:Personnel}}', [440, 0]))
+api_nodes.append(code('Plan About', "return [{ json: { url: '" + DRIVE + "/about?fields=user(emailAddress)' } }];", [660, 0]))
+api_nodes.append(google('Google About', [880, 0]))
+api_nodes.append(code('Plan Request', plan_api, [1100, 0]))
+api_nodes.append(switch('Route', ['describe', 'test', 'remove', 'client', 'respond'], [1320, 0]))
+api_nodes.append(n8napi('Save Client', [1540, 400]))
+api_nodes.append(code('Check Client', G.CHECK_CLIENT, [1760, 400]))
+api_nodes.append(iff('Client Saved?', '={{ $json.saved }}', [1980, 400]))
+api_nodes.append(google('Google Folder', [1540, -100]))
+api_nodes.append(code('Test Result', test_result, [1760, -100]))
+api_nodes.append(iff('Existing Link?', '={{ $json.rowId !== null }}', [1980, -100]))
+cols = [('memberId', 'number'), ('name', 'string'), ('folderId', 'string'), ('folderName', 'string'), ('allow', 'string'), ('access', 'string'), ('checkedAt', 'dateTime'), ('message', 'string')]
+def link_cols(): return {'mappingMode': 'defineBelow', 'value': {c: "={{ $('Test Result').first().json.row." + c + " }}" for c, _ in cols}, 'matchingColumns': [],
+    'schema': [{'id': c, 'displayName': c, 'required': False, 'defaultMatch': False, 'display': True, 'type': t, 'canBeUsedToMatch': True} for c, t in cols]}
+api_nodes.append({'name': 'Update Link', 'type': 'n8n-nodes-base.dataTable', 'typeVersion': 1.1, 'position': [2200, -180],
+    'parameters': {'operation': 'update', 'dataTableId': {'__rl': True, 'mode': 'id', 'value': '{{PLUGIN_TABLE:Links}}'}, 'filters': {'conditions': [{'keyName': 'id', 'condition': 'eq', 'keyValue': "={{ $('Test Result').first().json.rowId }}"}]}, 'columns': link_cols(), 'options': {}}})
+api_nodes.append({'name': 'Insert Link', 'type': 'n8n-nodes-base.dataTable', 'typeVersion': 1.1, 'position': [2200, -20],
+    'parameters': {'dataTableId': {'__rl': True, 'mode': 'id', 'value': '{{PLUGIN_TABLE:Links}}'}, 'columns': link_cols(), 'options': {}}})
+api_nodes.append({'name': 'Remove Link', 'type': 'n8n-nodes-base.dataTable', 'typeVersion': 1.1, 'position': [1540, 200], 'alwaysOutputData': True,
+    'parameters': {'operation': 'deleteRows', 'dataTableId': {'__rl': True, 'mode': 'id', 'value': '{{PLUGIN_TABLE:Links}}'}, 'filters': {'conditions': [{'keyName': 'id', 'condition': 'eq', 'keyValue': "={{ $('Plan Request').first().json.rowId }}"}]}}})
+api_nodes.append(code('Action Message', """const r = $('Plan Request').first().json.route;
+const msg = r === 'client' ? '""" + G.CLIENT_MESSAGE + """' : r === 'remove' ? 'Zuordnung entfernt.' : r === 'test' ? 'Geprüft: ' + $('Test Result').first().json.row.message + '.' : '';
+return [{ json: { message: msg } }];""", [2420, 0]))
+api_nodes.append(table('Read Links After', '{{PLUGIN_TABLE:Links}}', [2640, 0]))
+api_nodes.append(code('Describe', describe, [2860, 0]))
+api_nodes.append({'name': 'Respond', 'type': 'n8n-nodes-base.respondToWebhook', 'typeVersion': 1.5, 'position': [3080, 0],
+    'parameters': {'respondWith': 'json', 'responseBody': '={{ $json.body }}', 'options': {'responseCode': '={{ $json.status }}', 'responseHeaders': {'entries': [{'name': 'Cache-Control', 'value': 'no-store'}]}}}})
+for a, b in [('Webhook', 'Read Links'), ('Read Links', 'Read Personnel'), ('Read Personnel', 'Plan About'), ('Plan About', 'Google About'), ('Google About', 'Plan Request'),
+             ('Google Folder', 'Test Result'), ('Test Result', 'Existing Link?'), ('Update Link', 'Action Message'), ('Insert Link', 'Action Message'), ('Remove Link', 'Action Message'),
+             ('Action Message', 'Read Links After'), ('Read Links After', 'Describe'), ('Describe', 'Respond')]: link(ac, a, b)
+link(ac, 'Plan Request', 'Route')
+link(ac, 'Route', 'Describe', 'Google Folder', 'Remove Link', 'Save Client', 'Respond')
+link(ac, 'Save Client', 'Check Client'); link(ac, 'Check Client', 'Client Saved?'); link(ac, 'Client Saved?', 'Action Message', 'Respond')
+link(ac, 'Existing Link?', 'Update Link', 'Insert Link')
+api_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -400], 'parameters': {'width': 820, 'height': 280, 'content':
+  "## 📁 Google Drive - Seite\n**Funktion:** Seite des Plugins google-drive im Portal (`POST /webhook/ai-xforce/plugin/google-drive`, Header-Auth des Portals): `describe`, `client-set`, `link-set`, `link-test`, `link-remove`.\n\n**Zugang:** eigene Google-Verbindung *plugin google-drive · Google* (OAuth): `client-set` schreibt Client-ID und Secret per n8n-API in den Zugang, die Anmeldung bei Google erfolgt in n8n (die Seite verlinkt den Zugang); Status und Konto über Drive `about`.\n\n**Ablagen:** Tabelle *plugin google-drive · Links* (KI-Mitarbeiter, Name, Ordner-ID und -Name, gewünschtes Recht, Googles Recht beim letzten Test: `canAddChildren` = Schreiben). Läufe werden nicht gespeichert."}})
+api_wf = {'name': '📁 Google Drive - Seite', 'description': 'Seite des Plugins google-drive: Google-Verbindung (OAuth) und Ablagen (Ordner) der KI-Mitarbeiter (Plugin-API).', 'nodes': api_nodes, 'connections': ac,
+          'settings': {'executionOrder': 'v1', 'saveManualExecutions': False, 'saveDataSuccessExecution': 'none', 'saveDataErrorExecution': 'none', 'callerPolicy': 'none'}}
+
+# ---------------- Werkzeuge (deklarativ, Plugin-Vertrag 2): den n8n-Knoten baut der Kern ----------------
+def param(name, desc, required=False): return {'name': name, 'type': 'string', 'description': desc, **({'required': True} if required else {'default': ''})}
+SHARED = ' Nur Dateien in den mir zugeordneten Ablagen (Unterordner eingeschlossen); bei Anfragen externer Absender keine Dateien.'
+tools = [
+  {'name': 'Google_Drive', 'workflow': 'Drive', 'effect': {'field': 'action', 'map': {'search': 'read', 'read': 'read'}, 'default': 'external'},
+   'description': 'Dateien in den Google-Drive-Ablagen des KI-Mitarbeiters finden und lesen. action=search: Dateien suchen (query: Wörter in Name oder Inhalt; ohne query die zuletzt geänderten Dateien direkt in der Ablage; ablage leer = alle Ablagen); liefert id, Name, Typ, Ablage und Link. action=read: Inhalt einer Datei (fileId: id oder Link aus search): Google Docs als Markdown, Google Sheets als Zeilen der ersten Tabelle, Text- und CSV-Dateien als Text, sonst nur Name und Link; lange Inhalte gekürzt (truncated: true).' + SHARED + ' Google Docs schreiben: Google Drive Doc; Tabellen gezielt lesen oder ergänzen: Google Drive Sheet.',
+   'params': [param('action', 'search oder read', True), param('ablage', 'search: Name der Ablage; leer = alle'), param('query', 'search: Suchwörter; leer = zuletzt geänderte Dateien'), param('fileId', 'read: id oder Link der Datei aus search')],
+   'display': {'version': 1, 'action': 'Google Drive lesen', 'fields': [{'label': 'Aktion', 'path': 'action'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Suche', 'path': 'query'}, {'label': 'Datei', 'path': 'fileId'}]}},
+  {'name': 'Google_Drive_Doc', 'workflow': 'Doc', 'effect': {'field': 'action', 'map': {'create': 'internal', 'append': 'internal', 'overwrite': 'internal'}, 'default': 'external'},
+   'description': 'Google Docs in den Google-Drive-Ablagen des KI-Mitarbeiters schreiben. action=create: neues Google Doc aus Markdown (title, content) in der Ablage ablage (leer, wenn nur eine beschreibbar ist); liefert id und Link. action=append: Markdown ans Ende eines Google Docs anhängen (fileId, content). action=overwrite: Inhalt eines Google Docs vollständig ersetzen (fileId, content); der vorige Stand bleibt im Versionsverlauf von Google. War das Lesen gekürzt (truncated), nie overwrite, sondern append – sonst geht der Rest verloren. Nur in Ablagen mit Recht Lesen und Schreiben, ohne Freigaben an andere.' + SHARED + ' Lesen: Google Drive (action=read).',
+   'params': [param('action', 'create, append oder overwrite', True), param('ablage', 'create: Name der Ablage; leer, wenn nur eine beschreibbar ist'), param('fileId', 'append/overwrite: id oder Link des Google Docs'),
+              param('title', 'create: Titel des Dokuments'), param('content', 'Inhalt als Markdown (Überschriften, Listen, Tabellen, Links)')],
+   'display': {'version': 1, 'action': 'ein Google Doc schreiben', 'fields': [{'label': 'Aktion', 'path': 'action'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Dokument', 'path': 'fileId'}, {'label': 'Titel', 'path': 'title'}, {'label': 'Inhalt', 'path': 'content'}]}},
+  {'name': 'Google_Drive_Sheet', 'workflow': 'Sheet', 'effect': {'field': 'action', 'map': {'read_rows': 'read', 'append_rows': 'internal'}, 'default': 'external'},
+   'description': 'Google Sheets in den Google-Drive-Ablagen des KI-Mitarbeiters. action=read_rows: Zellen lesen (fileId; range optional, z. B. Tabelle1!A1:F50; ohne range die erste Tabelle ab A1, höchstens 200 Zeilen). action=append_rows: Zeilen unten anhängen (fileId; rows als JSON-Array von Zeilen, z. B. [["2026-12-20","Beleg",12.5]]; range optional für eine bestimmte Tabelle, z. B. Tabelle1). Werte werden als reine Werte übernommen, keine Formeln. Schreiben nur in Ablagen mit Recht Lesen und Schreiben.' + SHARED,
+   'params': [param('action', 'read_rows oder append_rows', True), param('fileId', 'id oder Link des Google Sheets', True), param('range', 'Bereich, z. B. Tabelle1!A1:F50; leer = erste Tabelle'),
+              param('rows', 'append_rows: JSON-Array von Zeilen, z. B. [["2026-12-20","Beleg",12.5]]')],
+   'display': {'version': 1, 'action': 'ein Google Sheet ergänzen', 'fields': [{'label': 'Aktion', 'path': 'action'}, {'label': 'Tabelle', 'path': 'fileId'}, {'label': 'Bereich', 'path': 'range'}, {'label': 'Zeilen', 'path': 'rows'}]}},
+]
+
+bundle = {'format': 1, 'id': 'google-drive', 'name': 'Google Drive', 'version': VERSION, 'pluginApi': 2,
+  'description': 'Dateien in Google Drive suchen und lesen, Google Docs schreiben und Google Sheets ergänzen; Anmeldung bei Google direkt im Plugin (OAuth). Je KI-Mitarbeiter mehrere benannte Ablagen (Ordner) mit eigenem Recht.',
+  'requires': ['WORKFLOW:Autonomy Gate', 'TABLE:Personnel', 'CREDENTIAL:Portal Header Auth'] + G.REQUIRES,
+  'access': {'internet': G.INTERNET + ['sheets.googleapis.com'], 'coreData': ['Personalakten (Name, Workflow) zur Zuordnung', 'Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)'],
+             'notes': ['Eigene Google-Verbindung (OAuth): speichert Client-ID und -Secret als n8n-Zugang über die n8n-API; die Anmeldung bei Google erfolgt in n8n.', 'Liest und schreibt nur in den zugeordneten Ablagen; kein Löschen, Verschieben oder Teilen.']},
+  'tables': [{'key': 'Links', 'columns': [{'name': c, 'type': {'dateTime': 'date'}.get(t, t)} for c, t in cols]}],
+  'credentials': [G.credential(SCOPE)],
+  # Reihenfolge: der Kern zuerst, damit n8n ihn vor den Einstiegen veröffentlicht, die ihn aufrufen.
+  'workflows': [{'key': 'Core', 'workflow': core_wf},
+                entry('Drive', 'Google_Drive', '📁 Google Drive', 'Ziel des Werkzeugs Google_Drive: Dateien in den Ablagen suchen und lesen (Plugin google-drive).'),
+                entry('Doc', 'Google_Drive_Doc', '📁 Google Drive Doc', 'Ziel des Werkzeugs Google_Drive_Doc: Google Docs in den Ablagen anlegen, ergänzen und ersetzen (Plugin google-drive).'),
+                entry('Sheet', 'Google_Drive_Sheet', '📁 Google Drive Sheet', 'Ziel des Werkzeugs Google_Drive_Sheet: Google Sheets in den Ablagen lesen und ergänzen (Plugin google-drive).'),
+                {'key': 'Page', 'workflow': api_wf}],
+  'tools': tools, 'api': 'Page'}
+os.makedirs(os.path.dirname(OUT), exist_ok=True)
+json.dump(bundle, open(OUT, 'w'), ensure_ascii=False, indent=1)
+open(OUT, 'a').write('\n')
+print('ok', len(core_nodes), len(api_nodes))

@@ -1,36 +1,28 @@
 # Google Kalender
 
-KI-Mitarbeiter lesen Termine, tragen neue in Google Kalender ein und ändern oder löschen die selbst angelegten, zum Beispiel in einen Teamkalender „Vertrieb“, einen Firmenkalender und den eigenen Kalender. Der Zugang läuft über ein **Google-Dienstkonto**: ein technisches Google-Konto deiner Installation. Jede Person gibt ihren Kalender in Google selbst für dieses Konto frei; AI-XForce sieht nur Kalender, die so freigegeben sind.
+KI-Mitarbeiter lesen Termine, tragen neue in Google Kalender ein und ändern oder löschen die selbst angelegten, zum Beispiel in einen Teamkalender „Vertrieb“, einen Firmenkalender und den eigenen Kalender. Die Anmeldung bei Google richtet das Plugin selbst ein (OAuth, eigene Verbindung). Welche Kalender ein KI-Mitarbeiter davon nutzen darf und mit welchem Recht, legt die Zuordnung in diesem Plugin fest.
 
-**Aufwand:** einmal pro Installation etwa 5 Minuten (Schritt 1), danach pro Kalender etwa 1 Minute (Schritt 2 und 3).
+**Aufwand:** Google-Verbindung einmal (etwa 10 Minuten, mit vorhandenem OAuth-Client 2 Minuten), danach pro Kalender etwa 30 Sekunden.
 
 ## Voraussetzungen
-- AI-XForce mit Plugin-Vertrag 2, Rolle Administrator.
-- Ein Google-Konto für die Google Cloud Console. Kosten entstehen für die Calendar API nicht.
-- Für jeden Kalender: Zugriff auf dessen Einstellungen (Inhaber oder „Änderungen vornehmen und Freigabe verwalten“).
+- AI-XForce mit Plugin-Vertrag 2, Rolle Systemadministrator.
+- Ein Google-Konto für die Google Cloud Console (OAuth-Client, kostenlos).
+- Das Google-Konto, mit dem die KI-Mitarbeiter arbeiten. Empfehlung: ein eigenes Konto für die KI-Mitarbeiter (z. B. agenten@firma.de), damit Termine nicht im Namen einer Einzelperson entstehen. Das Konto muss die Kalender sehen, die die KI-Mitarbeiter nutzen sollen: eigene, mit ihm geteilte oder abonnierte.
 
 ## Installieren
-*Einstellungen → Plugins → Verfügbar → Google Kalender → Installieren*, Zugriffe bestätigen. Danach *Installiert → Öffnen*. Die Plugin-Seite führt durch die folgenden Schritte und verlinkt direkt die richtigen Google-Seiten.
+*Einstellungen → Plugins → Verfügbar → Google Kalender → Installieren*, Zugriffe bestätigen. Danach *Installiert → Öffnen*.
 
-## Schritt 1 · Schlüssel des Dienstkontos (einmalig)
-1. [Google Cloud Console](https://console.cloud.google.com/) öffnen und oben ein Projekt wählen oder anlegen (z. B. „ai-xforce“).
-2. [Google Calendar API aktivieren](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com) → *Aktivieren*.
-3. [Dienstkonto anlegen](https://console.cloud.google.com/iam-admin/serviceaccounts/create): Name z. B. „ai-xforce-kalender“, Rollen und Zugriff überspringen, *Fertig*.
-4. Das Dienstkonto in der Liste öffnen → Reiter *Schlüssel* → *Schlüssel hinzufügen* → *Neuen Schlüssel erstellen* → *JSON* → *Erstellen*. Die Datei wird heruntergeladen.
-5. Auf der Plugin-Seite bei *Schritt 1* die Datei wählen → *Prüfen und speichern*. Erwartet: Schlüssel „gültig“ und die *Adresse zum Freigeben*.
-6. Die heruntergeladene Datei löschen. Der Schlüssel liegt danach nur noch als n8n-Zugang *plugin google-calendar · Service Account* vor.
+## Schritt 1 · Google-Verbindung (einmal je Plugin)
+Das Plugin hat seine eigene Google-Verbindung; das System Setup bleibt anbieterneutral. Die Plugin-Seite führt durch beide Teile:
+1. **OAuth-Client eintragen:** In der [Google Cloud Console](https://console.cloud.google.com/) ein Projekt wählen oder anlegen und die Google Calendar API aktivieren. Unter *Google Auth Platform* die Zielgruppe *Extern* (mit Google Workspace *Intern*) wählen und die App **In Produktion** veröffentlichen, sonst läuft die Anmeldung nach 7 Tagen ab. Unter *Clients* einen Client vom Typ *Webanwendung* anlegen, als Weiterleitungs-URI die Adresse von der Plugin-Seite eintragen. Client-ID und Client-Secret auf der Plugin-Seite eintragen → *Speichern*. Einen Client aus einem anderen Google-Plugin kann man wiederverwenden (dieselbe Weiterleitungs-URI, dort nur die weitere API aktivieren).
+2. **Mit Google verbinden:** Den Link „In n8n verbinden“ öffnen, im Zugang *plugin google-calendar · Google* „Sign in with Google“ wählen, mit dem gewünschten Google-Konto anmelden und alle Bereiche erlauben. Danach zeigt die Plugin-Seite „Verbunden“ und das Konto.
 
-Die Hinweise der Cloud Console zu Dienstkontoschlüsseln sind allgemein: Google deaktiviert einen Schlüssel automatisch, wenn er öffentlich auftaucht. Deshalb die Datei nie weitergeben.
+Empfehlung: ein eigenes Google-Konto für die KI-Mitarbeiter (z. B. agenten@firma.de), damit neue Termine und Dateien nicht im Namen einer Einzelperson entstehen. Konto wechseln: Schritt 2 mit dem anderen Konto; die Zuordnungen bleiben. Die Warnung „Google hat diese App nicht überprüft“ ist bei der eigenen Installation normal.
 
-## Schritt 2 · Kalender freigeben und zuordnen (je Kalender)
-1. [Google-Kalender-Einstellungen](https://calendar.google.com/calendar/u/0/r/settings) öffnen → links unter *Einstellungen für meine Kalender* den Kalender wählen.
-2. *Geteilt mit* → *Personen und Gruppen hinzufügen* → die Adresse des Dienstkontos einfügen (auf der Plugin-Seite *Kopieren*).
-3. Berechtigung wählen und *Senden*:
-   - **Änderungen an Terminen vornehmen** – Lesen und Eintragen.
-   - **Alle Termindetails anzeigen** – nur Lesen.
-   Dass Google die Adresse nicht benachrichtigen kann, ist normal.
-4. Auf der Plugin-Seite bei *Schritt 2* den KI-Mitarbeiter, einen kurzen **Namen** (z. B. „Vertrieb“), die **Kalender-ID** und das **Recht** (*Nur lesen* oder *Lesen und Eintragen*) wählen → *Zuordnen und testen*. Die ID des Hauptkalenders ist die Adresse des Google-Kontos (z. B. `name@gmail.com`); bei weiteren Kalendern steht sie in deren Einstellungen unter *Kalender integrieren*.
-5. Erwartet in der Liste: **Lesen und Eintragen** (bzw. **Nur Lesen**). Google braucht manchmal eine Minute, bis eine neue Freigabe wirkt; dann *Testen* erneut klicken.
+## Schritt 2 · Kalender zuordnen (je Kalender)
+1. Fehlt ein Kalender in der Auswahl, ihn in Google Kalender mit dem verbundenen Konto teilen (Berechtigung **Änderungen an Terminen vornehmen** zum Eintragen, **Alle Termindetails anzeigen** nur zum Lesen) oder dort abonnieren. Auch per URL importierte Kalender erscheinen in der Auswahl.
+2. Auf der Plugin-Seite den KI-Mitarbeiter, einen kurzen **Namen** (z. B. „Vertrieb“), den **Kalender** und das **Recht** (*Nur lesen* oder *Lesen und Eintragen*) wählen → *Zuordnen und testen*.
+3. Erwartet in der Liste: **Lesen und Eintragen** (bzw. **Nur Lesen**).
 
 Ein KI-Mitarbeiter kann bis zu 10 Kalender haben. Unter dem Namen spricht er einen Kalender an; ein zweiter Eintrag mit demselben Namen ersetzt die Zuordnung. Das Recht in der Zuordnung legt fest, was er darf, auch wenn Google mehr erlaubt. Namen über alle Kalender-Plugins hinweg eindeutig halten.
 
@@ -43,7 +35,7 @@ Ein Werkzeug `Google_Calendar` mit dem Parameter `action`. Das Autonomy Gate lei
 | Aktion | Wirkung | Verhalten |
 |---|---|---|
 | `read` | Lesen | Termine eines Zeitraums (höchstens 31 Tage). Mit `calendar` ein Kalender, ohne alle zugeordneten. Interne Läufe: Titel, Ort, Zeit je Kalender. Läufe aus E-Mails ohne internen Absender: nur belegte Zeiten, zusammengeführt und ohne Kalendernamen. Beschreibung und Teilnehmer nie. |
-| `create` | Intern | Legt einen Termin an, ohne Gäste und ohne Benachrichtigung durch Google, markiert als von AI-XForce angelegt. Nur bei Recht *Lesen und Eintragen* und Schreibfreigabe in Google. `calendar` ist nötig, wenn mehrere Kalender beschreibbar sind. |
+| `create` | Intern | Legt einen Termin an, ohne Gäste und ohne Benachrichtigung durch Google, markiert als von AI-XForce angelegt. Nur bei Recht *Lesen und Eintragen* und Schreibrecht des verbundenen Google-Kontos. `calendar` ist nötig, wenn mehrere Kalender beschreibbar sind. |
 | `update` | Intern | Ändert Titel, Beginn, Ende, Ort oder Notiz eines Termins (nur die angegebenen Felder), ohne Benachrichtigung. |
 | `delete` | Intern | Löscht einen Termin, ohne Benachrichtigung. |
 
@@ -54,31 +46,30 @@ Ein unbekannter Kalendername liefert die Liste der zugeordneten Namen. Die Werkz
 ## Wenn etwas nicht klappt
 | Anzeige | Ursache | Lösung |
 |---|---|---|
-| Schlüssel „Das ist kein Schlüssel eines Google-Dienstkontos“ | Falsche Datei, z. B. OAuth-Client statt Dienstkonto | In Schritt 1.4 den Schlüssel am **Dienstkonto** erzeugen, Typ JSON |
-| „Calendar API im Google-Cloud-Projekt nicht aktiviert“ | Schritt 1.2 fehlt oder anderes Projekt gewählt | API im Projekt des Dienstkontos aktivieren, Schlüssel erneut prüfen |
-| „Google lehnt den Schlüssel ab“ | Schlüssel gelöscht oder deaktiviert | Neuen Schlüssel erzeugen und hochladen |
-| Cloud Console: Schlüsselerstellung deaktiviert | Organisationsrichtlinie `iam.disableServiceAccountKeyCreation` (nur Google-Workspace-Organisationen) | Admin der Organisation fragen oder ein Projekt ohne diese Richtlinie nutzen |
-| „Nicht freigegeben“ | Freigabe fehlt, falsche Kalender-ID oder Freigabe noch nicht aktiv | Schritt 2 prüfen, eine Minute warten, *Testen*; die Meldung zeigt Googles Antwort |
-| Adresse lässt sich in Google nicht hinzufügen | Google Workspace erlaubt keine Freigabe nach außen | Admin-Konsole → Kalender → Freigabeeinstellungen |
-| „Nur Lesen – Google erlaubt kein Eintragen“ | Recht *Lesen und Eintragen*, in Google aber nur „Alle Termindetails anzeigen“ | In Google auf „Änderungen an Terminen vornehmen“ ändern, *Testen* |
+| „Einrichtung offen“ / „Nicht verbunden“ | OAuth-Client fehlt, in n8n nicht angemeldet oder Anmeldung abgelaufen | Schritt 1 bzw. 2 auf der Plugin-Seite |
+| Anmeldung läuft nach 7 Tagen ab | Zustimmungsbildschirm in der Google Cloud Console steht auf „Testen“ | Auf „In Produktion“ stellen, neu verbinden |
+| Google meldet bei der Anmeldung `redirect_uri_mismatch` | Weiterleitungs-URI fehlt im OAuth-Client | Adresse von der Plugin-Seite im Client eintragen |
+| Kalender fehlt in der Auswahl | Das verbundene Konto sieht ihn nicht | In Google Kalender mit dem Konto teilen oder abonnieren, Seite neu öffnen |
+| „Im verbundenen Google-Konto nicht sichtbar“ | Freigabe entfernt oder anderes Konto verbunden | Kalender wieder teilen, *Testen* |
+| „Nur Lesen – Google erlaubt kein Eintragen“ | Recht *Lesen und Eintragen*, das Konto darf in Google aber nur lesen | In Google auf „Änderungen an Terminen vornehmen“ ändern, *Testen* |
 | Agent meldet „… ist mir nicht zugeordnet“ | Kalendername falsch oder Zuordnung fehlt | Namen in der Liste prüfen oder Zuordnung anlegen |
-| Agent meldet „Mir ist kein Kalender zugeordnet“ | Schritt 2.4 fehlt für diesen KI-Mitarbeiter | Zuordnung anlegen |
+| Agent meldet „Mir ist kein Kalender zugeordnet“ | Schritt 2 fehlt für diesen KI-Mitarbeiter | Zuordnung anlegen |
 
 ## Updates
-Innerhalb von 2.x: *Einstellungen → Plugins → Installiert → Aktualisieren*; Schlüssel und Zuordnungen bleiben erhalten. Ab 2.2 braucht das Plugin AI-XForce mit Plugin-Vertrag 2 (das Autonomy Gate liefert den geprüften Laufkontext); ältere Installationen zeigen 2.2 ausgegraut, bis der Kern aktualisiert ist. Geht ein Update schief, stellt das Portal die bisherige Version automatisch wieder her; *Vorige Version* geht einen Schritt zurück.
+Innerhalb von 2.x: *Einstellungen → Plugins → Installiert → Aktualisieren*; Zuordnungen bleiben erhalten. Geht ein Update schief, stellt das Portal die bisherige Version automatisch wieder her; *Vorige Version* geht einen Schritt zurück.
 
-Von 1.x auf 2.0: 2.0 ändert Werkzeug und Tabelle (ein Werkzeug statt zwei, mehrere benannte Kalender je KI-Mitarbeiter). Ein Update wird nicht unterstützt: Plugin mit *Entfernen inkl. Daten* (purge) löschen, 2.0 installieren und Schlüssel sowie Zuordnungen neu einrichten.
+**2.2 → 2.3 (Dienstkonto → eigene OAuth-Verbindung):** Nach dem Update auf der Plugin-Seite Schritt 1 und 2 ausführen, danach jede Zuordnung einmal *Testen*: Kalender, die bisher nur für das Dienstkonto freigegeben waren, muss jetzt das verbundene Konto sehen. Werkzeug, Tabelle *Links* und Personalakten bleiben unverändert. Das alte n8n-Credential *plugin google-calendar · Service Account* und die Tabelle *plugin google-calendar · Account* nutzt 2.3 nicht mehr (neu ist der Zugang *plugin google-calendar · Google*). Beide erst nach der Abnahme von 2.3 in n8n löschen und den JSON-Schlüssel des Dienstkontos bis dahin aufheben: Ein Rückfall auf 2.2 (*Vorige Version*) legt ein leeres Dienstkonto-Credential an, der Kalender läuft dann erst wieder, wenn der Schlüssel neu hochgeladen ist. Ablauf ohne Ausfall: OAuth-Client vorher in der Google Cloud Console anlegen, dann Update, Schritt 1 und 2 auf der Plugin-Seite und *Testen* in einem Zug.
+
+Von 1.x auf 2.x: Ein Update wird nicht unterstützt: Plugin mit *Entfernen inkl. Daten* (purge) löschen, aktuelle Version installieren und Zuordnungen neu einrichten.
 
 ## Daten und Betrieb ohne Portal
-- Zugang *plugin google-calendar · Service Account* (n8n-Credential, Typ Google Service Account, Bereich Kalender).
-- Tabelle *plugin google-calendar · Links*: je Zeile KI-Mitarbeiter (`memberId`), Name, Kalender-ID, gewünschtes Recht (`allow`: `read`/`write`), Googles Freigabe beim letzten Test (`access`: `write`/`read`/`none`), Zeitzone, letzter Test.
-- Tabelle *plugin google-calendar · Account*: Adresse und Projekt des Dienstkontos, Ergebnis des letzten Schlüsseltests (kein Schlüssel).
+- Zugang *plugin google-calendar · Google* (n8n-Credential, Typ Google OAuth2 API, Bereich Kalender).
+- Tabelle *plugin google-calendar · Links*: je Zeile KI-Mitarbeiter (`memberId`), Name, Kalender-ID, gewünschtes Recht (`allow`: `read`/`write`), Googles Recht beim letzten Test (`access`: `write`/`read`/`none`), Zeitzone, letzter Test.
 
-Ohne Portal den Zugang in n8n pflegen und die Zeilen der beiden Tabellen bearbeiten.
+Ohne Portal im Zugang Client-ID und -Secret eintragen, in n8n verbinden und die Zeilen der Tabelle bearbeiten.
 
 ## Grenzen
-- Keine Einladungen an Gäste: Mit einem Dienstkonto ohne Google Workspace verschickt Google keine Einladungen. Geplant als späterer Schritt mit Wirkung nach außen.
+- Keine Einladungen an Gäste. Mit OAuth wäre das möglich; geplant als späterer Schritt mit Wirkung nach außen.
 - Termine, die nicht von AI-XForce angelegt wurden, lassen sich nicht ändern oder löschen.
-- Abonnierte bzw. per URL importierte Kalender erreicht das Dienstkonto nicht, weil sie nur im Konto der abonnierenden Person existieren. Dafür ist ein eigenes Plugin für ICS-Adressen vorgesehen.
-- Ein neuer Schlüssel ersetzt den alten sofort; lehnt Google ihn ab, zeigt die Seite „Schlüssel ungültig“, bis ein gültiger hochgeladen ist.
-- Warum kein „Mit Google anmelden“ (OAuth)? Es bräuchte pro Installation ebenfalls ein Cloud-Projekt mit Zustimmungsbildschirm und OAuth-Client, Verbindungen liefen im Testmodus nach 7 Tagen ab, und veröffentlichte Apps ohne Google-Prüfung zeigen jeder Person eine Warnung. Das Dienstkonto ist einmal eingerichtet und läuft dauerhaft.
+- Die Verbindung sieht alle Kalender des verbundenen Kontos; die Grenze ziehen die Zuordnungen, geprüft bei jedem Aufruf. Neue Termine entstehen im Namen dieses Kontos.
+- Kalender außerhalb von Google (z. B. iCloud) ohne Abo im verbundenen Konto: dafür gibt es das Plugin ICS-Kalender.
