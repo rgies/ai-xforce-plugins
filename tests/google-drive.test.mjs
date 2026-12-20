@@ -59,6 +59,8 @@ test("Paket: eigene Google-Verbindung, drei Werkzeuge über Einstiege zum Kern",
   for (const n of google) if (["POST", "PATCH"].includes(n.parameters.method)) assert.equal(n.parameters.sendBody, true, n.name); else assert.equal(n.parameters.sendBody, undefined, n.name);
   assert.ok(!JSON.stringify(p).match(/\/(delete|trash|permissions)\b/i), "kein Löschen, kein Teilen");
   assert.equal(wf("Page").settings.saveDataSuccessExecution, "none");
+  assert.equal(cfg.maxReadChars, 60000);
+  assert.match(p.tools[1].description, /truncated\), nie overwrite, sondern append/, "kein Überschreiben nach gekürztem Lesen");
 });
 
 test("Plan: Laufkontext, Werkzeug bestimmt die erlaubten Aktionen, externe Absender ohne Dateien", () => {
@@ -107,7 +109,7 @@ test("Lesen und Schreiben: Recht der Ablage, Dateityp passend zum Werkzeug", () 
   const sheet = [f("Belege 2026", SHEET, ["FOLDER_BELEGE_0000000001"], { id: FILE })];
   const add = walk(plan({ tool: "Google_Drive_Sheet", action: "append_rows", fileId: FILE, rows: '[["2026-12-20","Beleg",12.5]]' }), sheet);
   assert.equal(add.route, "append"); assert.deepEqual(add.body, { values: [["2026-12-20", "Beleg", 12.5]] });
-  assert.match(add.url, /values\/A1:append\?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS/);
+  assert.match(add.url, /values\/A1:append\?valueInputOption=RAW&insertDataOption=INSERT_ROWS/, "reine Werte, keine Formeln");
   const rows = walk(plan({ tool: "Google_Drive_Sheet", action: "read_rows", fileId: FILE, range: "Tabelle1!A1:C10" }), sheet);
   assert.match(rows.url, /values\/Tabelle1!A1%3AC10|values\/Tabelle1%21A1%3AC10/);
   assert.equal(walk(plan({ tool: "Google_Drive", action: "read", fileId: FILE }), sheet).route, "rows", "Sheet über read: erste Tabelle");

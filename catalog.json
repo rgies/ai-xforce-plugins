@@ -87,7 +87,7 @@
    "tier": "official",
    "pluginApi": 2,
    "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-drive-1.0.0.xforce-plugin.json",
-   "sha256": "41bcdf07f05ac021c5dd65082fb6d2eff5bebd3fe89cca266764dac557df7ff7",
+   "sha256": "bad0e57551b4d6e3a69edc98cefb83cb03694f50f8d8e0632aa47fb926f6b253",
    "access": {
     "internet": [
      "www.googleapis.com",

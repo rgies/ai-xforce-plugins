@@ -33,12 +33,12 @@ In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* einzeln freigeben: 
 | Werkzeug | Aktion | Wirkung | Verhalten |
 |---|---|---|---|
 | `Google_Drive` | `search` | Lesen | Dateien nach Name oder Inhalt (`query`), ohne Suchbegriff die zuletzt geänderten Dateien direkt in der Ablage; höchstens 20 Treffer mit id, Name, Typ, Ablage und Link |
-| `Google_Drive` | `read` | Lesen | Google Docs als Markdown, Google Sheets als Zeilen der ersten Tabelle, Text-, CSV- und JSON-Dateien als Text; andere Typen nur Name und Link; höchstens 30.000 Zeichen |
+| `Google_Drive` | `read` | Lesen | Google Docs als Markdown, Google Sheets als Zeilen der ersten Tabelle, Text-, CSV- und JSON-Dateien als Text; andere Typen nur Name und Link; höchstens 60.000 Zeichen (dann `truncated`) |
 | `Google_Drive_Doc` | `create` | Intern | Neues Google Doc aus Markdown in einer Ablage; liefert id und Link |
 | `Google_Drive_Doc` | `append` | Intern | Markdown ans Ende eines Google Docs anhängen |
-| `Google_Drive_Doc` | `overwrite` | Intern | Inhalt eines Google Docs ersetzen; der vorige Stand bleibt im Versionsverlauf von Google |
+| `Google_Drive_Doc` | `overwrite` | Intern | Inhalt eines Google Docs ersetzen; der vorige Stand bleibt im Versionsverlauf von Google. Nach gekürztem Lesen nur anhängen |
 | `Google_Drive_Sheet` | `read_rows` | Lesen | Zellen eines Bereichs, ohne Bereich die erste Tabelle ab A1; höchstens 200 Zeilen |
-| `Google_Drive_Sheet` | `append_rows` | Intern | Zeilen unten anhängen (`rows` als JSON-Array von Zeilen), Werte wie bei einer Eingabe in Google Sheets |
+| `Google_Drive_Sheet` | `append_rows` | Intern | Zeilen unten anhängen (`rows` als JSON-Array von Zeilen), als reine Werte ohne Formeln (Schutz vor eingeschleusten Formeln) |
 
 Jede Datei wird vor dem Zugriff geprüft: Sie muss in einer zugeordneten Ablage liegen (auch in Unterordnern), Schreiben nur mit Recht *Lesen und Schreiben*. Die Suche durchsucht das ganze Konto, zurück gehen nur Treffer aus den Ablagen; bei sehr vielen Treffern außerhalb genauer suchen. Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien.
 
