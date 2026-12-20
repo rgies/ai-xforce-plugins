@@ -21,6 +21,7 @@ test("Kernschnittstelle, Werkzeuge, Webhooks, Läufe und feste IDs", () => {
   p = copy(); p.workflows[1].workflow.nodes.push({ name: "Hook", type: "n8n-nodes-base.webhook", parameters: { path: "ai-xforce/plugin/google-calendar/public/cb" } });
   assert.match(errs(p), /access\.public/); p.access.public = ["ai-xforce/plugin/google-calendar/public/cb"]; assert.equal(errs(p), "");
   p = copy(); p.workflows[1].workflow.settings.saveDataSuccessExecution = "all"; assert.match(errs(p), /speichert Läufe/);
-  p = copy(); p.workflows[0].workflow.nodes.find((n) => n.credentials).credentials.googleApi.id = "AbCdEfGh12345678"; assert.match(errs(p), /Zugang ohne Platzhalter/);
-  p = copy(); p.pluginApi = 3; assert.match(errs(p), /Plugin-API/);
+  p = copy(); p.workflows[0].workflow.nodes.find((n) => n.credentials).credentials.googleOAuth2Api.id = "AbCdEfGh12345678"; assert.match(errs(p), /Zugang ohne Platzhalter/);
+  p = copy(); p.pluginApi = 5; assert.match(errs(p), /Plugin-API/);
+  p = copy(); p.pluginApi = 3; assert.match(errs(p), /kein öffentlicher Kernbaustein: CREDENTIAL:Google/, "gemeinsame Google-Verbindung erst ab Vertrag 4");
 });

@@ -25,7 +25,7 @@ const events = (summary) => ({ statusCode: 200, body: { timeZone: "Europe/Berlin
 test("Werkzeug Google_Calendar: über das Autonomy Gate, Wirkung je Aktion (read → Lesen, create → Intern, sonst Außenwirkung)", () => {
   assert.deepEqual(p.tools.map((t) => t.name), ["Google_Calendar"]);
   const t = p.tools[0];
-  assert.equal(p.pluginApi, 2); assert.equal(t.node, undefined, "deklarativ: den Knoten baut der Kern");
+  assert.equal(p.pluginApi, 4); assert.equal(t.node, undefined, "deklarativ: den Knoten baut der Kern");
   assert.equal(t.workflow, "Calendar");
   assert.deepEqual(t.effect, { field: "action", map: { read: "read", create: "internal", update: "internal", delete: "internal" }, default: "external" });
   assert.deepEqual(t.params.filter((x) => x.required).map((x) => x.name), ["action"]);
@@ -72,7 +72,7 @@ test("Lesen: ein Abruf je Kalender; externe E-Mail-Läufe nur belegt und ohne Na
   assert.equal(internal[0].external, false);
   const details = run("Calendar", "Format Result", [events("Arzt"), { statusCode: 404, body: {} }], { "Prepare Call": internal })[0];
   assert.deepEqual(details.calendars[0].events.map((e) => e.title), ["Arzt", "Frei"]);
-  assert.deepEqual(details.calendars[1], { calendar: "Privat", error: "nicht für AI-XForce freigegeben" });
+  assert.deepEqual(details.calendars[1], { calendar: "Privat", error: "im verbundenen Google-Konto nicht sichtbar" });
   assert.equal(run("Calendar", "Format Result", [{ statusCode: 404 }, { statusCode: 500 }], { "Prepare Call": internal })[0].ok, false);
 });
 
@@ -89,58 +89,78 @@ test("Eintragen: nur mit Google-Schreibrecht, ohne Gäste und Benachrichtigung, 
   assert.equal(done.ok, true); assert.equal(done.calendar, "Robert");
 });
 
-test("Seite: Upload prüft den Schlüssel; Zuordnung erst mit gültigem Schlüssel", () => {
-  const base = { "Read Account": [], "Read Links": [], "Read Personnel": [{ id: 1, memberId: 3, name: "Eva", workflowId: "runtime-3" }] };
+const calendars = (items = [{ id: "robert@example.com", summary: "Robert", accessRole: "owner", primary: true, timeZone: "Europe/Berlin" },
+  { id: "vertrieb@group.calendar.google.com", summary: "Vertrieb", accessRole: "writer", timeZone: "Europe/Berlin" },
+  { id: "abc@import.calendar.google.com", summary: "Privat (Apple)", accessRole: "reader", timeZone: "Europe/Berlin" }]) => ({ statusCode: 200, body: { items } });
+
+test("Seite: Zuordnung nur mit Google-Verbindung und nur für Kalender des verbundenen Kontos", () => {
+  const base = { "Read Links": [], "Read Personnel": [{ id: 1, memberId: 3, name: "Eva", workflowId: "runtime-3" }], "List Calendars": [calendars()] };
   const req = (body, more = {}) => run("Page", "Plan Request", [], { Webhook: [{ body }], ...base, ...more })[0];
-  assert.equal(req({ action: "key-upload", values: { key: '{"type":"authorized_user"}' } }).status, 400);
-  const key = { type: "service_account", client_email: "kal@proj.iam.gserviceaccount.com", private_key: "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n", project_id: "proj" };
-  const up = req({ action: "key-upload", values: { key: JSON.stringify(key) } });
-  assert.equal(up.route, "key"); assert.equal(up.method, "PATCH"); assert.equal(up.body.data.httpNode, true);
-  const set = (v) => ({ action: "link-set", values: { memberId: "3", name: "Vertrieb", calendarId: "vertrieb@example.com", allow: "write", ...v } });
-  assert.equal(req(set()).status, 409);
-  const ready = { "Read Account": [{ id: 1, keyStatus: "ok", email: key.client_email }] };
-  const ok = req(set(), ready);
-  assert.deepEqual([ok.route, ok.name, ok.allow], ["test", "Vertrieb", "write"]);
-  assert.equal(req(set({ memberId: "9" }), ready).status, 400);
-  assert.equal(req(set({ name: "" }), ready).status, 400);
-  assert.equal(req(set({ allow: "admin" }), ready).status, 400);
-  const taken = { ...ready, "Read Links": [{ id: 7, memberId: 3, name: "Team", calendarId: "vertrieb@example.com", allow: "read" }] };
+  assert.equal(req({ action: "key-upload", values: { key: "{}" } }).status, 400, "kein Schlüssel-Upload mehr");
+  assert.equal(req({ action: "describe" }).route, "describe");
+  const set = (v) => ({ action: "link-set", values: { memberId: "3", name: "Vertrieb", calendarId: "vertrieb@group.calendar.google.com", allow: "write", ...v } });
+  assert.match(req(set(), { "List Calendars": [{ error: { message: "Unable to sign without access token" } }] }).body.error, /System Setup → Google/);
+  const ok = req(set());
+  assert.deepEqual([ok.route, ok.name, ok.allow, ok.calendarId], ["test", "Vertrieb", "write", "vertrieb@group.calendar.google.com"]);
+  assert.match(req(set({ calendarId: "fremd@example.com" })).body.error, /sieht das verbundene Google-Konto nicht/);
+  assert.equal(req(set({ memberId: "9" })).status, 400);
+  assert.equal(req(set({ name: "" })).status, 400);
+  assert.equal(req(set({ allow: "admin" })).status, 400);
+  const taken = { "Read Links": [{ id: 7, memberId: 3, name: "Team", calendarId: "vertrieb@group.calendar.google.com", allow: "read" }] };
   assert.match(req(set(), taken).body.error, /schon als „Team“/);
   assert.equal(req(set({ name: "team" }), taken).route, "test");
-  const full = { ...ready, "Read Links": Array.from({ length: 10 }, (_, k) => ({ id: k, memberId: 3, name: "K" + k, calendarId: "k" + k + "@example.com" })) };
+  const ids = Array.from({ length: 10 }, (_, k) => "k" + k + "@example.com");
+  const full = { "Read Links": ids.map((id, k) => ({ id: k, memberId: 3, name: "K" + k, calendarId: id })), "List Calendars": [calendars(ids.map((id) => ({ id, summary: id, accessRole: "writer" })).concat(calendars().body.items))] };
   assert.match(req(set(), full).body.error, /Höchstens 10/);
   assert.equal(req(set({ name: "k3", calendarId: "k3@example.com" }), full).route, "test");
+  assert.equal(req({ action: "link-test", rowId: "7" }, taken).route, "test");
+  assert.equal(req({ action: "link-remove", rowId: "7" }, taken).route, "remove");
 });
 
 test("HTTP-Knoten: POST mit festem Körper, GET ohne (n8n wertet sendBody nicht als Ausdruck aus)", () => {
-  const http = p.workflows.flatMap((w) => w.workflow.nodes).filter((n) => n.type === "n8n-nodes-base.httpRequest" && n.parameters.nodeCredentialType === "googleApi");
+  const http = p.workflows.flatMap((w) => w.workflow.nodes).filter((n) => n.type === "n8n-nodes-base.httpRequest" && n.parameters.nodeCredentialType === "googleOAuth2Api");
+  assert.ok(http.every((n) => n.credentials.googleOAuth2Api.id === "{{CREDENTIAL:Google}}"), "gemeinsame Google-Verbindung");
+  assert.ok(p.requires.includes("CREDENTIAL:Google")); assert.deepEqual(p.credentials ?? [], [], "keine eigenen Zugänge mehr");
   assert.ok(http.length >= 5);
   for (const n of http) {
     assert.ok(["GET", "POST", "PATCH", "DELETE"].includes(n.parameters.method), n.name);
     if (["POST", "PATCH"].includes(n.parameters.method)) assert.equal(n.parameters.sendBody, true, n.name);
     else assert.equal(n.parameters.sendBody, undefined, n.name);
   }
-  assert.deepEqual(http.filter((n) => n.parameters.method === "POST").map((n) => n.name).sort(), ["Google Write", "Insert Into List"]);
+  assert.deepEqual(http.filter((n) => n.parameters.method === "POST").map((n) => n.name).sort(), ["Google Write"]);
   assert.deepEqual(http.filter((n) => ["PATCH", "DELETE"].includes(n.parameters.method)).map((n) => n.name + ":" + n.parameters.method).sort(), ["Google Delete:DELETE", "Google Patch:PATCH"]);
 });
 
-test("Seite: Test vergleicht gewünschtes Recht mit Googles Freigabe; Liste zeigt Name und Recht", () => {
-  const t = { route: "test", memberId: 3, name: "Vertrieb", allow: "write", calendarId: "v@example.com" };
-  const result = (role, allow = "write", links = []) => run("Page", "Test Result", [{ statusCode: 200, body: { accessRole: role, timeZone: "Europe/Berlin" } }],
-    { "Plan Request": [{ ...t, allow }], "Insert Into List": [{ statusCode: 200 }], "Read Links": links })[0];
+test("Seite: Test liest Googles Recht aus der Kalenderliste; Seite bietet die Kalender des Kontos zur Auswahl", () => {
+  const t = { route: "test", memberId: 3, name: "Vertrieb", allow: "write", calendarId: "vertrieb@group.calendar.google.com" };
+  const result = (role, allow = "write", links = [], list = calendars(calendars().body.items.map((c) => c.id === t.calendarId ? { ...c, accessRole: role } : c))) =>
+    run("Page", "Test Result", [], { "Plan Request": [{ ...t, allow }], "List Calendars": [list], "Read Links": links })[0];
   assert.equal(result("writer").row.message, "Lesen und Eintragen");
+  assert.equal(result("owner").row.access, "write");
   assert.equal(result("reader").row.message, "Nur Lesen – Google erlaubt kein Eintragen");
+  assert.equal(result("freeBusyReader", "read").row.message, "Nur frei/belegt");
   assert.equal(result("writer", "read").row.message, "Nur Lesen");
+  assert.equal(result("writer").row.timeZone, "Europe/Berlin");
+  assert.deepEqual([result("writer", "write", [], calendars([])).row.access, result("writer", "write", [], calendars([])).row.message], ["none", "Im verbundenen Google-Konto nicht sichtbar"]);
+  assert.equal(result("writer", "write", [], { error: { message: "x" } }).row.message, "Keine Google-Verbindung");
   assert.equal(result("writer", "write", [{ id: 5, memberId: 3, name: "vertrieb" }]).rowId, 5);
   assert.equal(result("writer", "write", [{ id: 5, memberId: 3, name: "Company" }]).rowId, null);
-  const rows = [{ id: 1, memberId: 3, name: "Vertrieb", calendarId: "v@example.com", allow: "write", access: "read", message: "x" },
+  const rows = [{ id: 1, memberId: 3, name: "Vertrieb", calendarId: "vertrieb@group.calendar.google.com", allow: "write", access: "read", message: "x" },
                 { id: 2, memberId: 3, name: "Company", calendarId: "c@example.com", allow: "read", access: "read", message: "y" }];
-  const page = run("Page", "Describe", [], { "Read Account": [{ id: 1, keyStatus: "ok", email: "kal@p.iam.gserviceaccount.com" }], "Read Links": rows,
-    "Read Personnel": [{ id: 1, memberId: 3, name: "Eva", workflowId: "runtime-3", profile: "{}" }], "Plan Request": [{ route: "describe" }] })[0].body;
-  const list = page.sections.find((s) => s.id === "links");
-  assert.deepEqual(list.rows.map((r) => [r.cells.name, r.cells.allow, r.tone]), [["Company", "Nur lesen", "ok"], ["Vertrieb", "Lesen und Eintragen", "warn"]]);
-  assert.equal(page.status.label, "Prüfen");
-  assert.deepEqual(page.sections.find((s) => s.id === "link").fields.map((f) => f.name), ["memberId", "name", "calendarId", "allow"]);
+  const people = [{ id: 1, memberId: 3, name: "Eva", workflowId: "runtime-3", profile: "{}" }];
+  const page = (list) => run("Page", "Describe", [], { "Read Links": rows, "Read Personnel": people, "List Calendars": [list], "Plan Request": [{ route: "describe" }] })[0].body;
+  const ok = page(calendars());
+  const list = ok.sections.find((s) => s.id === "links");
+  assert.deepEqual(list.rows.map((r) => [r.cells.name, r.cells.calendar, r.cells.allow, r.tone]), [["Company", "c@example.com", "Nur lesen", "ok"], ["Vertrieb", "Vertrieb", "Lesen und Eintragen", "warn"]]);
+  assert.equal(ok.status.label, "Prüfen");
+  const form = ok.sections.find((s) => s.id === "link");
+  assert.deepEqual(form.fields.map((f) => f.name), ["memberId", "name", "calendarId", "allow"]);
+  assert.deepEqual(form.fields[2].options.map((o) => o.label), ["Robert · Inhaber", "Privat (Apple) · Lesen", "Vertrieb · Eintragen"], "Hauptkalender zuerst, abonnierte zur Auswahl");
+  assert.equal(ok.sections[0].items.find((i) => i.label === "Google-Konto").value, "robert@example.com");
+  const off = page({ error: { message: "Unable to sign without access token" } });
+  assert.deepEqual(off.status, { label: "Google-Verbindung fehlt", tone: "warn" });
+  assert.equal(off.sections.some((s) => s.id === "link"), false, "ohne Verbindung keine Zuordnung");
+  assert.match(off.sections[0].text, /System Setup → Google/);
 });
 
 test("Lesen: id nur bei Terminen, die AI-XForce angelegt hat", () => {

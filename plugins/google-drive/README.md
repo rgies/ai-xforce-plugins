@@ -1,0 +1,62 @@
+# Google Drive
+
+KI-Mitarbeiter finden und lesen Dateien in Google Drive, legen Google Docs an, ergänzen oder ersetzen sie und hängen Zeilen an Google Sheets an, zum Beispiel in einer Ablage „Marketing“ oder „Belege“. Der Zugang läuft über die **gemeinsame Google-Verbindung** der Installation (*System Setup → Google*), die alle Google-Plugins nutzen. Welche Ordner ein KI-Mitarbeiter davon nutzen darf und mit welchem Recht, legen die Ablagen in diesem Plugin fest.
+
+**Aufwand:** Google-Verbindung einmal pro Installation (etwa 10 Minuten), danach pro Ablage etwa 30 Sekunden.
+
+## Voraussetzungen
+- AI-XForce mit Plugin-Vertrag 4 (gemeinsame Google-Verbindung), Rolle Systemadministrator.
+- Unter *System Setup → Google* ein verbundenes Google-Konto. Empfehlung: ein eigenes Konto für die KI-Mitarbeiter (z. B. agenten@firma.de), damit neue Dateien nicht einer Einzelperson gehören. Das Konto muss die Ordner sehen, mit denen die KI-Mitarbeiter arbeiten sollen; zum Schreiben braucht es dort mindestens Bearbeiter-Rechte.
+
+## Installieren
+*Einstellungen → Plugins → Verfügbar → Google Drive → Installieren*, Zugriffe bestätigen. Danach *Installiert → Öffnen*.
+
+## Schritt 1 · Google-Verbindung (einmal für alle Google-Plugins)
+Unter *System Setup → Google*: OAuth-Client aus der Google Cloud Console eintragen (dort auch Drive-, Docs- und Sheets-API aktivieren) und in n8n mit dem Google-Konto verbinden. Die Schritte stehen auf der Seite und in [Erste Schritte → Google-Verbindung](https://github.com/rgies/ai-xforce-community/blob/main/docs/workforce-first-steps.md#google-verbindung).
+
+## Schritt 2 · Ablage zuordnen (je Ordner)
+1. Den Ordner in Google Drive öffnen (auch eine geteilte Ablage) und die Adresse aus der Adresszeile kopieren. Gehört er nicht dem verbundenen Konto, ihn vorher in Google Drive mit diesem Konto teilen (*Bearbeiter* zum Schreiben, *Betrachter* nur zum Lesen).
+2. Auf der Plugin-Seite den KI-Mitarbeiter, einen kurzen **Namen** (z. B. „Belege“), den **Ordner-Link** und das **Recht** (*Nur lesen* oder *Lesen und Schreiben*) wählen → *Zuordnen und testen*.
+3. Erwartet in der Liste: **Lesen und Schreiben** (bzw. **Nur Lesen**) und der Name des Ordners.
+
+Eine Ablage umfasst alle Unterordner. Ein KI-Mitarbeiter kann bis zu 10 Ablagen haben; unter dem Namen spricht er eine Ablage an, ein zweiter Eintrag mit demselben Namen ersetzt die Zuordnung. Das Recht in der Zuordnung legt fest, was er darf, auch wenn Google mehr erlaubt.
+
+## Schritt 3 · Werkzeuge freigeben
+In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* einzeln freigeben: **Google Drive** (suchen, lesen), **Google Drive Doc** (Google Docs schreiben), **Google Drive Sheet** (Google Sheets lesen und ergänzen). Lesen läuft ohne Rückfrage; ob er ohne Rückfrage schreibt, bestimmt seine Autonomiestufe.
+
+## Was die Werkzeuge tun
+| Werkzeug | Aktion | Wirkung | Verhalten |
+|---|---|---|---|
+| `Google_Drive` | `search` | Lesen | Dateien nach Name oder Inhalt (`query`), ohne Suchbegriff die zuletzt geänderten Dateien direkt in der Ablage; höchstens 20 Treffer mit id, Name, Typ, Ablage und Link |
+| `Google_Drive` | `read` | Lesen | Google Docs als Markdown, Google Sheets als Zeilen der ersten Tabelle, Text-, CSV- und JSON-Dateien als Text; andere Typen nur Name und Link; höchstens 30.000 Zeichen |
+| `Google_Drive_Doc` | `create` | Intern | Neues Google Doc aus Markdown in einer Ablage; liefert id und Link |
+| `Google_Drive_Doc` | `append` | Intern | Markdown ans Ende eines Google Docs anhängen |
+| `Google_Drive_Doc` | `overwrite` | Intern | Inhalt eines Google Docs ersetzen; der vorige Stand bleibt im Versionsverlauf von Google |
+| `Google_Drive_Sheet` | `read_rows` | Lesen | Zellen eines Bereichs, ohne Bereich die erste Tabelle ab A1; höchstens 200 Zeilen |
+| `Google_Drive_Sheet` | `append_rows` | Intern | Zeilen unten anhängen (`rows` als JSON-Array von Zeilen), Werte wie bei einer Eingabe in Google Sheets |
+
+Jede Datei wird vor dem Zugriff geprüft: Sie muss in einer zugeordneten Ablage liegen (auch in Unterordnern), Schreiben nur mit Recht *Lesen und Schreiben*. Die Suche durchsucht das ganze Konto, zurück gehen nur Treffer aus den Ablagen; bei sehr vielen Treffern außerhalb genauer suchen. Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien.
+
+## Wenn etwas nicht klappt
+| Anzeige | Ursache | Lösung |
+|---|---|---|
+| „Google-Verbindung fehlt“ | Unter *System Setup → Google* ist kein Konto verbunden oder die Anmeldung ist abgelaufen | Dort verbinden bzw. neu verbinden |
+| „Im verbundenen Google-Konto nicht sichtbar“ | Ordner nicht mit dem verbundenen Konto geteilt oder falscher Link | In Google Drive teilen, *Testen* |
+| „Kein Ordner“ | Link zeigt auf eine Datei | Link des Ordners einfügen |
+| „Nur Lesen – Google erlaubt kein Schreiben“ | Recht *Lesen und Schreiben*, das Konto ist am Ordner aber nur Betrachter | In Google Drive *Bearbeiter* geben, *Testen* |
+| Agent meldet „Diese Datei liegt in keiner meiner Ablagen“ | Datei außerhalb der zugeordneten Ordner | Datei verschieben oder Ablage zuordnen |
+| Agent meldet „Mir ist keine Ablage … zugeordnet“ | Schritt 2 fehlt für diesen KI-Mitarbeiter | Ablage zuordnen |
+| Sheet: „Bereich prüfen“ | Tabellenname im Bereich falsch | Bereich wie `Tabelle1!A1:F50` angeben |
+
+## Daten und Betrieb ohne Portal
+- Zugang: gemeinsame Google-Verbindung *AI-XForce Google* (n8n-Credential des Kerns, Typ Google OAuth2 API, Bereich Drive).
+- Tabelle *plugin google-drive · Links*: je Zeile KI-Mitarbeiter (`memberId`), Name, Ordner-ID und -Name, gewünschtes Recht (`allow`: `read`/`write`), Googles Recht beim letzten Test (`access`: `write`/`read`/`none`), letzter Test.
+- Workflows: *Google Drive - Kern* (gemeinsame Logik, Grenzwerte im Knoten *Configuration*), je Werkzeug ein Einstieg, *Google Drive - Seite*.
+
+Ohne Portal das Credential in n8n verbinden und die Zeilen der Tabelle bearbeiten.
+
+## Grenzen
+- Kein Löschen, Verschieben, Umbenennen und kein Teilen von Dateien (Teilen wäre Wirkung nach außen).
+- Keine Texterkennung in PDFs und Bildern; Inhalte von Word- und Excel-Dateien nur über Google Docs bzw. Sheets.
+- Neue Dateien gehören dem verbundenen Konto; Google zeigt dieses Konto als Autor.
+- Dateien als Anhang holen oder ablegen (Smart Files) braucht eine Erweiterung der Kernschnittstelle und folgt später.

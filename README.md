@@ -5,10 +5,11 @@ Geprüfter Katalog der Plugins für [AI-XForce](https://github.com/rgies/ai-xfor
 | Plugin | Stufe | Werkzeuge |
 |---|---|---|
 | [Google Kalender](plugins/google-calendar/README.md) | Offiziell | `Google_Calendar` |
+| [Google Drive](plugins/google-drive/README.md) | Offiziell | `Google_Drive`, `Google_Drive_Doc`, `Google_Drive_Sheet` |
 | [ICS-Kalender](plugins/ics-calendar/README.md) | Offiziell | `Ics_Calendar` |
 
 ## Aufbau
-- `plugins/<id>/plugin.json`: Quelle des Plugins (Paketformat 1, Plugin-Vertrag 2, siehe [Workforce-Integration](https://github.com/rgies/ai-xforce-community/blob/main/docs/workforce-integration.md#plugin-paket-format-1-plugin-vertrag-2)); optional `icon.png` (PNG, quadratisch, höchstens 128×128 Pixel und 12 KB).
+- `plugins/<id>/plugin.json`: Quelle des Plugins (Paketformat 1, Plugin-Vertrag bis 4, siehe [Workforce-Integration](https://github.com/rgies/ai-xforce-community/blob/main/docs/workforce-integration.md#plugin-paket-format-1-plugin-vertrag-4)); optional `icon.png` (PNG, quadratisch, höchstens 128×128 Pixel und 12 KB).
 - `plugins.json`: Autor, Lizenz und Stufe (`official` oder `community`) je Plugin; nur Maintainer ändern diese Datei.
 - `dist/` und `catalog.json`: erzeugt mit `node tools/build.mjs`. Die Prüfsumme gilt der kanonischen Form `JSON.stringify(JSON.parse(Paket))`. Ältere Versionen bleiben in `dist/` und stehen im Katalog unter `previous` (Reparatur und Rückfall); nie löschen.
 - `tests/`: Tests je Plugin, ohne n8n und ohne externe Dienste (`node --test tests/*.test.mjs`).
@@ -17,8 +18,8 @@ Geprüfter Katalog der Plugins für [AI-XForce](https://github.com/rgies/ai-xfor
 Per Pull Request mit `plugins/<id>/plugin.json`, README des Plugins, Tests und dem gebauten `dist/` bzw. `catalog.json`.
 
 **Automatisch (CI, `node tools/build.mjs --check`, gleiche Regeln wie die Plugins API):**
-1. Paketformat, Version `x.y.z`, Plugin-Vertrag höchstens 2; README vorhanden.
-2. Kernbezüge nur über `requires` und nur aus der öffentlichen Kernschnittstelle (Autonomy Gate, Personnel lesend, Portal-Header-Auth, n8n-API, die drei n8n-Adressen); keine fest eingetragenen n8n-IDs.
+1. Paketformat, Version `x.y.z`, Plugin-Vertrag höchstens 4; README vorhanden.
+2. Kernbezüge nur über `requires` und nur aus der öffentlichen Kernschnittstelle (Autonomy Gate, Personnel lesend, Portal-Header-Auth, n8n-API, die drei n8n-Adressen, ab Vertrag 4 die gemeinsame Google-Verbindung `CREDENTIAL:Google`); keine fest eingetragenen n8n-IDs. Google-Plugins nutzen nur die gemeinsame Google-Verbindung, keine eigenen Google-Zugänge.
 3. Werkzeuge deklarativ (ab Vertrag 2), Name mit der Plugin-ID (`Google_Calendar` ↔ `google-calendar`), keine reservierten Parameter (`mcpContextHeader`, `xforce`, `mode`, `approvalId`, `tool`, `target`, `effect`, `args`, `display`), Wirkung `read`/`internal`/`external` oder je Parameterwert; der Ziel-Workflow ist nur vom Autonomy Gate aufrufbar.
 4. Plugin-Seite genau unter `ai-xforce/plugin/<id>` mit der Header-Auth des Portals und ohne gespeicherte Läufe; öffentliche Endpunkte nur unter `…/public/` und in `access.public` genannt.
 

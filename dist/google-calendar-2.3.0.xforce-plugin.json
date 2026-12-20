@@ -1,0 +1,1700 @@
+{
+ "format": 1,
+ "id": "google-calendar",
+ "name": "Google Kalender",
+ "version": "2.3.0",
+ "pluginApi": 4,
+ "description": "Termine im Google Kalender lesen und eintragen über die gemeinsame Google-Verbindung (System Setup → Google). Werkzeug Google Calendar (lesen, eintragen, eigene Termine ändern und löschen); je KI-Mitarbeiter mehrere benannte Kalender mit eigenem Recht.",
+ "requires": [
+  "WORKFLOW:Autonomy Gate",
+  "TABLE:Personnel",
+  "CREDENTIAL:Portal Header Auth",
+  "CREDENTIAL:Google"
+ ],
+ "access": {
+  "internet": [
+   "www.googleapis.com",
+   "oauth2.googleapis.com"
+  ],
+  "coreData": [
+   "Personalakten (Name, Workflow) zur Zuordnung",
+   "Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)"
+  ],
+  "notes": [
+   "Nutzt die gemeinsame Google-Verbindung der Installation (n8n-Zugang AI-XForce Google); speichert keine eigenen Zugangsdaten."
+  ]
+ },
+ "tables": [
+  {
+   "key": "Links",
+   "columns": [
+    {
+     "name": "memberId",
+     "type": "number"
+    },
+    {
+     "name": "name",
+     "type": "string"
+    },
+    {
+     "name": "calendarId",
+     "type": "string"
+    },
+    {
+     "name": "allow",
+     "type": "string"
+    },
+    {
+     "name": "access",
+     "type": "string"
+    },
+    {
+     "name": "timeZone",
+     "type": "string"
+    },
+    {
+     "name": "checkedAt",
+     "type": "date"
+    },
+    {
+     "name": "message",
+     "type": "string"
+    }
+   ]
+  }
+ ],
+ "workflows": [
+  {
+   "key": "Calendar",
+   "workflow": {
+    "name": "📅 Google Calendar",
+    "description": "Liest und schreibt die zugeordneten Google Kalender eines KI-Mitarbeiters (Plugin google-calendar).",
+    "nodes": [
+     {
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+       0,
+       0
+      ],
+      "parameters": {
+       "workflowInputs": {
+        "values": [
+         {
+          "name": "action"
+         },
+         {
+          "name": "calendar"
+         },
+         {
+          "name": "eventId"
+         },
+         {
+          "name": "from"
+         },
+         {
+          "name": "to"
+         },
+         {
+          "name": "title"
+         },
+         {
+          "name": "start"
+         },
+         {
+          "name": "end"
+         },
+         {
+          "name": "location"
+         },
+         {
+          "name": "note"
+         },
+         {
+          "name": "mcpContextHeader"
+         },
+         {
+          "name": "xforce",
+          "type": "object"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "name": "Read Links",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       660,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Links}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Plan Call",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       880,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Google_Calendar: benannte Kalender des aufrufenden KI-Mitarbeiters, je Zuordnung mit Recht (Plugin-Tabelle Links).\n// Aufrufer und Herkunft liefert das Autonomy Gate geprüft im Feld xforce (Plugin-Vertrag 2); das Plugin liest keine Kerntabellen.\nconst i = $('Start').first().json, x = i.xforce;\nconst out = (error) => [{ json: { ok: false, error } }];\nif (!x || typeof x !== 'object' || x.version !== 1 || !Number.isSafeInteger(x.memberId)) return out('Kein gültiger Laufkontext.');\nconst memberId = x.memberId;\nconst mine = $('Read Links').all().map(x => x.json).filter(l => l && Number(l.memberId) === memberId && l.calendarId && l.name)\n  .sort((a, b) => String(a.name).localeCompare(String(b.name))).slice(0, 10);\nif (!mine.length) return out('Mir ist kein Kalender zugeordnet.');\nconst action = ['read', 'create', 'update', 'delete'].includes(i.action) ? i.action : null;\nif (!action) return out('Unbekannte Aktion (read, create, update oder delete).');\nconst names = l => l.map(x => x.name).join(', ');\nconst wanted = typeof i.calendar === 'string' ? i.calendar.trim() : '';\nlet targets;\nif (wanted) {\n  const hit = mine.find(l => String(l.name).toLowerCase() === wanted.toLowerCase());\n  if (!hit) return out('Der Kalender „' + wanted.slice(0, 40) + '“ ist mir nicht zugeordnet. Verfügbar: ' + names(mine) + '.');\n  targets = [hit];\n} else if (action === 'read') targets = mine;\nelse {\n  const writable = mine.filter(l => l.allow === 'write');\n  if (writable.length !== 1) return out(writable.length ? 'Bitte den Kalender angeben: ' + names(writable) + '.' : 'Ich darf in keinem meiner Kalender Termine eintragen oder ändern.');\n  targets = writable;\n}\nif (action !== 'read' && targets[0].allow !== 'write') return out('Im Kalender „' + targets[0].name + '“ darf ich nur lesen.');\nreturn [{ json: { ok: true, action, memberId, agentName: String(x.agentName ?? ''), external: x.external === true, targets } }];"
+      }
+     },
+     {
+      "name": "Prepare Call",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1320,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Ein Item je Kalender (Lesen) bzw. genau eins (Eintragen); der HTTP-Knoten fragt die Kalender parallel ab.\nconst p = $('Plan Call').first().json, i = $('Start').first().json;\nif (!p.ok) return [{ json: p }];\n// Extern (E-Mail-Lauf ohne internen Absender) entscheidet das Autonomy Gate.\nconst external = p.external === true;\nconst iso = v => typeof v === 'string' && v.length <= 40 && Number.isFinite(Date.parse(v)) ? v : null;\nconst fail = error => [{ json: { ok: false, error } }];\nconst cal = l => 'https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(l.calendarId) + '/events';\nif (p.action === 'read') {\n  const from = iso(i.from) ?? new Date().toISOString(), to = iso(i.to) ?? new Date(Date.parse(from) + 7 * 864e5).toISOString();\n  const span = Date.parse(to) - Date.parse(from);\n  if (!(span > 0) || span > 31 * 864e5) return fail('Zeitraum ungültig (höchstens 31 Tage).');\n  const q = 'timeMin=' + encodeURIComponent(new Date(from).toISOString()) + '&timeMax=' + encodeURIComponent(new Date(to).toISOString()) + '&singleEvents=true&orderBy=startTime&maxResults=250&fields=timeZone,items(id,summary,location,start,end,transparency,status,extendedProperties/private)';\n  return p.targets.map(l => ({ json: { ok: true, action: 'read', external, from, to, calendar: l.name, method: 'GET', url: cal(l) + '?' + q } }));\n}\n// Läufe aus externen E-Mails: das Autonomy Gate verlangt dort immer eine Freigabe.\nconst l = p.targets[0];\nif (l.access !== 'write') return fail('Google erlaubt im Kalender „' + l.name + '“ nur das Lesen.');\nconst tz = l.timeZone || 'Europe/Berlin';\nconst text = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';\nif (p.action === 'update' || p.action === 'delete') {\n  // Erst den Termin lesen: geändert oder gelöscht wird nur, was AI-XForce selbst angelegt hat (Prüfung in „Check Own“).\n  const eventId = typeof i.eventId === 'string' ? i.eventId.trim() : '';\n  if (!/^[A-Za-z0-9_-]{5,1024}$/.test(eventId)) return fail('Termin-ID fehlt oder ist ungültig (id aus read).');\n  const changes = { title: text(i.title, 200), start: iso(i.start), end: iso(i.end), location: text(i.location, 200), note: text(i.note, 2000) };\n  if (p.action === 'update' && !Object.values(changes).some(Boolean)) return fail('Nichts zu ändern: title, start, end, location oder note angeben.');\n  return [{ json: { ok: true, action: p.action, calendar: l.name, eventId, tz, changes, base: cal(l) + '/' + encodeURIComponent(eventId), method: 'GET',\n    url: cal(l) + '/' + encodeURIComponent(eventId) + '?fields=id,status,summary,start,end,extendedProperties/private' } }];\n}\nconst title = text(i.title, 201);\nconst start = iso(i.start), end = iso(i.end);\nif (!title || title.length > 200) return fail('Titel fehlt oder ist zu lang.');\nif (!start || !end || Date.parse(end) <= Date.parse(start) || Date.parse(end) - Date.parse(start) > 7 * 864e5) return fail('Beginn und Ende als Datum mit Uhrzeit angeben; Ende nach Beginn, höchstens 7 Tage.');\nconst withZone = v => /([zZ]|[+-]\\d{2}:\\d{2})$/.test(v) ? { dateTime: v } : { dateTime: v, timeZone: tz };\nconst body = { summary: title, location: text(i.location, 200) || undefined, description: text(i.note, 2000) || undefined, start: withZone(start), end: withZone(end),\n  extendedProperties: { private: { aiXforce: '1', agent: String(p.agentName ?? '').slice(0, 60) } } };\nreturn [{ json: { ok: true, action: 'create', calendar: l.name, method: 'POST', url: cal(l) + '?sendUpdates=none', body } }];"
+      }
+     },
+     {
+      "name": "Call Google?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       1540,
+       0
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.ok === true }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Route Action",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+       1760,
+       -100
+      ],
+      "parameters": {
+       "rules": {
+        "values": [
+         {
+          "outputKey": "read",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.action === 'delete' ? 'update' : $json.action }}",
+             "rightValue": "read",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "create",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.action === 'delete' ? 'update' : $json.action }}",
+             "rightValue": "create",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "update",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.action === 'delete' ? 'update' : $json.action }}",
+             "rightValue": "update",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Google Read",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       1980,
+       -300
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "googleOAuth2Api": {
+        "id": "{{CREDENTIAL:Google}}",
+        "name": "AI-XForce Google"
+       }
+      },
+      "parameters": {
+       "method": "GET",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "googleOAuth2Api",
+       "options": {
+        "timeout": 20000,
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Google Write",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       1980,
+       -100
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "googleOAuth2Api": {
+        "id": "{{CREDENTIAL:Google}}",
+        "name": "AI-XForce Google"
+       }
+      },
+      "parameters": {
+       "method": "POST",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "googleOAuth2Api",
+       "options": {
+        "timeout": 20000,
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       },
+       "sendBody": true,
+       "specifyBody": "json",
+       "jsonBody": "={{ JSON.stringify($json.body) }}"
+      }
+     },
+     {
+      "name": "Google Get Event",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       1980,
+       100
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "googleOAuth2Api": {
+        "id": "{{CREDENTIAL:Google}}",
+        "name": "AI-XForce Google"
+       }
+      },
+      "parameters": {
+       "method": "GET",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "googleOAuth2Api",
+       "options": {
+        "timeout": 20000,
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Check Own",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       2200,
+       100
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Nur Termine, die AI-XForce angelegt hat (privates Merkmal aiXforce=1), dürfen geändert oder gelöscht werden.\nconst c = $('Prepare Call').first().json, r = $input.first().json, e = r.body ?? {};\nconst fail = error => [{ json: { ok: false, error } }];\nif (r.statusCode === 404 || r.statusCode === 410 || e.status === 'cancelled') return fail('Den Termin gibt es im Kalender „' + c.calendar + '“ nicht (mehr).');\nif (r.statusCode !== 200) return fail('Der Google Kalender antwortet gerade nicht. Bitte später erneut versuchen.');\nif (e.extendedProperties?.private?.aiXforce !== '1') return fail('Diesen Termin hat AI-XForce nicht angelegt. Ich darf ihn weder ändern noch löschen.');\nif (c.action === 'delete') return [{ json: { ok: true, action: 'delete', url: c.base + '?sendUpdates=none' } }];\nconst ch = c.changes, withZone = v => /([zZ]|[+-]\\d{2}:\\d{2})$/.test(v) ? { dateTime: v } : { dateTime: v, timeZone: c.tz };\nconst start = ch.start ?? e.start?.dateTime ?? null, end = ch.end ?? e.end?.dateTime ?? null;\nif ((ch.start || ch.end) && (!start || !end || Date.parse(end) <= Date.parse(start) || Date.parse(end) - Date.parse(start) > 7 * 864e5))\n  return fail('Beginn und Ende als Datum mit Uhrzeit angeben; Ende nach Beginn, höchstens 7 Tage.');\nconst body = { ...(ch.title ? { summary: ch.title } : {}), ...(ch.location ? { location: ch.location } : {}), ...(ch.note ? { description: ch.note } : {}),\n  ...(ch.start || ch.end ? { start: withZone(start), end: withZone(end) } : {}) };\nreturn [{ json: { ok: true, action: 'update', url: c.base + '?sendUpdates=none&fields=id,summary,start,end', body } }];"
+      }
+     },
+     {
+      "name": "Own?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       2420,
+       100
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.ok === true }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Delete?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       2640,
+       0
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.action === 'delete' }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Google Delete",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       2860,
+       -60
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "googleOAuth2Api": {
+        "id": "{{CREDENTIAL:Google}}",
+        "name": "AI-XForce Google"
+       }
+      },
+      "parameters": {
+       "method": "DELETE",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "googleOAuth2Api",
+       "options": {
+        "timeout": 20000,
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Google Patch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       2860,
+       120
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "googleOAuth2Api": {
+        "id": "{{CREDENTIAL:Google}}",
+        "name": "AI-XForce Google"
+       }
+      },
+      "parameters": {
+       "method": "PATCH",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "googleOAuth2Api",
+       "options": {
+        "timeout": 20000,
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       },
+       "sendBody": true,
+       "specifyBody": "json",
+       "jsonBody": "={{ JSON.stringify($json.body) }}"
+      }
+     },
+     {
+      "name": "Format Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       3080,
+       -100
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Antworten in der Reihenfolge der Anfragen; ein nicht lesbarer Kalender verhindert die übrigen nicht.\nconst calls = $('Prepare Call').all().map(x => x.json), res = $input.all().map(x => x.json);\nconst when = v => v?.dateTime ?? v?.date ?? null;\nconst problem = (r, create) => {\n  const s = r?.statusCode, b = r?.body ?? {};\n  if (s >= 200 && s < 300) return null;\n  if (s === 404) return 'im verbundenen Google-Konto nicht sichtbar';\n  if (s === 401 || s === 400 && /invalid_grant/.test(JSON.stringify(b))) return 'Zugang zum Google Kalender funktioniert gerade nicht';\n  if (s === 403) return create ? 'Google erlaubt hier nur das Lesen' : 'im verbundenen Google-Konto nicht sichtbar';\n  return 'Google antwortet gerade nicht, bitte später erneut versuchen';\n};\nconst c0 = calls[0];\nif (c0.action === 'update' || c0.action === 'delete') {\n  const r = res[0] ?? {}, b = r.body ?? {}, e = problem(r, true);\n  if (e) return [{ json: { ok: false, calendar: c0.calendar, error: 'Kalender „' + c0.calendar + '“: ' + e + '.' } }];\n  if (c0.action === 'delete') return [{ json: { ok: true, calendar: c0.calendar, eventId: c0.eventId, message: 'Termin gelöscht (ohne Benachrichtigung).' } }];\n  return [{ json: { ok: true, calendar: c0.calendar, eventId: b.id ?? c0.eventId, title: b.summary ?? null, start: when(b.start), end: when(b.end), message: 'Termin geändert (ohne Benachrichtigung).' } }];\n}\nif (c0.action === 'create') {\n  const r = res[0] ?? {}, b = r.body ?? {}, e = problem(r, true);\n  if (e) return [{ json: { ok: false, calendar: c0.calendar, error: 'Kalender „' + c0.calendar + '“: ' + e + '.' } }];\n  return [{ json: { ok: true, calendar: c0.calendar, eventId: b.id, start: when(b.start), end: when(b.end), link: b.htmlLink ?? null, message: 'Termin eingetragen (ohne Gäste, ohne Benachrichtigung).' } }];\n}\nconst per = calls.map((c, k) => { const r = res[k] ?? {}, error = problem(r, false), b = r.body ?? {};\n  return { c, error, timeZone: b.timeZone ?? null, items: error ? [] : (Array.isArray(b.items) ? b.items : []).filter(x => x.status !== 'cancelled') }; });\nif (per.every(x => x.error)) return [{ json: { ok: false, error: per.map(x => 'Kalender „' + x.c.calendar + '“: ' + x.error).join('; ') + '.' } }];\nif (c0.external) {\n  // Nur belegte Zeiten, zusammengeführt und ohne Kalendernamen.\n  const busy = per.flatMap(x => x.items.filter(e => e.transparency !== 'transparent').map(e => ({ start: when(e.start), end: when(e.end) })))\n    .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));\n  return [{ json: { ok: true, visibility: 'busy', from: c0.from, to: c0.to, busy, ...(per.some(x => x.error) ? { incomplete: true } : {}) } }];\n}\nreturn [{ json: { ok: true, visibility: 'details', from: c0.from, to: c0.to, calendars: per.map(x => x.error ? { calendar: x.c.calendar, error: x.error } : { calendar: x.c.calendar, timeZone: x.timeZone,\n  events: x.items.map(e => ({ ...(e.extendedProperties?.private?.aiXforce === '1' && e.id ? { id: e.id } : {}), title: e.summary ?? '(ohne Titel)', location: e.location ?? '', start: when(e.start), end: when(e.end), allDay: !!e.start?.date, free: e.transparency === 'transparent' })) }) } }];"
+      }
+     },
+     {
+      "name": "Refused",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       2640,
+       320
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "return [{ json: { ok: false, error: $json.error } }];"
+      }
+     },
+     {
+      "name": "Documentation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+       0,
+       -420
+      ],
+      "parameters": {
+       "width": 820,
+       "height": 340,
+       "content": "## 📅 Google Calendar\n**Funktion:** Ziel des Werkzeugs `Google_Calendar` (Plugin google-calendar), Aufruf nur über das Autonomy Gate. Aktion `read` (Wirkung Lesen), `create`, `update` oder `delete` (Wirkung Intern).\n\n**Kalender:** die dem aufrufenden KI-Mitarbeiter zugeordneten, je mit Namen und Recht (Tabelle *plugin google-calendar · Links*, höchstens 10). Lesen ohne `calendar` fragt alle parallel ab. Zugang über die gemeinsame Google-Verbindung *AI-XForce Google* (System Setup → Google).\n\n**Sichtbarkeit:** Läufe aus E-Mails ohne internen Absender sehen nur belegte Zeiten, zusammengeführt und ohne Kalendernamen; sonst Titel, Ort und Zeit je Kalender. Beschreibung und Teilnehmer nie.\n\n**Schreiben:** nur mit Recht *Lesen und Eintragen* in der Zuordnung und Google-Recht *Änderungen an Terminen vornehmen* (oder Inhaber) für das verbundene Konto, ohne Gäste, `sendUpdates=none`. Ändern und Löschen nur bei Terminen mit privatem Merkmal `aiXforce=1` (von AI-XForce angelegt); geprüft direkt vor der Ausführung."
+      }
+     }
+    ],
+    "connections": {
+     "Start": {
+      "main": [
+       [
+        {
+         "node": "Read Links",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Links": {
+      "main": [
+       [
+        {
+         "node": "Plan Call",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Plan Call": {
+      "main": [
+       [
+        {
+         "node": "Prepare Call",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Prepare Call": {
+      "main": [
+       [
+        {
+         "node": "Call Google?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Call Google?": {
+      "main": [
+       [
+        {
+         "node": "Route Action",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Refused",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Route Action": {
+      "main": [
+       [
+        {
+         "node": "Google Read",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Google Write",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Google Get Event",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Google Get Event": {
+      "main": [
+       [
+        {
+         "node": "Check Own",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Check Own": {
+      "main": [
+       [
+        {
+         "node": "Own?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Own?": {
+      "main": [
+       [
+        {
+         "node": "Delete?",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Refused",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Delete?": {
+      "main": [
+       [
+        {
+         "node": "Google Delete",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Google Patch",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Google Read": {
+      "main": [
+       [
+        {
+         "node": "Format Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Google Write": {
+      "main": [
+       [
+        {
+         "node": "Format Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Google Delete": {
+      "main": [
+       [
+        {
+         "node": "Format Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Google Patch": {
+      "main": [
+       [
+        {
+         "node": "Format Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     }
+    },
+    "settings": {
+     "executionOrder": "v1",
+     "saveDataSuccessExecution": "none",
+     "saveDataErrorExecution": "all",
+     "callerPolicy": "workflowsFromAList",
+     "callerIds": "{{WORKFLOW:Autonomy Gate}}"
+    }
+   }
+  },
+  {
+   "key": "Page",
+   "workflow": {
+    "name": "📅 Google Calendar - Seite",
+    "description": "Seite des Plugins google-calendar: Kalender-Zuordnungen der KI-Mitarbeiter über die gemeinsame Google-Verbindung (Plugin-API).",
+    "nodes": [
+     {
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+       0,
+       0
+      ],
+      "credentials": {
+       "httpHeaderAuth": {
+        "id": "{{CREDENTIAL:Portal Header Auth}}",
+        "name": "AI-XForce Portal Auth account"
+       }
+      },
+      "parameters": {
+       "httpMethod": "POST",
+       "path": "ai-xforce/plugin/google-calendar",
+       "authentication": "headerAuth",
+       "responseMode": "responseNode",
+       "options": {}
+      }
+     },
+     {
+      "name": "Read Links",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       220,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Links}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Read Personnel",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       440,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{TABLE:Personnel}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Plan List",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       660,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "return [{ json: { url: 'https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=freeBusyReader&maxResults=250&fields=items(id,summary,summaryOverride,accessRole,primary,timeZone)' } }];"
+      }
+     },
+     {
+      "name": "List Calendars",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       880,
+       0
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "googleOAuth2Api": {
+        "id": "{{CREDENTIAL:Google}}",
+        "name": "AI-XForce Google"
+       }
+      },
+      "parameters": {
+       "method": "GET",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "googleOAuth2Api",
+       "options": {
+        "timeout": 20000,
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Plan Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1100,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Plugin-Seite: describe, link-set, link-test, link-remove. Aufruf nur über die Portal-Fassade (Header-Auth).\nconst b = $('Webhook').first().json.body ?? {};\nconst links = $('Read Links').all().map(x => x.json).filter(r => r && r.id !== undefined);\nconst people = $('Read Personnel').all().map(x => x.json).filter(p => p && p.id !== undefined);\nconst lc = $('List Calendars').first().json;\nconst calendars = lc.statusCode === 200 && Array.isArray(lc.body?.items) ? lc.body.items : null;\nconst err = (status, error) => [{ json: { route: 'respond', status, body: { version: 1, error } } }];\nconst A = ['describe', 'link-set', 'link-test', 'link-remove'];\nif (!b || typeof b !== 'object' || !A.includes(b.action)) return err(400, 'Ungültige Aktion.');\nif (b.action === 'describe') return [{ json: { route: 'describe' } }];\nconst values = b.values && typeof b.values === 'object' ? b.values : {};\nlet memberId, calendarId, name, allow;\nconst same = (l, m, n) => Number(l.memberId) === m && String(l.name ?? '').toLowerCase() === n.toLowerCase();\nif (b.action === 'link-set') {\n  if (!calendars) return err(409, 'Keine Google-Verbindung. Ein Administrator richtet sie unter System Setup → Google ein.');\n  memberId = Number(values.memberId); calendarId = String(values.calendarId ?? '').trim(); name = String(values.name ?? '').trim().replace(/\\s+/g, ' ');\n  allow = values.allow === 'write' ? 'write' : values.allow === 'read' ? 'read' : null;\n  if (!people.some(p => Number(p.memberId) === memberId && String(p.workflowId ?? '').length)) return err(400, 'KI-Mitarbeiter unbekannt.');\n  if (!/^[\\p{L}\\p{N}][\\p{L}\\p{N} ._-]{0,39}$/u.test(name)) return err(400, 'Name ungültig: bis 40 Zeichen, z. B. „Vertrieb“.');\n  if (!allow) return err(400, 'Recht wählen.');\n  if (!calendars.some(c => c.id === calendarId)) return err(400, 'Diesen Kalender sieht das verbundene Google-Konto nicht.');\n  const own = links.filter(l => Number(l.memberId) === memberId);\n  const twin = own.find(l => l.calendarId === calendarId && !same(l, memberId, name));\n  if (twin) return err(409, 'Dieser Kalender ist dem KI-Mitarbeiter schon als „' + twin.name + '“ zugeordnet.');\n  if (!own.some(l => same(l, memberId, name)) && own.length >= 10) return err(409, 'Höchstens 10 Kalender je KI-Mitarbeiter.');\n} else {\n  const row = links.find(l => String(l.id) === String(b.rowId));\n  if (!row) return err(404, 'Zuordnung nicht gefunden.');\n  if (b.action === 'link-remove') return [{ json: { route: 'remove', rowId: row.id } }];\n  memberId = Number(row.memberId); calendarId = row.calendarId; name = String(row.name ?? ''); allow = row.allow === 'write' ? 'write' : 'read';\n}\nreturn [{ json: { route: 'test', memberId, name, allow, calendarId } }];"
+      }
+     },
+     {
+      "name": "Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+       1320,
+       0
+      ],
+      "parameters": {
+       "rules": {
+        "values": [
+         {
+          "outputKey": "describe",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "describe",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "test",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "test",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "remove",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "remove",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "respond",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "respond",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Test Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1540,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Recht des verbundenen Kontos aus der Kalenderliste; Meldung aus Sicht der Zuordnung: gewünschtes Recht (allow) gegen Googles Recht (access).\nconst t = $('Plan Request').first().json, lc = $('List Calendars').first().json;\nconst cal = (lc.statusCode === 200 && Array.isArray(lc.body?.items) ? lc.body.items : []).find(c => c.id === t.calendarId);\nconst role = cal?.accessRole ?? null;\nconst access = role === 'owner' || role === 'writer' ? 'write' : role === 'reader' || role === 'freeBusyReader' ? 'read' : 'none';\nconst message = access === 'write' ? (t.allow === 'write' ? 'Lesen und Eintragen' : 'Nur Lesen')\n  : access === 'read' ? (role === 'freeBusyReader' ? 'Nur frei/belegt' : 'Nur Lesen') + (t.allow === 'write' ? ' – Google erlaubt kein Eintragen' : '')\n  : lc.statusCode === 200 ? 'Im verbundenen Google-Konto nicht sichtbar' : 'Keine Google-Verbindung';\nconst existing = $('Read Links').all().map(x => x.json).find(l => l && Number(l.memberId) === t.memberId && String(l.name ?? '').toLowerCase() === t.name.toLowerCase());\nreturn [{ json: { rowId: existing?.id ?? null, row: { memberId: t.memberId, name: t.name, calendarId: t.calendarId, allow: t.allow, access, timeZone: String(cal?.timeZone ?? '').slice(0, 60), checkedAt: new Date().toISOString(), message } } }];"
+      }
+     },
+     {
+      "name": "Existing Link?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       1760,
+       0
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.rowId !== null }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Update Link",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1980,
+       -80
+      ],
+      "parameters": {
+       "operation": "update",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Links}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $('Test Result').first().json.rowId }}"
+         }
+        ]
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "memberId": "={{ $('Test Result').first().json.row.memberId }}",
+         "name": "={{ $('Test Result').first().json.row.name }}",
+         "calendarId": "={{ $('Test Result').first().json.row.calendarId }}",
+         "allow": "={{ $('Test Result').first().json.row.allow }}",
+         "access": "={{ $('Test Result').first().json.row.access }}",
+         "timeZone": "={{ $('Test Result').first().json.row.timeZone }}",
+         "checkedAt": "={{ $('Test Result').first().json.row.checkedAt }}",
+         "message": "={{ $('Test Result').first().json.row.message }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "memberId",
+          "displayName": "memberId",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "number",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "name",
+          "displayName": "name",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "calendarId",
+          "displayName": "calendarId",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "allow",
+          "displayName": "allow",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "access",
+          "displayName": "access",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "timeZone",
+          "displayName": "timeZone",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "checkedAt",
+          "displayName": "checkedAt",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "dateTime",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "message",
+          "displayName": "message",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Insert Link",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1980,
+       80
+      ],
+      "parameters": {
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Links}}"
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "memberId": "={{ $('Test Result').first().json.row.memberId }}",
+         "name": "={{ $('Test Result').first().json.row.name }}",
+         "calendarId": "={{ $('Test Result').first().json.row.calendarId }}",
+         "allow": "={{ $('Test Result').first().json.row.allow }}",
+         "access": "={{ $('Test Result').first().json.row.access }}",
+         "timeZone": "={{ $('Test Result').first().json.row.timeZone }}",
+         "checkedAt": "={{ $('Test Result').first().json.row.checkedAt }}",
+         "message": "={{ $('Test Result').first().json.row.message }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "memberId",
+          "displayName": "memberId",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "number",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "name",
+          "displayName": "name",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "calendarId",
+          "displayName": "calendarId",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "allow",
+          "displayName": "allow",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "access",
+          "displayName": "access",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "timeZone",
+          "displayName": "timeZone",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "checkedAt",
+          "displayName": "checkedAt",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "dateTime",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "message",
+          "displayName": "message",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Remove Link",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1540,
+       300
+      ],
+      "alwaysOutputData": true,
+      "parameters": {
+       "operation": "deleteRows",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Links}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $('Plan Request').first().json.rowId }}"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "name": "Action Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       2200,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "const r = $('Plan Request').first().json.route;\nconst msg = r === 'remove' ? 'Zuordnung entfernt.' : r === 'test' ? 'Geprüft: ' + $('Test Result').first().json.row.message + '.' : '';\nreturn [{ json: { message: msg } }];"
+      }
+     },
+     {
+      "name": "Read Links After",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       2420,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Links}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Describe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       2640,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Seite aus drei Bausteinen (Statusliste, Formular, Zeilenliste); das Portal rendert sie generisch.\nconst reread = n => $(n).isExecuted ? $(n).all().map(x => x.json) : [];\nconst links = ($('Read Links After').isExecuted ? reread('Read Links After') : $('Read Links').all().map(x => x.json)).filter(r => r && r.id !== undefined);\nconst people = $('Read Personnel').all().map(x => x.json).filter(p => p && p.id !== undefined);\nconst agents = people.filter(p => { try { return JSON.parse(p.profile || '{}').employeeType !== 'Human'; } catch { return true; } }).filter(p => String(p.workflowId ?? '').length);\nconst name = id => people.find(p => Number(p.memberId) === Number(id))?.name ?? 'Mitarbeiter ' + id;\nconst when = v => v ? new Date(v).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', dateStyle: 'short', timeStyle: 'short' }) : '–';\nconst lc = $('List Calendars').first().json;\nconst ready = lc.statusCode === 200 && Array.isArray(lc.body?.items);\nconst ROLE = { owner: 'Inhaber', writer: 'Eintragen', reader: 'Lesen', freeBusyReader: 'nur frei/belegt' };\nconst calendars = (ready ? lc.body.items : []).filter(c => c && typeof c.id === 'string')\n  .sort((a, b) => (b.primary === true) - (a.primary === true) || String(a.summaryOverride ?? a.summary ?? '').localeCompare(String(b.summaryOverride ?? b.summary ?? '')));\nconst title = c => String(c.summaryOverride || c.summary || c.id).slice(0, 80);\nconst account = calendars.find(c => c.primary)?.id ?? '';\nconst calName = id => { const c = calendars.find(x => x.id === id); return c ? title(c) : id; };\n// ok: Google erlaubt, was die Zuordnung verlangt; warn: Eintragen gewünscht, Google erlaubt nur Lesen; error: kein Zugriff.\nconst tone = l => l.access === 'none' || !l.access ? 'error' : l.allow === 'write' && l.access !== 'write' ? 'warn' : 'ok';\nconst DOC = 'https://github.com/rgies/ai-xforce-plugins/blob/main/plugins/google-calendar/README.md';\nconst problem = lc.statusCode === 401 || lc.statusCode === 400 || !lc.statusCode ? 'Keine Google-Verbindung oder Anmeldung abgelaufen.' : 'Google antwortet mit HTTP ' + lc.statusCode + '.';\nconst sections = [\n  { type: 'status', id: 'connection', title: 'Google-Verbindung',\n    text: ready ? 'Das Plugin nutzt die gemeinsame Google-Verbindung der Installation (System Setup → Google) und sieht die Kalender dieses Kontos. Was ein KI-Mitarbeiter davon nutzen darf, legt die Zuordnung fest.'\n      : problem + ' Ein Administrator richtet die Verbindung einmal für alle Google-Plugins unter System Setup → Google ein. Bis dahin liefert das Werkzeug keine Daten.',\n    links: [{ label: 'Anleitung', url: DOC }],\n    items: [{ label: 'Status', value: ready ? 'Verbunden' : 'Nicht verbunden', tone: ready ? 'ok' : 'error' }, ...(account ? [{ label: 'Google-Konto', value: account }] : []),\n      ...(ready ? [{ label: 'Kalender im Konto', value: String(calendars.length) }] : [])] },\n  ...(ready ? [{ type: 'form', id: 'link', title: 'Kalender zuordnen',\n    text: 'KI-Mitarbeiter, einen kurzen Namen (z. B. „Vertrieb“), den Kalender und das Recht wählen. Zur Wahl stehen alle Kalender des verbundenen Google-Kontos, auch abonnierte und per URL importierte. Fehlt einer, ihn in Google Kalender mit diesem Konto teilen oder abonnieren.\\nBis zu 10 Kalender je KI-Mitarbeiter; unter dem Namen spricht er den Kalender an, gleicher Name ersetzt die Zuordnung. Das Recht legt fest, was er darf, auch wenn Google mehr erlaubt.',\n    links: [{ label: 'Google-Kalender-Einstellungen', url: 'https://calendar.google.com/calendar/u/0/r/settings' }],\n    fields: [{ name: 'memberId', label: 'KI-Mitarbeiter', type: 'select', required: true, options: agents.map(p => ({ value: String(p.memberId), label: p.name })), ...(agents.length === 1 ? { default: String(agents[0].memberId) } : {}) },\n             { name: 'name', label: 'Name', type: 'text', placeholder: 'Vertrieb', required: true },\n             { name: 'calendarId', label: 'Kalender', type: 'select', required: true, options: calendars.slice(0, 200).map(c => ({ value: c.id, label: title(c) + ' · ' + (ROLE[c.accessRole] ?? c.accessRole ?? '?') })) },\n             { name: 'allow', label: 'Recht', type: 'select', required: true, default: 'read', options: [{ value: 'read', label: 'Nur lesen' }, { value: 'write', label: 'Lesen und Eintragen' }] }], submit: { label: 'Zuordnen und testen', action: 'link-set' } }] : []),\n  { type: 'rows', id: 'links', title: 'Kalender der KI-Mitarbeiter',\n    text: 'In der Personalakte des KI-Mitarbeiters unter Fähigkeiten „Google Calendar“ freigeben. Ob er ohne Rückfrage einträgt, bestimmt seine Autonomiestufe. Nach einem Kontowechsel jede Zuordnung einmal testen.',\n    columns: [{ key: 'agent', label: 'KI-Mitarbeiter' }, { key: 'name', label: 'Name' }, { key: 'calendar', label: 'Kalender' }, { key: 'allow', label: 'Recht' }, { key: 'checked', label: 'Geprüft' }],\n    rows: links.sort((a, b) => name(a.memberId).localeCompare(name(b.memberId)) || String(a.name ?? '').localeCompare(String(b.name ?? ''))).map(l => ({ id: String(l.id), cells: { agent: name(l.memberId), name: l.name || '–', calendar: calName(l.calendarId), allow: l.allow === 'write' ? 'Lesen und Eintragen' : 'Nur lesen', checked: when(l.checkedAt) }, tone: tone(l), status: String(l.message || '–').slice(0, 60) })),\n    actions: [{ label: 'Testen', action: 'link-test' }, { label: 'Entfernen', action: 'link-remove', danger: true }] },\n];\nconst status = !ready ? { label: 'Google-Verbindung fehlt', tone: 'warn' } : links.some(l => tone(l) !== 'ok') ? { label: 'Prüfen', tone: 'warn' } : { label: 'Bereit', tone: 'ok' };\nconst msg = $('Action Message').isExecuted ? $('Action Message').first().json.message : undefined;\nreturn [{ json: { status: 200, body: { version: 1, title: 'Google Kalender', status, sections, ...(msg ? { message: msg } : {}) } } }];"
+      }
+     },
+     {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+       2860,
+       0
+      ],
+      "parameters": {
+       "respondWith": "json",
+       "responseBody": "={{ $json.body }}",
+       "options": {
+        "responseCode": "={{ $json.status }}",
+        "responseHeaders": {
+         "entries": [
+          {
+           "name": "Cache-Control",
+           "value": "no-store"
+          }
+         ]
+        }
+       }
+      }
+     },
+     {
+      "name": "Documentation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+       0,
+       -460
+      ],
+      "parameters": {
+       "width": 820,
+       "height": 300,
+       "content": "## 📅 Google Calendar - Seite\n**Funktion:** Seite des Plugins google-calendar im Portal (`POST /webhook/ai-xforce/plugin/google-calendar`, Header-Auth des Portals): `describe`, `link-set`, `link-test`, `link-remove`.\n\n**Zugang:** gemeinsame Google-Verbindung *AI-XForce Google* (System Setup → Google). Zur Auswahl stehen die Kalender aus der Kalenderliste des verbundenen Kontos (auch abonnierte); Recht und Zeitzone kommen aus derselben Liste.\n\n**Zuordnung:** Tabelle *plugin google-calendar · Links* (KI-Mitarbeiter, Name, Kalender-ID, gewünschtes Recht, Googles Recht beim letzten Test). Läufe werden nicht gespeichert."
+      }
+     }
+    ],
+    "connections": {
+     "Webhook": {
+      "main": [
+       [
+        {
+         "node": "Read Links",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Links": {
+      "main": [
+       [
+        {
+         "node": "Read Personnel",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Personnel": {
+      "main": [
+       [
+        {
+         "node": "Plan List",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Plan List": {
+      "main": [
+       [
+        {
+         "node": "List Calendars",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "List Calendars": {
+      "main": [
+       [
+        {
+         "node": "Plan Request",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Test Result": {
+      "main": [
+       [
+        {
+         "node": "Existing Link?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Update Link": {
+      "main": [
+       [
+        {
+         "node": "Action Message",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Insert Link": {
+      "main": [
+       [
+        {
+         "node": "Action Message",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Remove Link": {
+      "main": [
+       [
+        {
+         "node": "Action Message",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Action Message": {
+      "main": [
+       [
+        {
+         "node": "Read Links After",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Links After": {
+      "main": [
+       [
+        {
+         "node": "Describe",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Describe": {
+      "main": [
+       [
+        {
+         "node": "Respond",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Plan Request": {
+      "main": [
+       [
+        {
+         "node": "Route",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Route": {
+      "main": [
+       [
+        {
+         "node": "Describe",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Test Result",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Remove Link",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Respond",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Existing Link?": {
+      "main": [
+       [
+        {
+         "node": "Update Link",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Insert Link",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     }
+    },
+    "settings": {
+     "executionOrder": "v1",
+     "saveManualExecutions": false,
+     "saveDataSuccessExecution": "none",
+     "saveDataErrorExecution": "none",
+     "callerPolicy": "none"
+    }
+   }
+  }
+ ],
+ "tools": [
+  {
+   "name": "Google_Calendar",
+   "workflow": "Calendar",
+   "effect": {
+    "field": "action",
+    "map": {
+     "read": "read",
+     "create": "internal",
+     "update": "internal",
+     "delete": "internal"
+    },
+    "default": "external"
+   },
+   "description": "Google Kalender des KI-Mitarbeiters. action=read: Termine bzw. belegte Zeiten eines Zeitraums (höchstens 31 Tage, ohne from/to die nächsten 7 Tage); ohne calendar alle zugeordneten Kalender. action=create: Termin eintragen, ohne Gäste und ohne Benachrichtigung; vorher mit read prüfen, dass der Zeitraum frei ist. action=update/delete: Termin ändern bzw. löschen, nur Termine mit id aus read (von AI-XForce angelegt); bei update nur die zu ändernden Felder angeben. calendar = Name eines zugeordneten Kalenders; ein unbekannter Name liefert die verfügbaren. Zeiten als ISO 8601 mit Uhrzeit. Bei Fragen zur Verfügbarkeit alle verfügbaren Kalender-Werkzeuge prüfen. Erfolg nur melden, wenn die Änderung ausgeführt oder eine Freigabe angelegt wurde. Beschreibung und Teilnehmer werden nie geliefert.",
+   "params": [
+    {
+     "name": "action",
+     "type": "string",
+     "description": "read, create, update oder delete",
+     "required": true
+    },
+    {
+     "name": "calendar",
+     "type": "string",
+     "description": "Name des Kalenders; bei read leer = alle zugeordneten",
+     "default": ""
+    },
+    {
+     "name": "eventId",
+     "type": "string",
+     "description": "update/delete: id des Termins aus read",
+     "default": ""
+    },
+    {
+     "name": "from",
+     "type": "string",
+     "description": "read: Beginn des Zeitraums, ISO 8601 mit Uhrzeit, z. B. 2026-12-18T08:00:00+01:00; leer = jetzt",
+     "default": ""
+    },
+    {
+     "name": "to",
+     "type": "string",
+     "description": "read: Ende des Zeitraums; leer = 7 Tage nach Beginn",
+     "default": ""
+    },
+    {
+     "name": "title",
+     "type": "string",
+     "description": "create/update: Titel des Termins, kurz und eindeutig",
+     "default": ""
+    },
+    {
+     "name": "start",
+     "type": "string",
+     "description": "create/update: Beginn, ISO 8601 mit Uhrzeit",
+     "default": ""
+    },
+    {
+     "name": "end",
+     "type": "string",
+     "description": "create/update: Ende, ISO 8601 mit Uhrzeit",
+     "default": ""
+    },
+    {
+     "name": "location",
+     "type": "string",
+     "description": "create/update: Ort oder Video, sonst leer",
+     "default": ""
+    },
+    {
+     "name": "note",
+     "type": "string",
+     "description": "create/update: kurze Notiz im Termin, sonst leer",
+     "default": ""
+    }
+   ],
+   "display": {
+    "version": 1,
+    "action": "den Kalender ändern",
+    "fields": [
+     {
+      "label": "Aktion",
+      "path": "action"
+     },
+     {
+      "label": "Kalender",
+      "path": "calendar"
+     },
+     {
+      "label": "Termin",
+      "path": "eventId"
+     },
+     {
+      "label": "Titel",
+      "path": "title"
+     },
+     {
+      "label": "Beginn",
+      "path": "start"
+     },
+     {
+      "label": "Ende",
+      "path": "end"
+     },
+     {
+      "label": "Ort",
+      "path": "location"
+     },
+     {
+      "label": "Notiz",
+      "path": "note"
+     }
+    ]
+   }
+  }
+ ],
+ "api": "Page"
+}

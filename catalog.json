@@ -4,14 +4,14 @@
   {
    "id": "google-calendar",
    "name": "Google Kalender",
-   "version": "2.2.0",
-   "description": "Termine im Google Kalender lesen und eintragen über ein Google-Dienstkonto. Werkzeug Google Calendar (lesen, eintragen, eigene Termine ändern und löschen); je KI-Mitarbeiter mehrere benannte Kalender mit eigenem Recht.",
+   "version": "2.3.0",
+   "description": "Termine im Google Kalender lesen und eintragen über die gemeinsame Google-Verbindung (System Setup → Google). Werkzeug Google Calendar (lesen, eintragen, eigene Termine ändern und löschen); je KI-Mitarbeiter mehrere benannte Kalender mit eigenem Recht.",
    "author": "AI-XForce",
    "license": "Apache-2.0",
    "tier": "official",
-   "pluginApi": 2,
-   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-calendar-2.2.0.xforce-plugin.json",
-   "sha256": "017a18cb570ce5a06d16d370946d1ed8357d95990efe847c31a56a2984143d0d",
+   "pluginApi": 4,
+   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-calendar-2.3.0.xforce-plugin.json",
+   "sha256": "36323f9c688e66cb7dbff1aa660e3229b157f8ef4d80994f111f46837ae36426",
    "access": {
     "internet": [
      "www.googleapis.com",
@@ -22,21 +22,26 @@
      "Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)"
     ],
     "notes": [
-     "Speichert den Dienstkonto-Schlüssel als n8n-Zugang über die n8n-API."
+     "Nutzt die gemeinsame Google-Verbindung der Installation (n8n-Zugang AI-XForce Google); speichert keine eigenen Zugangsdaten."
     ]
    },
    "requires": [
     "WORKFLOW:Autonomy Gate",
     "TABLE:Personnel",
     "CREDENTIAL:Portal Header Auth",
-    "CREDENTIAL:n8n API",
-    "CONFIG:n8n API Base URL"
+    "CREDENTIAL:Google"
    ],
    "tools": [
     "Google_Calendar"
    ],
    "icon": "data:image/png;base64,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",
    "previous": [
+    {
+     "version": "2.2.0",
+     "pluginApi": 2,
+     "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-calendar-2.2.0.xforce-plugin.json",
+     "sha256": "017a18cb570ce5a06d16d370946d1ed8357d95990efe847c31a56a2984143d0d"
+    },
     {
      "version": "2.1.0",
      "pluginApi": 1,
@@ -68,6 +73,45 @@
      "sha256": "44f747d327ef10d2a714ff12ad7a8b3cadad84422b05fc1387f5e8c5d800a5f7"
     }
    ]
+  },
+  {
+   "id": "google-drive",
+   "name": "Google Drive",
+   "version": "1.0.0",
+   "description": "Dateien in Google Drive suchen und lesen, Google Docs schreiben und Google Sheets ergänzen über die gemeinsame Google-Verbindung (System Setup → Google). Je KI-Mitarbeiter mehrere benannte Ablagen (Ordner) mit eigenem Recht.",
+   "author": "AI-XForce",
+   "license": "Apache-2.0",
+   "tier": "official",
+   "pluginApi": 4,
+   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-drive-1.0.0.xforce-plugin.json",
+   "sha256": "b467b64318ffe4aa86b4642fbfebb2d9dbe1e03197c694f534189253ae5214a0",
+   "access": {
+    "internet": [
+     "www.googleapis.com",
+     "sheets.googleapis.com",
+     "oauth2.googleapis.com"
+    ],
+    "coreData": [
+     "Personalakten (Name, Workflow) zur Zuordnung",
+     "Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)"
+    ],
+    "notes": [
+     "Nutzt die gemeinsame Google-Verbindung der Installation (n8n-Zugang AI-XForce Google); speichert keine eigenen Zugangsdaten.",
+     "Liest und schreibt nur in den zugeordneten Ablagen; kein Löschen, Verschieben oder Teilen."
+    ]
+   },
+   "requires": [
+    "WORKFLOW:Autonomy Gate",
+    "TABLE:Personnel",
+    "CREDENTIAL:Portal Header Auth",
+    "CREDENTIAL:Google"
+   ],
+   "tools": [
+    "Google_Drive",
+    "Google_Drive_Doc",
+    "Google_Drive_Sheet"
+   ],
+   "previous": []
   },
   {
    "id": "ics-calendar",
