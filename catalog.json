@@ -5,31 +5,34 @@
    "id": "google-calendar",
    "name": "Google Kalender",
    "version": "2.3.0",
-   "description": "Termine im Google Kalender lesen und eintragen über die gemeinsame Google-Verbindung (System Setup → Google). Werkzeug Google Calendar (lesen, eintragen, eigene Termine ändern und löschen); je KI-Mitarbeiter mehrere benannte Kalender mit eigenem Recht.",
+   "description": "Termine im Google Kalender lesen und eintragen; Anmeldung bei Google direkt im Plugin (OAuth). Werkzeug Google Calendar (lesen, eintragen, eigene Termine ändern und löschen); je KI-Mitarbeiter mehrere benannte Kalender mit eigenem Recht.",
    "author": "AI-XForce",
    "license": "Apache-2.0",
    "tier": "official",
-   "pluginApi": 4,
+   "pluginApi": 2,
    "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-calendar-2.3.0.xforce-plugin.json",
-   "sha256": "36323f9c688e66cb7dbff1aa660e3229b157f8ef4d80994f111f46837ae36426",
+   "sha256": "01fefee75a83c0df8509477624d95948031989dfabf739a50956c739dad1e3ca",
    "access": {
     "internet": [
      "www.googleapis.com",
-     "oauth2.googleapis.com"
+     "oauth2.googleapis.com",
+     "accounts.google.com"
     ],
     "coreData": [
      "Personalakten (Name, Workflow) zur Zuordnung",
      "Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)"
     ],
     "notes": [
-     "Nutzt die gemeinsame Google-Verbindung der Installation (n8n-Zugang AI-XForce Google); speichert keine eigenen Zugangsdaten."
+     "Eigene Google-Verbindung (OAuth): speichert Client-ID und -Secret als n8n-Zugang über die n8n-API; die Anmeldung bei Google erfolgt in n8n."
     ]
    },
    "requires": [
     "WORKFLOW:Autonomy Gate",
     "TABLE:Personnel",
     "CREDENTIAL:Portal Header Auth",
-    "CREDENTIAL:Google"
+    "CREDENTIAL:n8n API",
+    "CONFIG:n8n API Base URL",
+    "CONFIG:Public n8n URL"
    ],
    "tools": [
     "Google_Calendar"
@@ -78,25 +81,26 @@
    "id": "google-drive",
    "name": "Google Drive",
    "version": "1.0.0",
-   "description": "Dateien in Google Drive suchen und lesen, Google Docs schreiben und Google Sheets ergänzen über die gemeinsame Google-Verbindung (System Setup → Google). Je KI-Mitarbeiter mehrere benannte Ablagen (Ordner) mit eigenem Recht.",
+   "description": "Dateien in Google Drive suchen und lesen, Google Docs schreiben und Google Sheets ergänzen; Anmeldung bei Google direkt im Plugin (OAuth). Je KI-Mitarbeiter mehrere benannte Ablagen (Ordner) mit eigenem Recht.",
    "author": "AI-XForce",
    "license": "Apache-2.0",
    "tier": "official",
-   "pluginApi": 4,
+   "pluginApi": 2,
    "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-drive-1.0.0.xforce-plugin.json",
-   "sha256": "b467b64318ffe4aa86b4642fbfebb2d9dbe1e03197c694f534189253ae5214a0",
+   "sha256": "41bcdf07f05ac021c5dd65082fb6d2eff5bebd3fe89cca266764dac557df7ff7",
    "access": {
     "internet": [
      "www.googleapis.com",
-     "sheets.googleapis.com",
-     "oauth2.googleapis.com"
+     "oauth2.googleapis.com",
+     "accounts.google.com",
+     "sheets.googleapis.com"
     ],
     "coreData": [
      "Personalakten (Name, Workflow) zur Zuordnung",
      "Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)"
     ],
     "notes": [
-     "Nutzt die gemeinsame Google-Verbindung der Installation (n8n-Zugang AI-XForce Google); speichert keine eigenen Zugangsdaten.",
+     "Eigene Google-Verbindung (OAuth): speichert Client-ID und -Secret als n8n-Zugang über die n8n-API; die Anmeldung bei Google erfolgt in n8n.",
      "Liest und schreibt nur in den zugeordneten Ablagen; kein Löschen, Verschieben oder Teilen."
     ]
    },
@@ -104,7 +108,9 @@
     "WORKFLOW:Autonomy Gate",
     "TABLE:Personnel",
     "CREDENTIAL:Portal Header Auth",
-    "CREDENTIAL:Google"
+    "CREDENTIAL:n8n API",
+    "CONFIG:n8n API Base URL",
+    "CONFIG:Public n8n URL"
    ],
    "tools": [
     "Google_Drive",

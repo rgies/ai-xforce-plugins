@@ -38,11 +38,11 @@ function walk(pl, files, fileStatus = 200) {
 }
 const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_").padEnd(26, "0"), name, mimeType, parents, webViewLink: "https://drive.google.com/x/" + name, ...extra });
 
-test("Paket: Plugin-Vertrag 4, gemeinsame Google-Verbindung, drei Werkzeuge über Einstiege zum Kern", () => {
+test("Paket: eigene Google-Verbindung, drei Werkzeuge über Einstiege zum Kern", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
-  assert.equal(p.pluginApi, 4);
-  assert.ok(p.requires.includes("CREDENTIAL:Google"));
-  assert.deepEqual(p.credentials ?? [], [], "keine eigenen Zugänge");
+  assert.equal(p.pluginApi, 2);
+  assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
+  assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
   assert.deepEqual(p.tools.map((t) => [t.name, t.workflow]), [["Google_Drive", "Drive"], ["Google_Drive_Doc", "Doc"], ["Google_Drive_Sheet", "Sheet"]]);
   assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read" }, { create: "internal", append: "internal", overwrite: "internal" }, { read_rows: "read", append_rows: "internal" }]);
   for (const t of p.tools) {
@@ -54,8 +54,9 @@ test("Paket: Plugin-Vertrag 4, gemeinsame Google-Verbindung, drei Werkzeuge übe
   assert.equal(wf("Core").settings.callerIds, "{{PLUGIN_WORKFLOW:Drive}},{{PLUGIN_WORKFLOW:Doc}},{{PLUGIN_WORKFLOW:Sheet}}", "Kern nur über die Einstiege");
   assert.equal(p.workflows[0].key, "Core", "Kern zuerst (wird vor den Einstiegen veröffentlicht)");
   const http = p.workflows.flatMap((w) => w.workflow.nodes).filter((n) => n.type === "n8n-nodes-base.httpRequest");
-  assert.ok(http.length >= 10 && http.every((n) => n.credentials.googleOAuth2Api.id === "{{CREDENTIAL:Google}}"));
-  for (const n of http) if (["POST", "PATCH"].includes(n.parameters.method)) assert.equal(n.parameters.sendBody, true, n.name); else assert.equal(n.parameters.sendBody, undefined, n.name);
+  const google = http.filter((n) => n.parameters.nodeCredentialType === "googleOAuth2Api");
+  assert.ok(google.length >= 10 && google.every((n) => n.credentials.googleOAuth2Api.id === "{{PLUGIN_CREDENTIAL:Google}}"));
+  for (const n of google) if (["POST", "PATCH"].includes(n.parameters.method)) assert.equal(n.parameters.sendBody, true, n.name); else assert.equal(n.parameters.sendBody, undefined, n.name);
   assert.ok(!JSON.stringify(p).match(/\/(delete|trash|permissions)\b/i), "kein Löschen, kein Teilen");
   assert.equal(wf("Page").settings.saveDataSuccessExecution, "none");
 });
@@ -114,7 +115,7 @@ test("Lesen und Schreiben: Recht der Ablage, Dateityp passend zum Werkzeug", () 
   assert.equal(txt.route, "media");
   assert.match(walk(plan({ tool: "Google_Drive", action: "read", fileId: FILE }), [f("bild.png", "image/png", ["FOLDER_BELEGE_0000000001"], { id: FILE })]).message, /Bild/);
   assert.match(run("Core", "Collect", [{ statusCode: 404 }], { Plan: [plan({ tool: "Google_Drive", action: "read", fileId: FILE })] })[0].error, /sieht sie nicht/);
-  assert.match(run("Core", "Collect", [{ error: { message: "Unable to sign without access token" } }], { Plan: [plan({ tool: "Google_Drive", action: "read", fileId: FILE })] })[0].error, /System Setup → Google/);
+  assert.match(run("Core", "Collect", [{ error: { message: "Unable to sign without access token" } }], { Plan: [plan({ tool: "Google_Drive", action: "read", fileId: FILE })] })[0].error, /neu verbinden/);
 });
 
 test("Eingaben: Datei-ID aus Link, Grenzen für Inhalt und Zeilen, Ablage beim Anlegen", () => {
@@ -173,7 +174,9 @@ test("Seite: Ablage per Ordner-Link, Recht aus Googles Ordnerrechten, ohne Verbi
   assert.match(ok.url, /capabilities\(canAddChildren/);
   assert.equal(req(set({ folder: FILE })).folderId, FILE);
   assert.match(req(set({ folder: "irgendwas" })).body.error, /Ordner-Link/);
-  assert.match(req(set(), { "Google About": [{ statusCode: 401 }] }).body.error, /System Setup → Google/);
+  assert.match(req(set(), { "Google About": [{ statusCode: 401 }] }).body.error, /Google-Verbindung oben einrichten/);
+  const client = req({ action: "client-set", values: { clientId: "123456789-abcdefghij.apps.googleusercontent.com", clientSecret: "GOCSPX-1234567890abcdef" } });
+  assert.deepEqual([client.route, client.body.data.scope], ["client", "https://www.googleapis.com/auth/drive"]);
   assert.equal(req(set({ memberId: "9" })).status, 400);
   const result = (body, allow = "write") => run("Page", "Test Result", [{ statusCode: 200, body }], { "Plan Request": [{ ...ok, allow }], "Read Links": [] })[0].row;
   const folder = (add) => ({ id: FILE, name: "Belege", mimeType: "application/vnd.google-apps.folder", capabilities: { canAddChildren: add, canListChildren: true } });
@@ -187,7 +190,8 @@ test("Seite: Ablage per Ordner-Link, Recht aus Googles Ordnerrechten, ohne Verbi
   assert.deepEqual(good.status, { label: "Bereit", tone: "ok" });
   assert.equal(good.sections[0].items.find((i) => i.label === "Google-Konto").value, "agenten@example.org");
   assert.deepEqual(good.sections.find((s) => s.id === "links").rows[0].cells.folder, "Belege 2026");
+  assert.deepEqual(good.sections.map((s) => s.id), ["connection", "client", "connect", "link", "links"]);
   const off = page({ statusCode: 401 });
-  assert.deepEqual(off.status, { label: "Google-Verbindung fehlt", tone: "warn" });
+  assert.deepEqual(off.status, { label: "Einrichtung offen", tone: "warn" });
   assert.equal(off.sections.some((s) => s.id === "link"), false);
 });

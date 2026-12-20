@@ -1,18 +1,23 @@
 # Google Drive
 
-KI-Mitarbeiter finden und lesen Dateien in Google Drive, legen Google Docs an, ergänzen oder ersetzen sie und hängen Zeilen an Google Sheets an, zum Beispiel in einer Ablage „Marketing“ oder „Belege“. Der Zugang läuft über die **gemeinsame Google-Verbindung** der Installation (*System Setup → Google*), die alle Google-Plugins nutzen. Welche Ordner ein KI-Mitarbeiter davon nutzen darf und mit welchem Recht, legen die Ablagen in diesem Plugin fest.
+KI-Mitarbeiter finden und lesen Dateien in Google Drive, legen Google Docs an, ergänzen oder ersetzen sie und hängen Zeilen an Google Sheets an, zum Beispiel in einer Ablage „Marketing“ oder „Belege“. Die Anmeldung bei Google richtet das Plugin selbst ein (OAuth, eigene Verbindung). Welche Ordner ein KI-Mitarbeiter davon nutzen darf und mit welchem Recht, legen die Ablagen in diesem Plugin fest.
 
-**Aufwand:** Google-Verbindung einmal pro Installation (etwa 10 Minuten), danach pro Ablage etwa 30 Sekunden.
+**Aufwand:** Google-Verbindung einmal (etwa 10 Minuten, mit vorhandenem OAuth-Client 2 Minuten), danach pro Ablage etwa 30 Sekunden.
 
 ## Voraussetzungen
-- AI-XForce mit Plugin-Vertrag 4 (gemeinsame Google-Verbindung), Rolle Systemadministrator.
-- Unter *System Setup → Google* ein verbundenes Google-Konto. Empfehlung: ein eigenes Konto für die KI-Mitarbeiter (z. B. agenten@firma.de), damit neue Dateien nicht einer Einzelperson gehören. Das Konto muss die Ordner sehen, mit denen die KI-Mitarbeiter arbeiten sollen; zum Schreiben braucht es dort mindestens Bearbeiter-Rechte.
+- AI-XForce mit Plugin-Vertrag 2, Rolle Systemadministrator.
+- Ein Google-Konto für die Google Cloud Console (OAuth-Client, kostenlos).
+- Das Google-Konto, mit dem die KI-Mitarbeiter arbeiten. Empfehlung: ein eigenes Konto für die KI-Mitarbeiter (z. B. agenten@firma.de), damit neue Dateien nicht einer Einzelperson gehören. Das Konto muss die Ordner sehen, mit denen die KI-Mitarbeiter arbeiten sollen; zum Schreiben braucht es dort mindestens Bearbeiter-Rechte.
 
 ## Installieren
 *Einstellungen → Plugins → Verfügbar → Google Drive → Installieren*, Zugriffe bestätigen. Danach *Installiert → Öffnen*.
 
-## Schritt 1 · Google-Verbindung (einmal für alle Google-Plugins)
-Unter *System Setup → Google*: OAuth-Client aus der Google Cloud Console eintragen (dort auch Drive-, Docs- und Sheets-API aktivieren) und in n8n mit dem Google-Konto verbinden. Die Schritte stehen auf der Seite und in [Erste Schritte → Google-Verbindung](https://github.com/rgies/ai-xforce-community/blob/main/docs/workforce-first-steps.md#google-verbindung).
+## Schritt 1 · Google-Verbindung (einmal je Plugin)
+Das Plugin hat seine eigene Google-Verbindung; das System Setup bleibt anbieterneutral. Die Plugin-Seite führt durch beide Teile:
+1. **OAuth-Client eintragen:** In der [Google Cloud Console](https://console.cloud.google.com/) ein Projekt wählen oder anlegen und die Google Drive API und die Google Sheets API aktivieren. Unter *Google Auth Platform* die Zielgruppe *Extern* (mit Google Workspace *Intern*) wählen und die App **In Produktion** veröffentlichen, sonst läuft die Anmeldung nach 7 Tagen ab. Unter *Clients* einen Client vom Typ *Webanwendung* anlegen, als Weiterleitungs-URI die Adresse von der Plugin-Seite eintragen. Client-ID und Client-Secret auf der Plugin-Seite eintragen → *Speichern*. Einen Client aus einem anderen Google-Plugin kann man wiederverwenden (dieselbe Weiterleitungs-URI, dort nur die weitere API aktivieren).
+2. **Mit Google verbinden:** Den Link „In n8n verbinden“ öffnen, im Zugang *plugin google-drive · Google* „Sign in with Google“ wählen, mit dem gewünschten Google-Konto anmelden und alle Bereiche erlauben. Danach zeigt die Plugin-Seite „Verbunden“ und das Konto.
+
+Empfehlung: ein eigenes Google-Konto für die KI-Mitarbeiter (z. B. agenten@firma.de), damit neue Termine und Dateien nicht im Namen einer Einzelperson entstehen. Konto wechseln: Schritt 2 mit dem anderen Konto; die Zuordnungen bleiben. Die Warnung „Google hat diese App nicht überprüft“ ist bei der eigenen Installation normal.
 
 ## Schritt 2 · Ablage zuordnen (je Ordner)
 1. Den Ordner in Google Drive öffnen (auch eine geteilte Ablage) und die Adresse aus der Adresszeile kopieren. Gehört er nicht dem verbundenen Konto, ihn vorher in Google Drive mit diesem Konto teilen (*Bearbeiter* zum Schreiben, *Betrachter* nur zum Lesen).
@@ -40,7 +45,7 @@ Jede Datei wird vor dem Zugriff geprüft: Sie muss in einer zugeordneten Ablage 
 ## Wenn etwas nicht klappt
 | Anzeige | Ursache | Lösung |
 |---|---|---|
-| „Google-Verbindung fehlt“ | Unter *System Setup → Google* ist kein Konto verbunden oder die Anmeldung ist abgelaufen | Dort verbinden bzw. neu verbinden |
+| „Einrichtung offen“ / „Nicht verbunden“ | OAuth-Client fehlt, in n8n nicht angemeldet oder Anmeldung abgelaufen | Schritt 1 bzw. 2 auf der Plugin-Seite |
 | „Im verbundenen Google-Konto nicht sichtbar“ | Ordner nicht mit dem verbundenen Konto geteilt oder falscher Link | In Google Drive teilen, *Testen* |
 | „Kein Ordner“ | Link zeigt auf eine Datei | Link des Ordners einfügen |
 | „Nur Lesen – Google erlaubt kein Schreiben“ | Recht *Lesen und Schreiben*, das Konto ist am Ordner aber nur Betrachter | In Google Drive *Bearbeiter* geben, *Testen* |
@@ -49,11 +54,11 @@ Jede Datei wird vor dem Zugriff geprüft: Sie muss in einer zugeordneten Ablage 
 | Sheet: „Bereich prüfen“ | Tabellenname im Bereich falsch | Bereich wie `Tabelle1!A1:F50` angeben |
 
 ## Daten und Betrieb ohne Portal
-- Zugang: gemeinsame Google-Verbindung *AI-XForce Google* (n8n-Credential des Kerns, Typ Google OAuth2 API, Bereich Drive).
+- Zugang *plugin google-drive · Google* (n8n-Credential, Typ Google OAuth2 API, Bereich Drive).
 - Tabelle *plugin google-drive · Links*: je Zeile KI-Mitarbeiter (`memberId`), Name, Ordner-ID und -Name, gewünschtes Recht (`allow`: `read`/`write`), Googles Recht beim letzten Test (`access`: `write`/`read`/`none`), letzter Test.
 - Workflows: *Google Drive - Kern* (gemeinsame Logik, Grenzwerte im Knoten *Configuration*), je Werkzeug ein Einstieg, *Google Drive - Seite*.
 
-Ohne Portal das Credential in n8n verbinden und die Zeilen der Tabelle bearbeiten.
+Ohne Portal im Zugang Client-ID und -Secret eintragen, in n8n verbinden und die Zeilen der Tabelle bearbeiten.
 
 ## Grenzen
 - Kein Löschen, Verschieben, Umbenennen und kein Teilen von Dateien (Teilen wäre Wirkung nach außen).

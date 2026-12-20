@@ -25,7 +25,7 @@ const events = (summary) => ({ statusCode: 200, body: { timeZone: "Europe/Berlin
 test("Werkzeug Google_Calendar: über das Autonomy Gate, Wirkung je Aktion (read → Lesen, create → Intern, sonst Außenwirkung)", () => {
   assert.deepEqual(p.tools.map((t) => t.name), ["Google_Calendar"]);
   const t = p.tools[0];
-  assert.equal(p.pluginApi, 4); assert.equal(t.node, undefined, "deklarativ: den Knoten baut der Kern");
+  assert.equal(p.pluginApi, 2); assert.equal(t.node, undefined, "deklarativ: den Knoten baut der Kern");
   assert.equal(t.workflow, "Calendar");
   assert.deepEqual(t.effect, { field: "action", map: { read: "read", create: "internal", update: "internal", delete: "internal" }, default: "external" });
   assert.deepEqual(t.params.filter((x) => x.required).map((x) => x.name), ["action"]);
@@ -99,7 +99,7 @@ test("Seite: Zuordnung nur mit Google-Verbindung und nur für Kalender des verbu
   assert.equal(req({ action: "key-upload", values: { key: "{}" } }).status, 400, "kein Schlüssel-Upload mehr");
   assert.equal(req({ action: "describe" }).route, "describe");
   const set = (v) => ({ action: "link-set", values: { memberId: "3", name: "Vertrieb", calendarId: "vertrieb@group.calendar.google.com", allow: "write", ...v } });
-  assert.match(req(set(), { "List Calendars": [{ error: { message: "Unable to sign without access token" } }] }).body.error, /System Setup → Google/);
+  assert.match(req(set(), { "List Calendars": [{ error: { message: "Unable to sign without access token" } }] }).body.error, /Google-Verbindung oben einrichten/);
   const ok = req(set());
   assert.deepEqual([ok.route, ok.name, ok.allow, ok.calendarId], ["test", "Vertrieb", "write", "vertrieb@group.calendar.google.com"]);
   assert.match(req(set({ calendarId: "fremd@example.com" })).body.error, /sieht das verbundene Google-Konto nicht/);
@@ -119,8 +119,9 @@ test("Seite: Zuordnung nur mit Google-Verbindung und nur für Kalender des verbu
 
 test("HTTP-Knoten: POST mit festem Körper, GET ohne (n8n wertet sendBody nicht als Ausdruck aus)", () => {
   const http = p.workflows.flatMap((w) => w.workflow.nodes).filter((n) => n.type === "n8n-nodes-base.httpRequest" && n.parameters.nodeCredentialType === "googleOAuth2Api");
-  assert.ok(http.every((n) => n.credentials.googleOAuth2Api.id === "{{CREDENTIAL:Google}}"), "gemeinsame Google-Verbindung");
-  assert.ok(p.requires.includes("CREDENTIAL:Google")); assert.deepEqual(p.credentials ?? [], [], "keine eigenen Zugänge mehr");
+  assert.ok(http.every((n) => n.credentials.googleOAuth2Api.id === "{{PLUGIN_CREDENTIAL:Google}}"), "eigene Google-Verbindung des Plugins");
+  assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/calendar"]]);
+  assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
   assert.ok(http.length >= 5);
   for (const n of http) {
     assert.ok(["GET", "POST", "PATCH", "DELETE"].includes(n.parameters.method), n.name);
@@ -142,7 +143,7 @@ test("Seite: Test liest Googles Recht aus der Kalenderliste; Seite bietet die Ka
   assert.equal(result("writer", "read").row.message, "Nur Lesen");
   assert.equal(result("writer").row.timeZone, "Europe/Berlin");
   assert.deepEqual([result("writer", "write", [], calendars([])).row.access, result("writer", "write", [], calendars([])).row.message], ["none", "Im verbundenen Google-Konto nicht sichtbar"]);
-  assert.equal(result("writer", "write", [], { error: { message: "x" } }).row.message, "Keine Google-Verbindung");
+  assert.equal(result("writer", "write", [], { error: { message: "x" } }).row.message, "Google-Verbindung fehlt");
   assert.equal(result("writer", "write", [{ id: 5, memberId: 3, name: "vertrieb" }]).rowId, 5);
   assert.equal(result("writer", "write", [{ id: 5, memberId: 3, name: "Company" }]).rowId, null);
   const rows = [{ id: 1, memberId: 3, name: "Vertrieb", calendarId: "vertrieb@group.calendar.google.com", allow: "write", access: "read", message: "x" },
@@ -157,10 +158,13 @@ test("Seite: Test liest Googles Recht aus der Kalenderliste; Seite bietet die Ka
   assert.deepEqual(form.fields.map((f) => f.name), ["memberId", "name", "calendarId", "allow"]);
   assert.deepEqual(form.fields[2].options.map((o) => o.label), ["Robert · Inhaber", "Privat (Apple) · Lesen", "Vertrieb · Eintragen"], "Hauptkalender zuerst, abonnierte zur Auswahl");
   assert.equal(ok.sections[0].items.find((i) => i.label === "Google-Konto").value, "robert@example.com");
+  assert.deepEqual(ok.sections.map((s) => s.id), ["connection", "client", "connect", "link", "links"]);
+  assert.equal(ok.sections.find((s) => s.id === "client").title, "OAuth-Client ersetzen");
   const off = page({ error: { message: "Unable to sign without access token" } });
-  assert.deepEqual(off.status, { label: "Google-Verbindung fehlt", tone: "warn" });
+  assert.deepEqual(off.status, { label: "Einrichtung offen", tone: "warn" });
   assert.equal(off.sections.some((s) => s.id === "link"), false, "ohne Verbindung keine Zuordnung");
-  assert.match(off.sections[0].text, /System Setup → Google/);
+  assert.equal(off.sections.find((s) => s.id === "client").title, "Schritt 1 · OAuth-Client eintragen");
+  assert.match(page({ statusCode: 401 }).sections[0].text, /neu verbinden/);
 });
 
 test("Lesen: id nur bei Terminen, die AI-XForce angelegt hat", () => {
@@ -199,4 +203,22 @@ test("Ändern und Löschen: nur eigene Termine, Prüfung vor der Ausführung, oh
   assert.equal(done.ok, true); assert.match(done.message, /gelöscht/);
   const patched = run("Calendar", "Format Result", [{ statusCode: 200, body: { id: "own12345", summary: "Neu", start: { dateTime: "s" }, end: { dateTime: "e" } } }], { "Prepare Call": [get] })[0];
   assert.deepEqual([patched.ok, patched.title, patched.start], [true, "Neu", "s"]);
+});
+
+test("Google-Verbindung im Plugin: OAuth-Client per n8n-API in den eigenen Zugang, Anmeldung in n8n verlinkt", () => {
+  const base = { "Read Links": [], "Read Personnel": [{ id: 1, memberId: 3, name: "Eva", workflowId: "runtime-3" }], "List Calendars": [{ error: { message: "x" } }] };
+  const req = (values) => run("Page", "Plan Request", [], { Webhook: [{ body: { action: "client-set", values } }], ...base })[0];
+  assert.match(req({ clientId: "abc", clientSecret: "GOCSPX-1234567890abcdef" }).body.error, /Client-ID/);
+  assert.match(req({ clientId: "123456789-abcdefghij.apps.googleusercontent.com", clientSecret: "x" }).body.error, /Client-Secret/);
+  const ok = req({ clientId: "123456789-abcdefghij.apps.googleusercontent.com", clientSecret: "GOCSPX-1234567890abcdef" });
+  assert.deepEqual([ok.route, ok.method], ["client", "PATCH"]);
+  assert.equal(ok.url, "{{CONFIG:n8n API Base URL}}/credentials/{{PLUGIN_CREDENTIAL:Google}}");
+  assert.deepEqual(ok.body, { data: { clientId: "123456789-abcdefghij.apps.googleusercontent.com", clientSecret: "GOCSPX-1234567890abcdef", scope: "https://www.googleapis.com/auth/calendar" } });
+  assert.equal(run("Page", "Check Client", [{ statusCode: 200 }], {})[0].saved, true);
+  assert.match(run("Page", "Check Client", [{ statusCode: 403 }], {})[0].body.error, /Rechte/);
+  assert.deepEqual(p.requires.filter((k) => /n8n|Public/.test(k)).sort(), ["CONFIG:Public n8n URL", "CONFIG:n8n API Base URL", "CREDENTIAL:n8n API"]);
+  const connect = run("Page", "Describe", [], { "Read Links": [], "Read Personnel": [], "List Calendars": [{ statusCode: 200, body: { items: [] } }], "Plan Request": [{ route: "describe" }] })[0].body.sections.find((s) => s.id === "connect");
+  assert.deepEqual(connect.links, [], "ohne https-Adresse kein Link");
+  assert.match(JSON.stringify(wf("Page")), /home\/credentials\/\{\{PLUGIN_CREDENTIAL:Google\}\}/);
+  assert.equal(wf("Page").settings.saveDataErrorExecution, "none", "Client-Secret nie in gespeicherten Läufen");
 });

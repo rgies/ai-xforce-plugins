@@ -9,13 +9,12 @@ import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
 const BASE = "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/";
-const PLUGIN_API = 4; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
+const PLUGIN_API = 2; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
 const meta = JSON.parse(readFileSync(join(root, "plugins.json"), "utf8"));
 const fail = (m) => { console.error("FEHLER: " + m); process.exit(1); };
 const ID = /^[a-z][a-z0-9-]{1,39}$/, VER = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/, TOOL = /^[A-Z][A-Za-z0-9]*(_[A-Z][A-Za-z0-9]*)*$/, KEY = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
 const PUBLIC = ["WORKFLOW:Autonomy Gate", "TABLE:Personnel", "CREDENTIAL:Portal Header Auth", "CREDENTIAL:n8n API", "CONFIG:n8n API Base URL", "CONFIG:Internal n8n URL", "CONFIG:Public n8n URL"];
 const LEGACY = ["CREDENTIAL:Portal PostgreSQL"]; // nur Plugin-Vertrag 1
-const GOOGLE = ["CREDENTIAL:Google"]; // gemeinsame Google-Verbindung, ab Plugin-Vertrag 4
 const RESERVED = ["mcpContextHeader", "xforce", "mode", "approvalId", "tool", "target", "effect", "args", "display"];
 const EFFECTS = ["read", "internal", "external"];
 const HEADER = "={{ $json.headers?.['x-xforce-context'] ?? '' }}";
@@ -37,7 +36,7 @@ export function validate(p, id) {
   const used = [...new Set([...text.matchAll(/\{\{(TABLE|WORKFLOW|CREDENTIAL|CONFIG):([^{}]+)\}\}/g)].map((x) => x[1] + ":" + x[2]))];
   const undeclared = used.filter((k) => !requires.includes(k));
   need(!undeclared.length, "Kernbezug nicht in requires: " + undeclared.join(", "));
-  const allowed = [...PUBLIC, ...(p.pluginApi < 2 ? LEGACY : []), ...(p.pluginApi >= 4 ? GOOGLE : [])];
+  const allowed = [...PUBLIC, ...(p.pluginApi < 2 ? LEGACY : [])];
   const notPublic = requires.filter((k) => !allowed.includes(k));
   need(!notPublic.length, "kein öffentlicher Kernbaustein: " + notPublic.join(", "));
   const own = [...text.matchAll(/\{\{PLUGIN_(TABLE|WORKFLOW|CREDENTIAL):([^{}]+)\}\}/g)].filter((x) => !{ TABLE: tables, WORKFLOW: wfs, CREDENTIAL: creds }[x[1]].some((y) => y.key === x[2]));

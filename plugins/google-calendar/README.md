@@ -1,18 +1,23 @@
 # Google Kalender
 
-KI-Mitarbeiter lesen Termine, tragen neue in Google Kalender ein und ändern oder löschen die selbst angelegten, zum Beispiel in einen Teamkalender „Vertrieb“, einen Firmenkalender und den eigenen Kalender. Der Zugang läuft über die **gemeinsame Google-Verbindung** der Installation (*System Setup → Google*), die alle Google-Plugins nutzen. Welche Kalender ein KI-Mitarbeiter davon nutzen darf und mit welchem Recht, legt die Zuordnung in diesem Plugin fest.
+KI-Mitarbeiter lesen Termine, tragen neue in Google Kalender ein und ändern oder löschen die selbst angelegten, zum Beispiel in einen Teamkalender „Vertrieb“, einen Firmenkalender und den eigenen Kalender. Die Anmeldung bei Google richtet das Plugin selbst ein (OAuth, eigene Verbindung). Welche Kalender ein KI-Mitarbeiter davon nutzen darf und mit welchem Recht, legt die Zuordnung in diesem Plugin fest.
 
-**Aufwand:** Google-Verbindung einmal pro Installation (etwa 10 Minuten, siehe unten), danach pro Kalender etwa 30 Sekunden.
+**Aufwand:** Google-Verbindung einmal (etwa 10 Minuten, mit vorhandenem OAuth-Client 2 Minuten), danach pro Kalender etwa 30 Sekunden.
 
 ## Voraussetzungen
-- AI-XForce mit Plugin-Vertrag 4 (gemeinsame Google-Verbindung), Rolle Systemadministrator.
-- Unter *System Setup → Google* ein verbundenes Google-Konto. Empfehlung: ein eigenes Konto für die KI-Mitarbeiter (z. B. agenten@firma.de), damit Termine nicht im Namen einer Einzelperson entstehen. Das Konto muss die Kalender sehen, die die KI-Mitarbeiter nutzen sollen: eigene, mit ihm geteilte oder abonnierte.
+- AI-XForce mit Plugin-Vertrag 2, Rolle Systemadministrator.
+- Ein Google-Konto für die Google Cloud Console (OAuth-Client, kostenlos).
+- Das Google-Konto, mit dem die KI-Mitarbeiter arbeiten. Empfehlung: ein eigenes Konto für die KI-Mitarbeiter (z. B. agenten@firma.de), damit Termine nicht im Namen einer Einzelperson entstehen. Das Konto muss die Kalender sehen, die die KI-Mitarbeiter nutzen sollen: eigene, mit ihm geteilte oder abonnierte.
 
 ## Installieren
 *Einstellungen → Plugins → Verfügbar → Google Kalender → Installieren*, Zugriffe bestätigen. Danach *Installiert → Öffnen*.
 
-## Schritt 1 · Google-Verbindung (einmal für alle Google-Plugins)
-Unter *System Setup → Google*: OAuth-Client aus der Google Cloud Console eintragen und in n8n mit dem Google-Konto verbinden. Die Schritte stehen auf der Seite und in [Erste Schritte → Google-Verbindung](https://github.com/rgies/ai-xforce-community/blob/main/docs/workforce-first-steps.md#google-verbindung). Danach zeigt die Plugin-Seite oben „Verbunden“ und das Konto.
+## Schritt 1 · Google-Verbindung (einmal je Plugin)
+Das Plugin hat seine eigene Google-Verbindung; das System Setup bleibt anbieterneutral. Die Plugin-Seite führt durch beide Teile:
+1. **OAuth-Client eintragen:** In der [Google Cloud Console](https://console.cloud.google.com/) ein Projekt wählen oder anlegen und die Google Calendar API aktivieren. Unter *Google Auth Platform* die Zielgruppe *Extern* (mit Google Workspace *Intern*) wählen und die App **In Produktion** veröffentlichen, sonst läuft die Anmeldung nach 7 Tagen ab. Unter *Clients* einen Client vom Typ *Webanwendung* anlegen, als Weiterleitungs-URI die Adresse von der Plugin-Seite eintragen. Client-ID und Client-Secret auf der Plugin-Seite eintragen → *Speichern*. Einen Client aus einem anderen Google-Plugin kann man wiederverwenden (dieselbe Weiterleitungs-URI, dort nur die weitere API aktivieren).
+2. **Mit Google verbinden:** Den Link „In n8n verbinden“ öffnen, im Zugang *plugin google-calendar · Google* „Sign in with Google“ wählen, mit dem gewünschten Google-Konto anmelden und alle Bereiche erlauben. Danach zeigt die Plugin-Seite „Verbunden“ und das Konto.
+
+Empfehlung: ein eigenes Google-Konto für die KI-Mitarbeiter (z. B. agenten@firma.de), damit neue Termine und Dateien nicht im Namen einer Einzelperson entstehen. Konto wechseln: Schritt 2 mit dem anderen Konto; die Zuordnungen bleiben. Die Warnung „Google hat diese App nicht überprüft“ ist bei der eigenen Installation normal.
 
 ## Schritt 2 · Kalender zuordnen (je Kalender)
 1. Fehlt ein Kalender in der Auswahl, ihn in Google Kalender mit dem verbundenen Konto teilen (Berechtigung **Änderungen an Terminen vornehmen** zum Eintragen, **Alle Termindetails anzeigen** nur zum Lesen) oder dort abonnieren. Auch per URL importierte Kalender erscheinen in der Auswahl.
@@ -41,8 +46,9 @@ Ein unbekannter Kalendername liefert die Liste der zugeordneten Namen. Die Werkz
 ## Wenn etwas nicht klappt
 | Anzeige | Ursache | Lösung |
 |---|---|---|
-| „Google-Verbindung fehlt“ | Unter *System Setup → Google* ist kein Konto verbunden oder die Anmeldung ist abgelaufen | Dort verbinden bzw. neu verbinden |
+| „Einrichtung offen“ / „Nicht verbunden“ | OAuth-Client fehlt, in n8n nicht angemeldet oder Anmeldung abgelaufen | Schritt 1 bzw. 2 auf der Plugin-Seite |
 | Anmeldung läuft nach 7 Tagen ab | Zustimmungsbildschirm in der Google Cloud Console steht auf „Testen“ | Auf „In Produktion“ stellen, neu verbinden |
+| Google meldet bei der Anmeldung `redirect_uri_mismatch` | Weiterleitungs-URI fehlt im OAuth-Client | Adresse von der Plugin-Seite im Client eintragen |
 | Kalender fehlt in der Auswahl | Das verbundene Konto sieht ihn nicht | In Google Kalender mit dem Konto teilen oder abonnieren, Seite neu öffnen |
 | „Im verbundenen Google-Konto nicht sichtbar“ | Freigabe entfernt oder anderes Konto verbunden | Kalender wieder teilen, *Testen* |
 | „Nur Lesen – Google erlaubt kein Eintragen“ | Recht *Lesen und Eintragen*, das Konto darf in Google aber nur lesen | In Google auf „Änderungen an Terminen vornehmen“ ändern, *Testen* |
@@ -52,15 +58,15 @@ Ein unbekannter Kalendername liefert die Liste der zugeordneten Namen. Die Werkz
 ## Updates
 Innerhalb von 2.x: *Einstellungen → Plugins → Installiert → Aktualisieren*; Zuordnungen bleiben erhalten. Geht ein Update schief, stellt das Portal die bisherige Version automatisch wieder her; *Vorige Version* geht einen Schritt zurück.
 
-**2.2 → 2.3 (Dienstkonto → gemeinsame Google-Verbindung):** 2.3 braucht AI-XForce mit Plugin-Vertrag 4; ältere Installationen zeigen 2.3 ausgegraut, bis der Kern aktualisiert ist. Vor dem Update *System Setup → Google* verbinden, danach jede Zuordnung einmal *Testen*: Kalender, die bisher nur für das Dienstkonto freigegeben waren, muss jetzt das verbundene Konto sehen. Werkzeug, Tabelle *Links* und Personalakten bleiben unverändert. Das alte n8n-Credential *plugin google-calendar · Service Account* und die Tabelle *plugin google-calendar · Account* nutzt 2.3 nicht mehr; beide lassen sich in n8n löschen (das Update löscht nie selbst).
+**2.2 → 2.3 (Dienstkonto → eigene OAuth-Verbindung):** Nach dem Update auf der Plugin-Seite Schritt 1 und 2 ausführen, danach jede Zuordnung einmal *Testen*: Kalender, die bisher nur für das Dienstkonto freigegeben waren, muss jetzt das verbundene Konto sehen. Werkzeug, Tabelle *Links* und Personalakten bleiben unverändert. Das alte n8n-Credential *plugin google-calendar · Service Account* und die Tabelle *plugin google-calendar · Account* nutzt 2.3 nicht mehr (neu ist der Zugang *plugin google-calendar · Google*); beide lassen sich in n8n löschen (das Update löscht nie selbst).
 
 Von 1.x auf 2.x: Ein Update wird nicht unterstützt: Plugin mit *Entfernen inkl. Daten* (purge) löschen, aktuelle Version installieren und Zuordnungen neu einrichten.
 
 ## Daten und Betrieb ohne Portal
-- Zugang: gemeinsame Google-Verbindung *AI-XForce Google* (n8n-Credential des Kerns, Typ Google OAuth2 API).
+- Zugang *plugin google-calendar · Google* (n8n-Credential, Typ Google OAuth2 API, Bereich Kalender).
 - Tabelle *plugin google-calendar · Links*: je Zeile KI-Mitarbeiter (`memberId`), Name, Kalender-ID, gewünschtes Recht (`allow`: `read`/`write`), Googles Recht beim letzten Test (`access`: `write`/`read`/`none`), Zeitzone, letzter Test.
 
-Ohne Portal das Credential in n8n verbinden und die Zeilen der Tabelle bearbeiten.
+Ohne Portal im Zugang Client-ID und -Secret eintragen, in n8n verbinden und die Zeilen der Tabelle bearbeiten.
 
 ## Grenzen
 - Keine Einladungen an Gäste. Mit OAuth wäre das möglich; geplant als späterer Schritt mit Wirkung nach außen.
