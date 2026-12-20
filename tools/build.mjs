@@ -47,6 +47,8 @@ export function validate(p, id) {
     for (const c of Object.values(n.credentials ?? {})) need(placeholder(c?.id), `${w.key}/${n.name}: Zugang ohne Platzhalter`);
     for (const k of ["dataTableId", "workflowId"]) if (n.parameters?.[k]) need(placeholder(n.parameters[k].value ?? n.parameters[k]), `${w.key}/${n.name}: ${k} ohne Platzhalter`);
   }
+  // Die Plugins API veröffentlicht alle Workflows eines Plugins gleichzeitig; n8n lehnt Aufrufe unveröffentlichter Workflows ab.
+  need(!JSON.stringify(wfs).includes("{{PLUGIN_WORKFLOW:"), "Plugin-Workflows dürfen einander nicht aufrufen (sie werden gleichzeitig veröffentlicht)");
   // Webhooks: genau ai-xforce/plugin/<id> ist die Plugin-Seite (Header-Auth des Portals), öffentliche Endpunkte nur unter …/public/ und in access.public genannt.
   const page = "ai-xforce/plugin/" + id;
   for (const w of wfs) for (const n of (w.workflow?.nodes ?? []).filter((x) => TRIGGER.test(x.type))) {

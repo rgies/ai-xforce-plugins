@@ -80,14 +80,14 @@
   {
    "id": "google-drive",
    "name": "Google Drive",
-   "version": "1.0.0",
+   "version": "1.0.1",
    "description": "Dateien in Google Drive suchen und lesen, Google Docs schreiben und Google Sheets ergänzen; Anmeldung bei Google direkt im Plugin (OAuth). Je KI-Mitarbeiter mehrere benannte Ablagen (Ordner) mit eigenem Recht.",
    "author": "AI-XForce",
    "license": "Apache-2.0",
    "tier": "official",
    "pluginApi": 2,
-   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-drive-1.0.0.xforce-plugin.json",
-   "sha256": "bad0e57551b4d6e3a69edc98cefb83cb03694f50f8d8e0632aa47fb926f6b253",
+   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-drive-1.0.1.xforce-plugin.json",
+   "sha256": "8789c03b7bc3c7a333c953c22e59a9b85a9f03d878830a33a8f7d17dd41801af",
    "access": {
     "internet": [
      "www.googleapis.com",
@@ -117,7 +117,14 @@
     "Google_Drive_Doc",
     "Google_Drive_Sheet"
    ],
-   "previous": []
+   "previous": [
+    {
+     "version": "1.0.0",
+     "pluginApi": 2,
+     "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-drive-1.0.0.xforce-plugin.json",
+     "sha256": "bad0e57551b4d6e3a69edc98cefb83cb03694f50f8d8e0632aa47fb926f6b253"
+    }
+   ]
   },
   {
    "id": "ics-calendar",

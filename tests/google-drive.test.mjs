@@ -12,11 +12,11 @@ function run(key, name, input, nodes) {
   const $ = (n) => ({ isExecuted: n in nodes, first: () => items(nodes[n])[0], all: () => items(nodes[n]) });
   return new Function("$input", "$", node(key, name).parameters.jsCode)({ first: () => items(input)[0], all: () => items(input) }, $).map((i) => i.json);
 }
-const cfg = Object.fromEntries(node("Core", "Configuration").parameters.assignments.assignments.map((a) => [a.name, a.value]));
+const cfg = Object.fromEntries(node("Drive", "Configuration").parameters.assignments.assignments.map((a) => [a.name, a.value]));
 const xforce = (over = {}) => ({ version: 1, memberId: 3, agentName: "Katrin", callerWorkflowId: "runtime-3", sourceChannel: "PortalChat", external: false, taskId: null, userContext: null, ...over });
 const links = [{ id: 1, memberId: 3, name: "Belege", folderId: "FOLDER_BELEGE_0000000001", allow: "write" }, { id: 2, memberId: 3, name: "Marketing", folderId: "FOLDER_MARKETING_00000001", allow: "read" },
   { id: 3, memberId: 9, name: "Fremd", folderId: "FOLDER_FREMD_000000000001", allow: "write" }];
-const plan = (input, x = xforce(), l = links) => run("Core", "Plan", [], { Start: [{ ...input, xforce: x }], Configuration: [cfg], "Read Links": l })[0];
+const plan = ({ tool, ...input }, x = xforce(), l = links) => run("Drive", "Plan", [], { Start: [{ ...input, xforce: x }], Configuration: [{ ...cfg, tool }], "Read Links": l })[0];
 const DOC = "application/vnd.google-apps.document", SHEET = "application/vnd.google-apps.spreadsheet";
 const FILE = "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
 // Ordnerbaum: Belege/2026/Dezember/Beleg.pdf, Marketing/Plan (Doc), Privat/geheim.txt
@@ -24,35 +24,37 @@ const tree = { "Y2026_00000000000000000001": ["FOLDER_BELEGE_0000000001"], "DEZ_
 
 // Ordnerkette wie im Workflow auflösen: Next Parents → (Google Parent) → Merge Parents, bis Resolved, dann Evaluate.
 function walk(pl, files, fileStatus = 200) {
-  let st = run("Core", "Collect", [pl.action === "search" ? { statusCode: 200, body: { files } } : { statusCode: fileStatus, body: files[0] }], { Plan: [pl] })[0];
+  let st = run("Drive", "Collect", [pl.action === "search" ? { statusCode: 200, body: { files } } : { statusCode: fileStatus, body: files[0] }], { Plan: [pl] })[0];
   if (st.route !== "walk") return st;
   let calls = 0;
   for (let k = 0; k < 20; k++) {
-    const out = run("Core", "Next Parents", [{ state: st.state }], { Plan: [pl], Configuration: [cfg] });
-    if (out[0].done) return { ...run("Core", "Evaluate", [out[0]], { Plan: [pl], Configuration: [cfg] })[0], calls };
+    const out = run("Drive", "Next Parents", [{ state: st.state }], { Plan: [pl], Configuration: [cfg] });
+    if (out[0].done) return { ...run("Drive", "Evaluate", [out[0]], { Plan: [pl], Configuration: [cfg] })[0], calls };
     calls += out.length;
     const res = out.map((o) => (o.fid in tree ? { statusCode: 200, body: { parents: tree[o.fid] } } : { statusCode: 404 }));
-    st = run("Core", "Merge Parents", res, { "Next Parents": out })[0];
+    st = run("Drive", "Merge Parents", res, { "Next Parents": out })[0];
   }
   throw new Error("Schleife endet nicht");
 }
 const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_").padEnd(26, "0"), name, mimeType, parents, webViewLink: "https://drive.google.com/x/" + name, ...extra });
 
-test("Paket: eigene Google-Verbindung, drei Werkzeuge über Einstiege zum Kern", () => {
+test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 2);
+  assert.equal(p.version, "1.0.1");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
   assert.deepEqual(p.tools.map((t) => [t.name, t.workflow]), [["Google_Drive", "Drive"], ["Google_Drive_Doc", "Doc"], ["Google_Drive_Sheet", "Sheet"]]);
   assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read" }, { create: "internal", append: "internal", overwrite: "internal" }, { read_rows: "read", append_rows: "internal" }]);
   for (const t of p.tools) {
-    const e = wf(t.workflow);
-    assert.equal(e.settings.callerIds, "{{WORKFLOW:Autonomy Gate}}");
-    assert.equal(e.nodes.find((n) => n.name === "Set Tool").parameters.assignments.assignments[0].value, t.name, "Einstieg setzt sein Werkzeug fest");
-    assert.equal(e.nodes.find((n) => n.name === "Run Core").parameters.workflowId.value, "{{PLUGIN_WORKFLOW:Core}}");
+    const w = wf(t.workflow);
+    assert.equal(w.settings.callerIds, "{{WORKFLOW:Autonomy Gate}}");
+    assert.equal(w.nodes.find((n) => n.name === "Configuration").parameters.assignments.assignments[0].value, t.name, "Werkzeug fest im Workflow");
+    assert.equal(JSON.stringify(w.nodes.map((n) => n.parameters.jsCode ?? "")), JSON.stringify(wf("Drive").nodes.map((n) => n.parameters.jsCode ?? "")), "gleiche Logik");
   }
-  assert.equal(wf("Core").settings.callerIds, "{{PLUGIN_WORKFLOW:Drive}},{{PLUGIN_WORKFLOW:Doc}},{{PLUGIN_WORKFLOW:Sheet}}", "Kern nur über die Einstiege");
-  assert.equal(p.workflows[0].key, "Core", "Kern zuerst (wird vor den Einstiegen veröffentlicht)");
+  // Die Plugins API veröffentlicht alle Workflows eines Plugins gleichzeitig: kein Plugin-Workflow darf einen anderen aufrufen.
+  assert.ok(!JSON.stringify(p.workflows).includes("PLUGIN_WORKFLOW"), "keine Verweise zwischen Plugin-Workflows");
+  assert.ok(!p.workflows.some((w) => w.workflow.nodes.some((n) => n.type === "n8n-nodes-base.executeWorkflow")));
   const http = p.workflows.flatMap((w) => w.workflow.nodes).filter((n) => n.type === "n8n-nodes-base.httpRequest");
   const google = http.filter((n) => n.parameters.nodeCredentialType === "googleOAuth2Api");
   assert.ok(google.length >= 10 && google.every((n) => n.credentials.googleOAuth2Api.id === "{{PLUGIN_CREDENTIAL:Google}}"));
@@ -116,8 +118,8 @@ test("Lesen und Schreiben: Recht der Ablage, Dateityp passend zum Werkzeug", () 
   const txt = walk(plan({ tool: "Google_Drive", action: "read", fileId: FILE }), [f("notiz.txt", "text/plain", ["FOLDER_BELEGE_0000000001"], { id: FILE, size: "120" })]);
   assert.equal(txt.route, "media");
   assert.match(walk(plan({ tool: "Google_Drive", action: "read", fileId: FILE }), [f("bild.png", "image/png", ["FOLDER_BELEGE_0000000001"], { id: FILE })]).message, /Bild/);
-  assert.match(run("Core", "Collect", [{ statusCode: 404 }], { Plan: [plan({ tool: "Google_Drive", action: "read", fileId: FILE })] })[0].error, /sieht sie nicht/);
-  assert.match(run("Core", "Collect", [{ error: { message: "Unable to sign without access token" } }], { Plan: [plan({ tool: "Google_Drive", action: "read", fileId: FILE })] })[0].error, /neu verbinden/);
+  assert.match(run("Drive", "Collect", [{ statusCode: 404 }], { Plan: [plan({ tool: "Google_Drive", action: "read", fileId: FILE })] })[0].error, /sieht sie nicht/);
+  assert.match(run("Drive", "Collect", [{ error: { message: "Unable to sign without access token" } }], { Plan: [plan({ tool: "Google_Drive", action: "read", fileId: FILE })] })[0].error, /neu verbinden/);
 });
 
 test("Eingaben: Datei-ID aus Link, Grenzen für Inhalt und Zeilen, Ablage beim Anlegen", () => {
@@ -136,7 +138,7 @@ test("Eingaben: Datei-ID aus Link, Grenzen für Inhalt und Zeilen, Ablage beim A
 
 test("Docs schreiben: Google wandelt HTML um; anhängen behält den Bestand, neues Doc in der Ablage", () => {
   const base = plan({ tool: "Google_Drive_Doc", action: "create", title: "Bericht", content: "# Hallo" });
-  const created = run("Core", "Build Upload", [{ html: "<h1>Hallo</h1>" }], { Plan: [base] })[0];
+  const created = run("Drive", "Build Upload", [{ html: "<h1>Hallo</h1>" }], { Plan: [base] })[0];
   assert.equal(created.route, "create");
   assert.match(created.url, /upload\/drive\/v3\/files\?uploadType=multipart/);
   const meta = JSON.parse(created.raw.split("\r\n\r\n")[1].split("\r\n")[0]);
@@ -144,25 +146,25 @@ test("Docs schreiben: Google wandelt HTML um; anhängen behält den Bestand, neu
   assert.match(meta.description, /AI-XForce \(Katrin\)/);
   const app = plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "Neu" });
   const ev = { route: "export", file: { id: FILE, name: "Konzept", ablage: "Belege" } };
-  const appended = run("Core", "Build Upload", [{ html: "<p>Neu</p>" }], { Plan: [app], Evaluate: [ev], "Clean Export": [{ existing: "<html><body><p>Alt</p></body></html>" }] })[0];
+  const appended = run("Drive", "Build Upload", [{ html: "<p>Neu</p>" }], { Plan: [app], Evaluate: [ev], "Clean Export": [{ existing: "<html><body><p>Alt</p></body></html>" }] })[0];
   assert.equal(appended.route, "update"); assert.match(appended.url, new RegExp("files/" + FILE + "\\?uploadType=multipart"));
   assert.match(appended.raw, /<p>Alt<\/p><p><br><\/p><p>Neu<\/p><\/body>/);
-  const over = run("Core", "Build Upload", [{ html: "<p>Neu</p>" }], { Plan: [plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" })], Evaluate: [ev] })[0];
+  const over = run("Drive", "Build Upload", [{ html: "<p>Neu</p>" }], { Plan: [plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" })], Evaluate: [ev] })[0];
   assert.ok(!over.raw.includes("Alt"));
-  const ok = run("Core", "Format Write", [{ statusCode: 200, body: { id: FILE, name: "Konzept", webViewLink: "https://docs.google.com/x" } }], { Plan: [app], Evaluate: [ev] })[0];
+  const ok = run("Drive", "Format Write", [{ statusCode: 200, body: { id: FILE, name: "Konzept", webViewLink: "https://docs.google.com/x" } }], { Plan: [app], Evaluate: [ev] })[0];
   assert.deepEqual([ok.ok, ok.ablage, ok.message], [true, "Belege", "Text angehängt."]);
-  assert.match(run("Core", "Format Write", [{ statusCode: 500 }], { Plan: [app], Evaluate: [ev] })[0].error, /nicht blind wiederholen/);
+  assert.match(run("Drive", "Format Write", [{ statusCode: 500 }], { Plan: [app], Evaluate: [ev] })[0].error, /nicht blind wiederholen/);
 });
 
 test("Lesen formatiert: Markdown gekürzt, Zeilen begrenzt", () => {
   const ev = (route) => ({ route, file: { id: FILE, name: "X", ablage: "Belege" } });
-  const md = run("Core", "Format Read", [{ markdown: "# Titel\n\n\n\nText" }], { Evaluate: [ev("export")], Configuration: [cfg] })[0];
+  const md = run("Drive", "Format Read", [{ markdown: "# Titel\n\n\n\nText" }], { Evaluate: [ev("export")], Configuration: [cfg] })[0];
   assert.deepEqual([md.format, md.content], ["markdown", "# Titel\n\nText"]);
-  const long = run("Core", "Format Read", [{ markdown: "x".repeat(cfg.maxReadChars + 5) }], { Evaluate: [ev("export")], Configuration: [cfg] })[0];
+  const long = run("Drive", "Format Read", [{ markdown: "x".repeat(cfg.maxReadChars + 5) }], { Evaluate: [ev("export")], Configuration: [cfg] })[0];
   assert.equal(long.truncated, true); assert.equal(long.content.length, cfg.maxReadChars);
-  const rows = run("Core", "Format Read", [{ statusCode: 200, body: { range: "Tabelle1!A1:C3", values: [["a", "b"], ["1", "2"]] } }], { Evaluate: [ev("rows")], Configuration: [cfg] })[0];
+  const rows = run("Drive", "Format Read", [{ statusCode: 200, body: { range: "Tabelle1!A1:C3", values: [["a", "b"], ["1", "2"]] } }], { Evaluate: [ev("rows")], Configuration: [cfg] })[0];
   assert.deepEqual(rows.rows, [["a", "b"], ["1", "2"]]);
-  const clean = run("Core", "Clean Export", [{ statusCode: 200, body: '<html><head><style>p{}</style></head><body class="c"><p style="x" class="c1">Hallo</p></body></html>' }], { Evaluate: [ev("export")] })[0];
+  const clean = run("Drive", "Clean Export", [{ statusCode: 200, body: '<html><head><style>p{}</style></head><body class="c"><p style="x" class="c1">Hallo</p></body></html>' }], { Evaluate: [ev("export")] })[0];
   assert.equal(clean.html, "<p>Hallo</p>");
 });
 
