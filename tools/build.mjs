@@ -9,13 +9,17 @@ import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
 const BASE = "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/";
-const PLUGIN_API = 4; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
+const PLUGIN_API = 5; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
 const meta = JSON.parse(readFileSync(join(root, "plugins.json"), "utf8"));
 const fail = (m) => { console.error("FEHLER: " + m); process.exit(1); };
 const ID = /^[a-z][a-z0-9-]{1,39}$/, VER = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/, TOOL = /^[A-Z][A-Za-z0-9]*(_[A-Z][A-Za-z0-9]*)*$/, KEY = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
 const PUBLIC = ["WORKFLOW:Autonomy Gate", "TABLE:Personnel", "CREDENTIAL:Portal Header Auth", "CREDENTIAL:n8n API", "CONFIG:n8n API Base URL", "CONFIG:Internal n8n URL", "CONFIG:Public n8n URL"];
 const LEGACY = ["CREDENTIAL:Portal PostgreSQL"]; // nur Plugin-Vertrag 1
 const FILES = ["WORKFLOW:Plugin Files"]; // ab Plugin-Vertrag 4: Smart Files des Auftrags
+const MODELS = ["WORKFLOW:Model Image"]; // ab Plugin-Vertrag 5: Bilder über die Anbieter des System Setup
+// Plugin-Vertrag 5 (alle Verträge): Modelle nur über Kern-Workflows, keine Modell-Knoten und keine eigenen Zugänge zu Modellanbietern.
+const MODEL_NODE = /^@n8n\/n8n-nodes-langchain\.(lmChat|lmOpenAi|lmCohere|embeddings|openAi$|googleGemini|anthropic|mistralAi|ollama|perplexity|xAiGrok|deepSeek|groq|agent|chainLlm|chainSummarization|chainRetrievalQa|informationExtractor|textClassifier|sentimentAnalysis)/;
+const MODEL_CRED = /^(openAi|azureOpenAi|googlePalm|anthropic|mistralCloud|groq|ollama|xAi|deepSeek|openRouter|cohere|perplexity|huggingFace)Api$/;
 const RESERVED = ["mcpContextHeader", "xforce", "mode", "approvalId", "tool", "target", "effect", "args", "display"];
 const EFFECTS = ["read", "internal", "external"];
 const HEADER = "={{ $json.headers?.['x-xforce-context'] ?? '' }}";
@@ -37,11 +41,14 @@ export function validate(p, id) {
   const used = [...new Set([...text.matchAll(/\{\{(TABLE|WORKFLOW|CREDENTIAL|CONFIG):([^{}]+)\}\}/g)].map((x) => x[1] + ":" + x[2]))];
   const undeclared = used.filter((k) => !requires.includes(k));
   need(!undeclared.length, "Kernbezug nicht in requires: " + undeclared.join(", "));
-  const allowed = [...PUBLIC, ...(p.pluginApi < 2 ? LEGACY : []), ...(p.pluginApi >= 4 ? FILES : [])];
+  const allowed = [...PUBLIC, ...(p.pluginApi < 2 ? LEGACY : []), ...(p.pluginApi >= 4 ? FILES : []), ...(p.pluginApi >= 5 ? MODELS : [])];
   const notPublic = requires.filter((k) => !allowed.includes(k));
   need(!notPublic.length, "kein öffentlicher Kernbaustein: " + notPublic.join(", "));
   const own = [...text.matchAll(/\{\{PLUGIN_(TABLE|WORKFLOW|CREDENTIAL):([^{}]+)\}\}/g)].filter((x) => !{ TABLE: tables, WORKFLOW: wfs, CREDENTIAL: creds }[x[1]].some((y) => y.key === x[2]));
   need(!own.length, "unbekannter Plugin-Bezug: " + own.map((x) => x[0]).join(", "));
+  const modelNodes = wfs.flatMap((w) => (w.workflow?.nodes ?? []).filter((n) => MODEL_NODE.test(String(n?.type ?? ""))).map((n) => w.key + "/" + n.name));
+  need(!modelNodes.length, "Modelle nur über Kern-Workflows (z. B. Model Image), keine Modell-Knoten: " + modelNodes.join(", "));
+  need(!creds.some((c) => MODEL_CRED.test(String(c?.type ?? ""))), "keine eigenen Zugänge zu Modellanbietern; Modelle nur über Kern-Workflows");
   // Keine fest eingetragenen n8n-IDs: Zugänge, Tabellen und Workflows nur über Platzhalter oder Ausdrücke.
   const placeholder = (v) => typeof v === "string" && (/^\{\{(PLUGIN_)?(TABLE|WORKFLOW|CREDENTIAL):[^{}]+\}\}$/.test(v) || v.startsWith("="));
   for (const w of wfs) for (const n of w.workflow?.nodes ?? []) {

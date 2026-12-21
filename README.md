@@ -7,6 +7,7 @@ Geprüfter Katalog der Plugins für [AI-XForce](https://github.com/rgies/ai-xfor
 | [Google Kalender](plugins/google-calendar/README.md) | Offiziell | `Google_Calendar` |
 | [Google Drive](plugins/google-drive/README.md) | Offiziell | `Google_Drive`, `Google_Drive_Doc`, `Google_Drive_Sheet` |
 | [ICS-Kalender](plugins/ics-calendar/README.md) | Offiziell | `Ics_Calendar` |
+| [Bildgenerator](plugins/image/README.md) | Offiziell | `Image_Generate` |
 
 ## Aufbau
 - `plugins/<id>/plugin.json`: Quelle des Plugins (Paketformat 1, Plugin-Vertrag 2, siehe [Workforce-Integration](https://github.com/rgies/ai-xforce-community/blob/main/docs/workforce-integration.md#plugin-paket-format-1-plugin-vertrag-2)); optional `icon.png` (PNG, quadratisch, höchstens 128×128 Pixel und 12 KB).
@@ -19,8 +20,9 @@ Geprüfter Katalog der Plugins für [AI-XForce](https://github.com/rgies/ai-xfor
 Per Pull Request mit `plugins/<id>/plugin.json`, README des Plugins, Tests und dem gebauten `dist/` bzw. `catalog.json`.
 
 **Automatisch (CI, `node tools/build.mjs --check`, gleiche Regeln wie die Plugins API):**
-1. Paketformat, Version `x.y.z`, Plugin-Vertrag höchstens 2; README vorhanden.
-2. Kernbezüge nur über `requires` und nur aus der öffentlichen Kernschnittstelle (Autonomy Gate, Personnel lesend, Portal-Header-Auth, n8n-API, die drei n8n-Adressen); keine fest eingetragenen n8n-IDs.
+1. Paketformat, Version `x.y.z`, Plugin-Vertrag höchstens 5; README vorhanden.
+2. Kernbezüge nur über `requires` und nur aus der öffentlichen Kernschnittstelle (Autonomy Gate, Personnel lesend, Portal-Header-Auth, n8n-API, die drei n8n-Adressen; ab Vertrag 4 Plugin Files, ab Vertrag 5 Model Image); keine fest eingetragenen n8n-IDs.
+   Modelle nur über Kern-Workflows (Vertrag 5, gilt für alle Verträge): keine Modell- oder KI-Knoten (Chat-Modelle, Embeddings, OpenAI, Gemini, Anthropic, Agent, Chains) und keine eigenen Zugänge zu Modellanbietern.
 3. Werkzeuge deklarativ (ab Vertrag 2), Name mit der Plugin-ID (`Google_Calendar` ↔ `google-calendar`), keine reservierten Parameter (`mcpContextHeader`, `xforce`, `mode`, `approvalId`, `tool`, `target`, `effect`, `args`, `display`), Wirkung `read`/`internal`/`external` oder je Parameterwert; der Ziel-Workflow ist nur vom Autonomy Gate aufrufbar.
 4. Werkzeugbeschreibung beginnt mit genau einem kurzen Satz (höchstens 120 Zeichen) für die Fähigkeitenansicht der Personalakte, dann Leerzeile, dann die Regeln für den Agenten (nur hier geprüft, die Plugins API prüft es nicht).
 5. Plugin-Seite genau unter `ai-xforce/plugin/<id>` mit der Header-Auth des Portals und ohne gespeicherte Läufe; öffentliche Endpunkte nur unter `…/public/` und in `access.public` genannt.
