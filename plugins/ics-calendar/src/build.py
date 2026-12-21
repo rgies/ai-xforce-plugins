@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 MAX_CALENDARS = 10  # je KI-Mitarbeiter
 ICS = open(os.path.join(HERE, 'ics.js')).read()
 PORTAL = {'httpHeaderAuth': {'id': '{{CREDENTIAL:Portal Header Auth}}', 'name': 'AI-XForce Portal Auth account'}}
@@ -204,7 +204,7 @@ api_wf = {'name': '📆 ICS Calendar - Seite', 'description': 'Seite des Plugins
 # ---------------- Werkzeug (deklarativ) ----------------
 def param(name, desc): return {'name': name, 'type': 'string', 'description': desc, 'default': ''}
 ics_tool = {'name': 'Ics_Calendar', 'workflow': 'Calendar', 'effect': 'read',
-  'description': 'Abonnierte Kalender des KI-Mitarbeiters (ICS/Webcal), nur lesen: Termine bzw. belegte Zeiten eines Zeitraums (höchstens 31 Tage, ohne from/to die nächsten 7 Tage); ohne calendar alle zugeordneten. calendar = Name eines zugeordneten Kalenders; ein unbekannter Name liefert die verfügbaren. Zeiten als ISO 8601 mit Uhrzeit. Eintragen, Ändern und Löschen sind hier nicht möglich. Bei Fragen zur Verfügbarkeit alle verfügbaren Kalender-Werkzeuge prüfen. Beschreibung und Teilnehmer werden nie geliefert.',
+  'description': 'Liest Termine aus abonnierten Kalendern (ICS/Webcal).\n\nNur lesen: Termine bzw. belegte Zeiten eines Zeitraums (höchstens 31 Tage, ohne from/to die nächsten 7 Tage); ohne calendar alle zugeordneten. calendar = Name eines zugeordneten Kalenders; ein unbekannter Name liefert die verfügbaren. Zeiten als ISO 8601 mit Uhrzeit. Eintragen, Ändern und Löschen sind hier nicht möglich. Bei Fragen zur Verfügbarkeit alle verfügbaren Kalender-Werkzeuge prüfen. Beschreibung und Teilnehmer werden nie geliefert.',
   'params': [param('calendar', 'Name des Kalenders; leer = alle zugeordneten'), param('from', 'Beginn des Zeitraums, ISO 8601 mit Uhrzeit, z. B. 2026-12-18T08:00:00+01:00; leer = jetzt'),
              param('to', 'Ende des Zeitraums; leer = 7 Tage nach Beginn')]}
 

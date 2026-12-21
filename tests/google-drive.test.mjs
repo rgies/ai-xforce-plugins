@@ -41,12 +41,12 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 4);
-  assert.equal(p.version, "1.4.3");
+  assert.equal(p.version, "1.5.0");
   assert.ok(p.requires.includes("WORKFLOW:Plugin Files"), "Smart Files nur über den Kern");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
   assert.deepEqual(p.tools.map((t) => [t.name, t.workflow]), [["Google_Drive", "Drive"], ["Google_Drive_Doc", "Doc"], ["Google_Drive_Sheet", "Sheet"]]);
-  assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read", rename: "internal", move: "internal", folder_create: "internal", delete: "internal", fetch: "read", save: "internal" }, { read: "read", create: "internal", append: "internal", overwrite: "internal" }, { read_rows: "read", tabs: "read", append_rows: "internal", create: "internal" }]);
+  assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read", rename: "internal", move: "internal", folder_create: "internal", delete: "internal", fetch: "read", save: "internal", read_outside: "external", fetch_outside: "external" }, { read: "read", create: "internal", append: "internal", overwrite: "internal" }, { read_rows: "read", tabs: "read", append_rows: "internal", create: "internal" }]);
   for (const t of p.tools) {
     const w = wf(t.workflow);
     assert.equal(w.settings.callerIds, "{{WORKFLOW:Autonomy Gate}}");
@@ -69,7 +69,7 @@ test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow 
 
 test("Plan: Laufkontext, Werkzeug bestimmt die erlaubten Aktionen, externe Absender ohne Dateien", () => {
   assert.match(plan({ tool: "Google_Drive", action: "search" }, null).error, /Laufkontext/);
-  assert.match(plan({ tool: "Google_Drive", action: "create", title: "x", content: "y" }).error, /Unbekannte Aktion \(search, read, rename, move, folder_create, delete, fetch, save\)/, "Doc-Aktion nicht über das Lese-Werkzeug");
+  assert.match(plan({ tool: "Google_Drive", action: "create", title: "x", content: "y" }).error, /Unbekannte Aktion \(search, read, rename, move, folder_create, delete, fetch, save, read_outside, fetch_outside\)/, "Doc-Aktion nicht über das Lese-Werkzeug");
   assert.match(plan({ tool: "Google_Drive_Sheet", action: "overwrite" }).error, /Unbekannte Aktion/);
   assert.equal(plan({ tool: "Google_Drive_Doc", action: "read", fileId: FILE }).route, "list", "Lesen auch über das Doc-Werkzeug");
   assert.ok(p.tools.every((t) => t.effect.default === "read"), "unbekannte Aktion: keine Freigabekarte, der Workflow lehnt sie ab");
@@ -111,11 +111,15 @@ test("Lesen und Schreiben: Recht der Ablage, Dateityp passend zum Werkzeug", () 
   assert.equal(walk(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "Neu" }), doc(["Y2026_00000000000000000001"])).route, "export", "anhängen liest erst den Bestand");
   assert.equal(walk(plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" }), doc(["FOLDER_BELEGE_0000000001"])).route, "write");
   assert.match(walk(plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" }), doc(["PRIVAT_0000000000000000001"])).error, /in keiner meiner Ablagen/);
-  // Lesen per Link auch außerhalb der Ablagen (z. B. Doc-Link aus einer Nachricht); abschaltbar.
-  const outside = walk(plan({ tool: "Google_Drive", action: "read", fileId: FILE }), doc(["PRIVAT_0000000000000000001"]));
+  // Außerhalb der Ablagen: read/fetch verweisen auf read_outside/fetch_outside (Wirkung extern, Freigabe je nach Stufe).
+  assert.match(walk(plan({ tool: "Google_Drive", action: "read", fileId: FILE }), doc(["PRIVAT_0000000000000000001"])).error, /außerhalb meiner Ablagen.*action=read_outside/);
+  assert.match(walk(plan({ tool: "Google_Drive", action: "fetch", fileId: FILE }), doc(["PRIVAT_0000000000000000001"])).error, /action=fetch_outside/);
+  assert.match(walk(plan({ tool: "Google_Drive_Sheet", action: "tabs", fileId: FILE }), [f("Fremd", SHEET, ["PRIVAT_0000000000000000001"], { id: FILE })]).error, /read_outside/);
+  const outside = walk(plan({ tool: "Google_Drive", action: "read_outside", fileId: FILE }), doc(["PRIVAT_0000000000000000001"]));
   assert.deepEqual([outside.route, outside.file.ablage], ["export", null]);
-  assert.equal(walk(plan({ tool: "Google_Drive_Sheet", action: "tabs", fileId: FILE }), [f("Fremd", SHEET, ["PRIVAT_0000000000000000001"], { id: FILE })]).route, "rows");
-  assert.equal(cfg.readOutsideAblagen, true);
+  assert.equal(walk(plan({ tool: "Google_Drive", action: "read_outside", fileId: FILE }), doc(["FOLDER_BELEGE_0000000001"])).file.ablage, "Belege", "read_outside auch für Dateien in Ablagen");
+  assert.equal(p.tools[0].effect.map.read_outside, "external");
+  assert.equal(cfg.readOutsideAblagen, undefined);
   assert.match(walk(plan({ tool: "Google_Drive_Sheet", action: "read_rows", fileId: FILE }), doc(["FOLDER_BELEGE_0000000001"])).error, /kein Google Sheet/);
   const sheet = [f("Belege 2026", SHEET, ["FOLDER_BELEGE_0000000001"], { id: FILE })];
   const add = walk(plan({ tool: "Google_Drive_Sheet", action: "append_rows", fileId: FILE, rows: '[["2026-12-20","Beleg",12.5]]' }), sheet);
@@ -306,9 +310,9 @@ const runAsync = (name, input, nodes) => {
 };
 const ASSET = "1b2c3d4e-0000-4000-8000-0123456789ab";
 
-test("Smart Files: fetch stellt Drive-Dateien als Anhang bereit, auch außerhalb der Ablagen", async () => {
-  const one = (file, over = {}) => walk(plan({ tool: "Google_Drive", action: "fetch", fileId: FILE, ...over }), [file]);
-  const d = one(f("Angebot", DOC, ["PRIVAT_0000000000000000001"], { id: FILE }));
+test("Smart Files: fetch stellt Drive-Dateien als Anhang bereit, außerhalb der Ablagen nur über fetch_outside", async () => {
+  const one = (file, over = {}) => walk(plan({ tool: "Google_Drive", action: over.action ?? "fetch", fileId: FILE, ...over }), [file]);
+  const d = one(f("Angebot", DOC, ["PRIVAT_0000000000000000001"], { id: FILE }), { action: "fetch_outside" });
   assert.deepEqual([d.route, d.ext, d.file.ablage], ["download", "docx", null]);
   assert.match(d.url, /export\?mimeType=application%2Fvnd\.openxmlformats-officedocument\.wordprocessingml\.document/);
   assert.equal(one(f("Angebot", DOC, ["FOLDER_BELEGE_0000000001"], { id: FILE }), { format: "pdf" }).mimeType, "application/pdf");
