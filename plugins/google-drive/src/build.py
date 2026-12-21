@@ -3,7 +3,7 @@ import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools'))
 import google_oauth as G
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '1.2.0'
+VERSION = '1.3.0'
 MAX_ABLAGEN = 10  # je KI-Mitarbeiter
 # Eigene Google-Verbindung des Plugins (OAuth, Einrichtung auf der Plugin-Seite); das System Setup bleibt anbieterneutral.
 SCOPE = 'https://www.googleapis.com/auth/drive'
@@ -217,9 +217,11 @@ const c = st.candidates[0];
 // Ordner, die selbst eine Ablage sind, zählen als in der Ablage (Ziel von move und folder_create).
 const inside = x => byFolder.has(x.id) ? [byFolder.get(x.id)] : within(x);
 const a = c ? (['folder_create', 'rename', 'move', 'delete'].includes(p.action) ? inside(c) : within(c)) : [];
-if (!a.length) return out(p.action === 'folder_create' ? 'Dieser Ordner liegt in keiner meiner Ablagen.' : 'Diese Datei liegt in keiner meiner Ablagen.');
+// Lesen (read, read_rows, tabs) auch außerhalb der Ablagen, z. B. Links aus einer Nachricht oder „Für mich freigegeben“; ändern nur in Ablagen.
+const readOnly = ['read', 'read_rows', 'tabs'].includes(p.action);
+if (!a.length && !(readOnly && cfg.readOutsideAblagen === true)) return out(p.action === 'folder_create' ? 'Dieser Ordner liegt in keiner meiner Ablagen.' : 'Diese Datei liegt in keiner meiner Ablagen.');
 const right = a.some(l => l.allow === 'write') ? 'write' : 'read';
-const file = { id: c.id, name: c.name, type: kind(c.mimeType), ablage: (a.find(l => l.allow === 'write') ?? a[0]).name, link: c.link };
+const file = { id: c.id, name: c.name, type: kind(c.mimeType), ablage: a.length ? (a.find(l => l.allow === 'write') ?? a[0]).name : null, link: c.link };
 const write = ['append', 'overwrite', 'append_rows', 'rename', 'move', 'delete', 'folder_create'].includes(p.action);
 if (write && right !== 'write') return out('In der Ablage „' + a[0].name + '“ darf ich nur lesen.');
 const FILES = '""" + DRIVE + r"""/files/' + encodeURIComponent(c.id) + '?supportsAllDrives=true&fields=id,name,webViewLink';
@@ -333,7 +335,9 @@ core_nodes, cc = [], {}
 core_nodes.append({'name': 'Start', 'type': 'n8n-nodes-base.executeWorkflowTrigger', 'typeVersion': 1.1, 'position': [0, 0],
     'parameters': {'workflowInputs': {'values': [{'name': n} for n in INPUTS + ['mcpContextHeader']] + [{'name': 'xforce', 'type': 'object'}]}}})
 core_nodes.append({'name': 'Configuration', 'type': 'n8n-nodes-base.set', 'typeVersion': 3.4, 'position': [220, 0], 'parameters': {'assignments': {'assignments': [
-    {'id': 'tool', 'name': 'tool', 'type': 'string', 'value': ''}] + [
+    {'id': 'tool', 'name': 'tool', 'type': 'string', 'value': ''},
+    # Lesen per Link auch außerhalb der Ablagen (alles, was das verbundene Konto sieht); false = nur Ablagen.
+    {'id': 'readOutsideAblagen', 'name': 'readOutsideAblagen', 'type': 'boolean', 'value': True}] + [
     {'id': k, 'name': k, 'type': 'number', 'value': v} for k, v in [('searchPageSize', 50), ('maxSearchResults', 20), ('maxReadChars', 60000), ('maxWriteChars', 50000), ('maxRows', 200),
                                                                    ('maxMediaBytes', 1000000), ('maxDepth', 8), ('maxParentCalls', 40)]]}, 'options': {}}})
 core_nodes.append(table('Read Links', '{{PLUGIN_TABLE:Links}}', [440, 0]))
@@ -382,6 +386,7 @@ link(cc, 'Content to HTML', 'Build Upload'); link(cc, 'Build Upload', 'Route Upl
 link(cc, 'Google Create', 'Format Write'); link(cc, 'Google Update', 'Format Write'); link(cc, 'Google Append Rows', 'Format Write'); link(cc, 'Format Write', 'Result')
 core_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -560], 'parameters': {'width': 900, 'height': 460, 'content':
   "## 📁 Google Drive\n**Funktion:** Ziel eines Werkzeugs des Plugins google-drive (`Google_Drive`: search, read; `Google_Drive_Doc`: create, append, overwrite; `Google_Drive_Sheet`: read_rows, append_rows). Aufruf nur über das Autonomy Gate. Das Werkzeug steht fest im Knoten *Configuration* (`tool`) und legt fest, welche Aktionen erlaubt sind. Alle drei Workflows haben dieselbe Logik; sie rufen einander nicht auf, weil die Plugins API alle Workflows gleichzeitig veröffentlicht.\n\n"
+  "**Lesen außerhalb der Ablagen:** read, read_rows und tabs per id oder Link auch für Dateien, die das verbundene Konto sieht, aber in keiner Ablage liegen (abschaltbar: readOutsideAblagen in Configuration). Suchen und Ändern nur in Ablagen.\n\n"
   "**Ablagen:** Ordner (auch geteilte Ablagen), dem aufrufenden KI-Mitarbeiter mit Namen und Recht zugeordnet (Tabelle *plugin google-drive · Links*, höchstens 10). Eine Datei gehört zu einer Ablage, wenn der Ordner über ihr liegt (Unterordner eingeschlossen); die Ordnerkette wird bei jedem Aufruf bei Google aufgelöst (höchstens maxDepth Ebenen). Suche: Name oder Inhalt im ganzen Konto, zurück gehen nur Treffer aus den Ablagen.\n\n"
   "**Zugang:** eigene Google-Verbindung *plugin google-drive · Google* (OAuth, eingerichtet auf der Plugin-Seite). Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien.\n\n"
   "**Dateien:** umbenennen, verschieben (nur zwischen beschreibbaren Ablagen), Ordner anlegen und löschen nur in den Papierkorb (30 Tage wiederherstellbar); eine Ablage selbst bleibt unangetastet.\n\n"
@@ -522,7 +527,7 @@ api_wf = {'name': '📁 Google Drive - Seite', 'description': 'Seite des Plugins
 
 # ---------------- Werkzeuge (deklarativ, Plugin-Vertrag 2): den n8n-Knoten baut der Kern ----------------
 def param(name, desc, required=False): return {'name': name, 'type': 'string', 'description': desc, **({'required': True} if required else {'default': ''})}
-SHARED = ' Nur Dateien in den mir zugeordneten Ablagen (Unterordner eingeschlossen); bei Anfragen externer Absender keine Dateien.'
+SHARED = ' Suchen und Ändern nur in den mir zugeordneten Ablagen (Unterordner eingeschlossen); Lesen per id oder Link auch außerhalb der Ablagen (alles, was das verbundene Google-Konto sieht, z. B. Doc-Links aus einer Nachricht); bei Anfragen externer Absender keine Dateien.'
 tools = [
   {'name': 'Google_Drive', 'workflow': 'Drive', 'effect': {'field': 'action', 'map': {'search': 'read', 'read': 'read', 'rename': 'internal', 'move': 'internal', 'folder_create': 'internal', 'delete': 'internal'}, 'default': 'external'},
    'description': 'Dateien in den Google-Drive-Ablagen des KI-Mitarbeiters finden, lesen und verwalten. action=search: Dateien suchen (query: Wörter in Name oder Inhalt; ohne query die zuletzt geänderten Dateien direkt in der Ablage; ablage leer = alle Ablagen); liefert id, Name, Typ, Ablage und Link. action=read: Inhalt einer Datei (fileId: id oder Link aus search): Google Docs als Markdown, Google Sheets als Zeilen der ersten Tabelle, Text- und CSV-Dateien als Text, sonst nur Name und Link; lange Inhalte gekürzt (truncated: true). action=rename: Datei oder Ordner umbenennen (fileId, name). action=move: verschieben (fileId; Ziel folderId oder ablage). action=folder_create: Ordner anlegen (name; in folderId oder in der Ablage ablage). action=delete: in den Papierkorb (fileId; 30 Tage wiederherstellbar). Ändern nur in Ablagen mit Recht Lesen und Schreiben; eine Ablage selbst bleibt unangetastet.' + SHARED + ' Google Docs schreiben: Google Drive Doc; Tabellen gezielt lesen oder ergänzen: Google Drive Sheet.',

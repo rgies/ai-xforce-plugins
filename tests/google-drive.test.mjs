@@ -41,7 +41,7 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 2);
-  assert.equal(p.version, "1.2.0");
+  assert.equal(p.version, "1.3.0");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
   assert.deepEqual(p.tools.map((t) => [t.name, t.workflow]), [["Google_Drive", "Drive"], ["Google_Drive_Doc", "Doc"], ["Google_Drive_Sheet", "Sheet"]]);
@@ -107,6 +107,11 @@ test("Lesen und Schreiben: Recht der Ablage, Dateityp passend zum Werkzeug", () 
   assert.equal(walk(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "Neu" }), doc(["Y2026_00000000000000000001"])).route, "export", "anhängen liest erst den Bestand");
   assert.equal(walk(plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" }), doc(["FOLDER_BELEGE_0000000001"])).route, "write");
   assert.match(walk(plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" }), doc(["PRIVAT_0000000000000000001"])).error, /in keiner meiner Ablagen/);
+  // Lesen per Link auch außerhalb der Ablagen (z. B. Doc-Link aus einer Nachricht); abschaltbar.
+  const outside = walk(plan({ tool: "Google_Drive", action: "read", fileId: FILE }), doc(["PRIVAT_0000000000000000001"]));
+  assert.deepEqual([outside.route, outside.file.ablage], ["export", null]);
+  assert.equal(walk(plan({ tool: "Google_Drive_Sheet", action: "tabs", fileId: FILE }), [f("Fremd", SHEET, ["PRIVAT_0000000000000000001"], { id: FILE })]).route, "rows");
+  assert.equal(cfg.readOutsideAblagen, true);
   assert.match(walk(plan({ tool: "Google_Drive_Sheet", action: "read_rows", fileId: FILE }), doc(["FOLDER_BELEGE_0000000001"])).error, /kein Google Sheet/);
   const sheet = [f("Belege 2026", SHEET, ["FOLDER_BELEGE_0000000001"], { id: FILE })];
   const add = walk(plan({ tool: "Google_Drive_Sheet", action: "append_rows", fileId: FILE, rows: '[["2026-12-20","Beleg",12.5]]' }), sheet);
