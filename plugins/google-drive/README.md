@@ -40,6 +40,7 @@ In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* einzeln freigeben: 
 | `Google_Drive` | `delete` | Intern | In den Papierkorb verschieben (30 Tage wiederherstellbar), nie endgültig |
 | `Google_Drive` | `fetch` | Lesen | Datei als Smart File bereitstellen (7 Tage), z. B. als E-Mail-Anhang: Google Docs als DOCX oder PDF, Sheets als XLSX oder PDF, Slides als PDF, sonst PDF, Bilder, Text, CSV, Word, Excel bis 20 MiB; liefert `asset:UUID` |
 | `Google_Drive` | `save` | Intern | Smart File (`assetId`, z. B. Chat-Anhang oder Ergebnis von *Office File Create*) unverändert in einer Ablage oder einem Ordner darin ablegen |
+| `Google_Drive_Doc` | `read` | Lesen | Google Doc als Markdown (wie `Google_Drive` `read`) |
 | `Google_Drive_Doc` | `create` | Intern | Neues Google Doc aus Markdown in einer Ablage; liefert id und Link |
 | `Google_Drive_Doc` | `append` | Intern | Markdown ans Ende eines Google Docs anhängen |
 | `Google_Drive_Doc` | `overwrite` | Intern | Inhalt eines Google Docs ersetzen; der vorige Stand bleibt im Versionsverlauf von Google. Nach gekürztem Lesen nur anhängen |
@@ -62,7 +63,7 @@ Jede Datei wird vor dem Zugriff geprüft: Ändern nur in einer zugeordneten Abla
 | Sheet: „Bereich prüfen“ | Tabellenname im Bereich falsch | Bereich wie `Tabelle1!A1:F50` angeben |
 
 ## Updates
-*Einstellungen → Plugins → Installiert → Aktualisieren*; Ablagen bleiben erhalten. 1.0.1 ersetzt 1.0.0, die sich nicht installieren ließ (Workflows verwiesen aufeinander und wurden gleichzeitig veröffentlicht). 1.0.2: Google Docs und Textdateien lesen funktioniert (1.0.1 sah den Inhalt nicht). 1.1: umbenennen, verschieben, Ordner anlegen, löschen (Papierkorb); in der Personalakte nichts neu freizugeben, die Aktionen gehören zu **Google Drive**. 1.2: Google Sheets anlegen und Tabellenblätter auflisten (Werkzeug **Google Drive Sheet**). 1.3: Lesen per Link auch außerhalb der Ablagen. 1.4: Dateien als Anhang holen (`fetch`) und Anhänge in Drive ablegen (`save`), braucht Plugin-Vertrag 4.
+*Einstellungen → Plugins → Installiert → Aktualisieren*; Ablagen bleiben erhalten. 1.0.1 ersetzt 1.0.0, die sich nicht installieren ließ (Workflows verwiesen aufeinander und wurden gleichzeitig veröffentlicht). 1.0.2: Google Docs und Textdateien lesen funktioniert (1.0.1 sah den Inhalt nicht). 1.1: umbenennen, verschieben, Ordner anlegen, löschen (Papierkorb); in der Personalakte nichts neu freizugeben, die Aktionen gehören zu **Google Drive**. 1.2: Google Sheets anlegen und Tabellenblätter auflisten (Werkzeug **Google Drive Sheet**). 1.3: Lesen per Link auch außerhalb der Ablagen. 1.4: Dateien als Anhang holen (`fetch`) und Anhänge in Drive ablegen (`save`), braucht Plugin-Vertrag 4. 1.4.1: Google Docs auch über **Google Drive Doc** lesen; unbekannte Aktionen ohne Freigabekarte (sie werden abgelehnt).
 
 ## Daten und Betrieb ohne Portal
 - Zugang *plugin google-drive · Google* (n8n-Credential, Typ Google OAuth2 API, Bereich Drive).

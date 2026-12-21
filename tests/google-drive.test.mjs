@@ -41,12 +41,12 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 4);
-  assert.equal(p.version, "1.4.0");
+  assert.equal(p.version, "1.4.1");
   assert.ok(p.requires.includes("WORKFLOW:Plugin Files"), "Smart Files nur über den Kern");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
   assert.deepEqual(p.tools.map((t) => [t.name, t.workflow]), [["Google_Drive", "Drive"], ["Google_Drive_Doc", "Doc"], ["Google_Drive_Sheet", "Sheet"]]);
-  assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read", rename: "internal", move: "internal", folder_create: "internal", delete: "internal", fetch: "read", save: "internal" }, { create: "internal", append: "internal", overwrite: "internal" }, { read_rows: "read", tabs: "read", append_rows: "internal", create: "internal" }]);
+  assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read", rename: "internal", move: "internal", folder_create: "internal", delete: "internal", fetch: "read", save: "internal" }, { read: "read", create: "internal", append: "internal", overwrite: "internal" }, { read_rows: "read", tabs: "read", append_rows: "internal", create: "internal" }]);
   for (const t of p.tools) {
     const w = wf(t.workflow);
     assert.equal(w.settings.callerIds, "{{WORKFLOW:Autonomy Gate}}");
@@ -71,6 +71,8 @@ test("Plan: Laufkontext, Werkzeug bestimmt die erlaubten Aktionen, externe Absen
   assert.match(plan({ tool: "Google_Drive", action: "search" }, null).error, /Laufkontext/);
   assert.match(plan({ tool: "Google_Drive", action: "create", title: "x", content: "y" }).error, /Unbekannte Aktion \(search, read, rename, move, folder_create, delete, fetch, save\)/, "Doc-Aktion nicht über das Lese-Werkzeug");
   assert.match(plan({ tool: "Google_Drive_Sheet", action: "overwrite" }).error, /Unbekannte Aktion/);
+  assert.equal(plan({ tool: "Google_Drive_Doc", action: "read", fileId: FILE }).route, "list", "Lesen auch über das Doc-Werkzeug");
+  assert.ok(p.tools.every((t) => t.effect.default === "read"), "unbekannte Aktion: keine Freigabekarte, der Workflow lehnt sie ab");
   assert.match(plan({ tool: "Fremd", action: "read" }).error, /Unbekanntes Werkzeug/);
   assert.match(plan({ tool: "Google_Drive", action: "search" }, xforce({ external: true })).error, /externer Absender/);
   assert.match(plan({ tool: "Google_Drive", action: "search" }, xforce(), []).error, /keine Ablage/);
