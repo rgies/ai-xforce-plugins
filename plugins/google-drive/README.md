@@ -54,7 +54,7 @@ Jede Datei wird vor dem Zugriff geprüft: Sie muss in einer zugeordneten Ablage 
 | Sheet: „Bereich prüfen“ | Tabellenname im Bereich falsch | Bereich wie `Tabelle1!A1:F50` angeben |
 
 ## Updates
-*Einstellungen → Plugins → Installiert → Aktualisieren*; Ablagen bleiben erhalten. 1.0.1 ersetzt 1.0.0, die sich nicht installieren ließ (Workflows verwiesen aufeinander und wurden gleichzeitig veröffentlicht).
+*Einstellungen → Plugins → Installiert → Aktualisieren*; Ablagen bleiben erhalten. 1.0.1 ersetzt 1.0.0, die sich nicht installieren ließ (Workflows verwiesen aufeinander und wurden gleichzeitig veröffentlicht). 1.0.2: Google Docs und Textdateien lesen funktioniert (1.0.1 sah den Inhalt nicht).
 
 ## Daten und Betrieb ohne Portal
 - Zugang *plugin google-drive · Google* (n8n-Credential, Typ Google OAuth2 API, Bereich Drive).
