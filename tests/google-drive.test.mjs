@@ -41,7 +41,7 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 4);
-  assert.equal(p.version, "1.5.1");
+  assert.equal(p.version, "1.5.2");
   assert.ok(p.requires.includes("WORKFLOW:Plugin Files"), "Smart Files nur über den Kern");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
@@ -167,6 +167,24 @@ test("Docs schreiben: Google wandelt HTML um; anhängen behält den Bestand, neu
   const ok = run("Drive", "Format Write", [{ statusCode: 200, body: { id: FILE, name: "Konzept", webViewLink: "https://docs.google.com/x" } }], { Plan: [app], Evaluate: [ev] })[0];
   assert.deepEqual([ok.ok, ok.ablage, ok.message], [true, "Belege", "Text angehängt."]);
   assert.match(run("Drive", "Format Write", [{ statusCode: 500 }], { Plan: [app], Evaluate: [ev] })[0].error, /nicht blind wiederholen/);
+});
+
+test("Docs schreiben: nur einfache Formatierung, keine Bilder oder Skripte; Grenze je Aufruf zufällig", () => {
+  const base = plan({ tool: "Google_Drive_Doc", action: "create", title: "Bericht", content: "x" });
+  const evil = '<h2 onclick="x()">Titel</h2><p>Text <img src="https://evil.example/?q=geheim"> <a href="https://ok.example/a" onmouseover="y()">Link</a> <a href="javascript:alert(1)">js</a></p>'
+    + '<script>alert(1)</script><style>p{background:url(https://evil.example/s)}</style><iframe src="https://evil.example"></iframe><p style="background:url(https://evil.example/b)">S</p><!-- k -->';
+  const r = run("Drive", "Build Upload", [{ html: evil }], { Plan: [base] })[0];
+  const body = r.raw.split("text/html; charset=UTF-8\r\n\r\n")[1];
+  assert.ok(!/evil\.example|<img|<script|<style|<iframe|onclick|onmouseover|javascript:|style=/i.test(body), body);
+  assert.match(body, /<h2>Titel<\/h2>/);
+  assert.match(body, /<a href="https:\/\/ok\.example\/a">Link<\/a>/);
+  assert.match(r.boundary, /^xforce[a-z0-9]+$/);
+  assert.ok(r.raw.startsWith("--" + r.boundary + "\r\n") && r.raw.endsWith("\r\n--" + r.boundary + "--\r\n"));
+  assert.notEqual(run("Drive", "Build Upload", [{ html: "<p>a</p>" }], { Plan: [base] })[0].boundary, r.boundary, "je Aufruf neu");
+  assert.match(node("Drive", "Google Create").parameters.rawContentType, /boundary=' \+ \$json\.boundary/);
+  assert.match(node("Drive", "Google Upload File").parameters.headerParameters.parameters[0].value, /\$json\.boundary/);
+  // Jede erlaubte Aktion hat eine Wirkung im Gate (Standardwirkung read nur für ungültige Aktionen).
+  for (const t of p.tools) assert.deepEqual(Object.keys(t.effect.map).sort(), [...new Set(t.params[0].description.split(/, | oder /))].sort(), t.name);
 });
 
 test("Lesen formatiert: Markdown gekürzt, Zeilen begrenzt", () => {
@@ -347,7 +365,8 @@ test("Smart Files: save legt ein Smart File unverändert in einer beschreibbaren
   const up = (await runAsync("Build File Upload", [{ json: { status: "ready", fileName: "Rechnung.pdf", mimeType: "application/pdf" }, binary: bin }], { Plan: [{ json: s1 }], Configuration: [{ json: cfg }], "Plan Fetch": [{ json: fetch }] }))[0];
   const body = up.binary.data.buffer.toString();
   assert.match(body, /"name":"Rechnung\.pdf","parents":\["FOLDER_BELEGE_0000000001"\]/);
-  assert.match(body, /Content-Type: application\/pdf\r\n\r\n%PDF-1\.4 x\r\n--xforce--/);
+  assert.match(body, new RegExp("Content-Type: application/pdf\r\n\r\n%PDF-1\\.4 x\r\n--" + up.json.boundary + "--"));
+  assert.equal(up.binary.data.mimeType, "multipart/related; boundary=" + up.json.boundary);
   assert.match(up.json.url, /uploadType=multipart/);
   assert.match((await runAsync("Build File Upload", [{ json: { error: { message: "Plugin Files: Datei nicht verfügbar." } } }], { Plan: [{ json: s1 }], Configuration: [{ json: cfg }], "Plan Fetch": [{ json: fetch }] }))[0].json.error, /nicht verfügbar \(Plugin Files: Datei nicht verfügbar\.\)/, "Ursache sichtbar");
   const done = run("Drive", "Format Write", [{ statusCode: 200, body: { id: FILE, name: "Rechnung.pdf" } }], { Plan: [s1], "Plan Fetch": [fetch] })[0];
