@@ -248,6 +248,42 @@
      "sha256": "3ea3abfb0c67f9255227b6b20a769683b753c838969d49b8d609f8a5199078c2"
     }
    ]
+  },
+  {
+   "id": "image",
+   "name": "Bildgenerator",
+   "version": "1.0.0",
+   "description": "Bilder nach euren Stilvorlagen und eurer CI generieren, auf Wunsch auf Basis eines Ausgangsbilds. Nutzt die Bildmodelle der Anbieter aus dem System Setup (kein eigener Zugang); Ergebnis als Smart File. Werkzeug Image Generate.",
+   "author": "AI-XForce",
+   "license": "Apache-2.0",
+   "tier": "official",
+   "pluginApi": 5,
+   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/image-1.0.0.xforce-plugin.json",
+   "sha256": "5765a76a306855c6a8bb53a585f369bef1370c1f84e5d174d6d0d914a7c5d8c3",
+   "access": {
+    "internet": [
+     "feste Ausgangsbilder von den in Stilvorlagen eingetragenen https-Adressen"
+    ],
+    "coreData": [
+     "Bildmodelle der im System Setup eingerichteten Anbieter (über Model Image, ohne eigenen Zugang)",
+     "Smart Files des Auftrags (Ausgangsbild holen, Ergebnis ablegen, über Plugin Files)",
+     "Geprüfter Laufkontext vom Autonomy Gate"
+    ],
+    "notes": [
+     "Jedes Bild verursacht Kosten beim Anbieter des gewählten Bildmodells.",
+     "Prompts und Bilder werden nicht in Läufen gespeichert."
+    ]
+   },
+   "requires": [
+    "WORKFLOW:Autonomy Gate",
+    "CREDENTIAL:Portal Header Auth",
+    "WORKFLOW:Plugin Files",
+    "WORKFLOW:Model Image"
+   ],
+   "tools": [
+    "Image_Generate"
+   ],
+   "previous": []
   }
  ]
 }
