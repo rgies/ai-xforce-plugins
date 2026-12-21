@@ -3,7 +3,7 @@ import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools'))
 import google_oauth as G
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '1.5.1'
+VERSION = '1.5.2'
 MAX_ABLAGEN = 10  # je KI-Mitarbeiter
 # Eigene Google-Verbindung des Plugins (OAuth, Einrichtung auf der Plugin-Seite); das System Setup bleibt anbieterneutral.
 SCOPE = 'https://www.googleapis.com/auth/drive'
@@ -34,8 +34,8 @@ def google(name, p, method='GET', body=None, text=False, file=False):
     opts = {'timeout': 30000, 'response': {'response': {'fullResponse': True, 'neverError': True, **({'responseFormat': 'text', 'outputPropertyName': 'body'} if text else {}), **({'responseFormat': 'file', 'outputPropertyName': 'data'} if file else {})}}}
     prm = {'method': method, 'url': '={{ $json.url }}', 'authentication': 'predefinedCredentialType', 'nodeCredentialType': 'googleOAuth2Api', 'options': opts}
     if body == 'json': prm.update({'sendBody': True, 'specifyBody': 'json', 'jsonBody': '={{ JSON.stringify($json.body) }}'})
-    if body == 'multipart': prm.update({'sendBody': True, 'contentType': 'raw', 'rawContentType': 'multipart/related; boundary=xforce', 'body': '={{ $json.raw }}'})
-    if body == 'binary': prm.update({'sendHeaders': True, 'headerParameters': {'parameters': [{'name': 'Content-Type', 'value': 'multipart/related; boundary=xforce'}]},
+    if body == 'multipart': prm.update({'sendBody': True, 'contentType': 'raw', 'rawContentType': '={{ \'multipart/related; boundary=\' + $json.boundary }}', 'body': '={{ $json.raw }}'})
+    if body == 'binary': prm.update({'sendHeaders': True, 'headerParameters': {'parameters': [{'name': 'Content-Type', 'value': '={{ \'multipart/related; boundary=\' + $json.boundary }}'}]},
                                      'sendBody': True, 'contentType': 'binaryData', 'inputDataFieldName': 'data'})
     return {'name': name, 'type': 'n8n-nodes-base.httpRequest', 'typeVersion': 4.4, 'position': p, 'onError': 'continueRegularOutput', 'credentials': GOOGLE, 'parameters': prm}
 def files_call(name, p):
@@ -280,7 +280,7 @@ if ((p.action === 'append' || p.action === 'overwrite') && !isDoc) return out('�
 if (['read_rows', 'append_rows', 'tabs'].includes(p.action) && !isSheet) return out('„' + c.name + '“ ist kein Google Sheet.');
 const id = encodeURIComponent(c.id);
 if (p.action === 'fetch') {
-  // Datei als Smart File bereitstellen (z. B. als E-Mail-Anhang). Google-Dateien werden exportiert, andere nur in Smart-Files-Formaten.
+  // Datei als Smart File bereitstellen (Download im Chat oder für Werkzeuge, die Smart Files annehmen). Google-Dateien werden exportiert, andere nur in Smart-Files-Formaten.
   const EXPORT = { '""" + DOC_MIME + r"""': { docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', pdf: 'application/pdf', '': 'docx' },
     '""" + SHEET_MIME + r"""': { xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pdf: 'application/pdf', '': 'xlsx' },
     'application/vnd.google-apps.presentation': { pdf: 'application/pdf', '': 'pdf' } };
@@ -341,7 +341,20 @@ return [{ json: { ok: true, file: e.file, format: 'markdown', ...cut(md) } }];
 build_upload = r"""
 // Neues Doc (create), Inhalt ersetzen (overwrite) oder anhängen (append): Google wandelt HTML beim Hochladen in ein Google Doc um.
 const p = $('Plan').first().json, h = $input.first().json;
-const add = String(h.html ?? '').trim();
+// Nur einfache Formatierung übernehmen: keine Bilder, Einbettungen, Skripte, Stile oder Ereignis-Attribute.
+// Google ruft Bildadressen beim Umwandeln ab; eine Adresse mit Daten darin wäre ein Abflusskanal ohne Freigabe.
+const KEEP = new Set(['p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'code', 'pre', 'blockquote', 'a', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'sup', 'sub']);
+const clean = x => String(x).replace(/<!--[\s\S]*?-->/g, '')
+  .replace(/<(script|style|iframe|object|embed|noscript|template|svg|math|textarea|select)\b[\s\S]*?<\/\1\s*>/gi, '')
+  .replace(/<\/?([A-Za-z][A-Za-z0-9-]*)\b([^>]*)>/g, (m, tag, attrs) => {
+    const t = tag.toLowerCase();
+    if (!KEEP.has(t)) return '';
+    if (m.startsWith('</')) return '</' + t + '>';
+    if (t !== 'a') return '<' + t + '>';
+    const h = attrs.match(/\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/i), url = (h ? h[1] ?? h[2] : '').trim();
+    return /^(https?:|mailto:)/i.test(url) ? '<a href="' + url.replace(/"/g, '&quot;') + '">' : '<a>';
+  });
+const add = clean(String(h.html ?? '')).trim();
 if (!add) return [{ json: { route: 'failed', ok: false, error: 'Der Inhalt ließ sich nicht umwandeln.' } }];
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 let html = '<html><head><meta charset="utf-8"></head><body>' + add + '</body></html>', meta;
@@ -354,11 +367,14 @@ if (p.action === 'create') {
     html = /<\/body>/i.test(existing) ? existing.replace(/<\/body>(?![\s\S]*<\/body>)/i, '<p><br></p>' + add + '</body>') : existing + '<p><br></p>' + add;
   }
 }
-const raw = '--xforce\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--xforce\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n' + html + '\r\n--xforce--\r\n';
+// Grenze je Aufruf zufällig und nicht im Inhalt (sonst wäre der Upload abgeschnitten).
+let boundary;
+do boundary = 'xforce' + Array.from({ length: 3 }, () => Math.random().toString(36).slice(2)).join(''); while (html.includes(boundary));
+const raw = '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + boundary + '\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n' + html + '\r\n--' + boundary + '--\r\n';
 const e = $('Evaluate').isExecuted ? $('Evaluate').first().json : null;
 const url = p.action === 'create' ? '""" + UPLOAD + r"""/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink'
   : '""" + UPLOAD + r"""/files/' + encodeURIComponent(e.file.id) + '?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink';
-return [{ json: { route: p.action === 'create' ? 'create' : 'update', raw, url } }];
+return [{ json: { route: p.action === 'create' ? 'create' : 'update', raw, boundary, url } }];
 """
 plan_store = r"""
 // Heruntergeladene Datei als Smart File ablegen: Dateiname aus dem Drive-Namen, Typ aus der Prüfung.
@@ -385,16 +401,19 @@ if (cause) return [{ json: { route: 'failed', ok: false, assetId: p.assetId, cau
 const buf = await this.helpers.getBinaryDataBuffer(0, 'data');
 const name = p.name || String(r.json.fileName || 'Datei');
 const meta = { name, parents: [t.folder], description: 'Abgelegt von AI-XForce (' + (p.agentName || 'KI-Mitarbeiter') + ')' };
-const body = Buffer.concat([Buffer.from('--xforce\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--xforce\r\nContent-Type: ' + r.json.mimeType + '\r\n\r\n'), buf, Buffer.from('\r\n--xforce--\r\n')]);
-const data = await this.helpers.prepareBinaryData(body, 'upload', 'multipart/related; boundary=xforce');
-return [{ json: { route: 'ok', ablage: t.ablage, url: '""" + UPLOAD + r"""/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink' }, binary: { data } }];
+const head = buf.toString('latin1');
+let boundary;
+do boundary = 'xforce' + Array.from({ length: 3 }, () => Math.random().toString(36).slice(2)).join(''); while (head.includes(boundary));
+const body = Buffer.concat([Buffer.from('--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + boundary + '\r\nContent-Type: ' + r.json.mimeType + '\r\n\r\n'), buf, Buffer.from('\r\n--' + boundary + '--\r\n')]);
+const data = await this.helpers.prepareBinaryData(body, 'upload', 'multipart/related; boundary=' + boundary);
+return [{ json: { route: 'ok', ablage: t.ablage, boundary, url: '""" + UPLOAD + r"""/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink' }, binary: { data } }];
 """
 format_file = r"""
-// Ergebnis von fetch: Referenz asset:UUID für Anhänge (z. B. Email_Reply) oder den Chat.
+// Ergebnis von fetch: Referenz asset:UUID für den Chat oder Werkzeuge, die Smart Files annehmen.
 const e = $('Evaluate').first().json, r = $input.first().json;
 if (r.error || r.status !== 'ready' || !r.assetId) return [{ json: { ok: false, file: e.file, cause: String(r.error?.message ?? r.error ?? 'Status ' + r.status).slice(0, 300), error: 'Die Datei ließ sich nicht als Smart File bereitstellen' + (/keine Smart Files/.test(String(r.error?.message ?? r.error ?? '')) ? ' (in diesem Lauf gibt es keine Smart Files, z. B. bei zeitgesteuerten Aufträgen).' : '.') } }];
 return [{ json: { ok: true, file: e.file, attachment: { reference: r.reference, fileName: r.fileName, mimeType: r.mimeType, sizeBytes: r.sizeBytes, expiresAt: r.expiresAt },
-  message: 'Als Smart File bereitgestellt (7 Tage). Referenz exakt weitergeben, z. B. als Anhang oder im Chat.' } }];
+  message: 'Als Smart File bereitgestellt (7 Tage). Referenz exakt weitergeben (im Chat wird die Datei zum Download angezeigt).' } }];
 """
 format_write = r"""
 const p = $('Plan').first().json, r = $input.first().json, b = r.body ?? {};
@@ -480,7 +499,7 @@ link(cc, 'HTML to Markdown', 'Format Read'); link(cc, 'Google Rows', 'Format Rea
 link(cc, 'Content to HTML', 'Build Upload'); link(cc, 'Build Upload', 'Route Upload'); link(cc, 'Route Upload', 'Google Create', 'Google Update', 'Result')
 link(cc, 'Google Create', 'Format Write'); link(cc, 'Google Update', 'Format Write'); link(cc, 'Google Append Rows', 'Format Write'); link(cc, 'Format Write', 'Result')
 core_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -560], 'parameters': {'width': 900, 'height': 460, 'content':
-  "## 📁 Google Drive\n**Funktion:** Ziel eines Werkzeugs des Plugins google-drive (`Google_Drive`: search, read; `Google_Drive_Doc`: create, append, overwrite; `Google_Drive_Sheet`: read_rows, append_rows). Aufruf nur über das Autonomy Gate. Das Werkzeug steht fest im Knoten *Configuration* (`tool`) und legt fest, welche Aktionen erlaubt sind. Alle drei Workflows haben dieselbe Logik; sie rufen einander nicht auf, weil die Plugins API alle Workflows gleichzeitig veröffentlicht.\n\n"
+  "## 📁 Google Drive\n**Funktion:** Ziel eines Werkzeugs des Plugins google-drive (`Google_Drive`: search, read, rename, move, folder_create, delete, fetch, save, read_outside, fetch_outside; `Google_Drive_Doc`: read, create, append, overwrite; `Google_Drive_Sheet`: tabs, read_rows, append_rows, create). Aufruf nur über das Autonomy Gate. Das Werkzeug steht fest im Knoten *Configuration* (`tool`) und legt fest, welche Aktionen erlaubt sind. Alle drei Workflows haben dieselbe Logik; sie rufen einander nicht auf, weil die Plugins API alle Workflows gleichzeitig veröffentlicht.\n\n"
   "**Außerhalb der Ablagen:** nur lesen, nur mit read_outside bzw. fetch_outside (gleiche Logik wie read/fetch). Diese Aktionen wertet das Autonomy Gate als Wirkung nach außen: auf Stufe 1–2 gesperrt, 3–4 mit Freigabe, 5 frei. read/fetch auf eine Datei außerhalb antworten mit diesem Hinweis. Suchen und Ändern nur in Ablagen.\n\n"
   "**Ablagen:** Ordner (auch geteilte Ablagen), dem aufrufenden KI-Mitarbeiter mit Namen und Recht zugeordnet (Tabelle *plugin google-drive · Links*, höchstens 10). Eine Datei gehört zu einer Ablage, wenn der Ordner über ihr liegt (Unterordner eingeschlossen); die Ordnerkette wird bei jedem Aufruf bei Google aufgelöst (höchstens maxDepth Ebenen). Suche: Name oder Inhalt im ganzen Konto, zurück gehen nur Treffer aus den Ablagen.\n\n"
   "**Zugang:** eigene Google-Verbindung *plugin google-drive · Google* (OAuth, eingerichtet auf der Plugin-Seite). Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien.\n\n"
@@ -643,6 +662,9 @@ tools = [
    'display': {'version': 1, 'action': 'mit einem Google Sheet arbeiten', 'fields': [{'label': 'Aktion', 'path': 'action'}, {'label': 'Tabelle', 'path': 'fileId'}, {'label': 'Titel', 'path': 'title'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Bereich', 'path': 'range'}, {'label': 'Zeilen', 'path': 'rows'}]}},
 ]
 
+# Jede Aktion braucht eine Wirkung im Gate; die Standardwirkung (read) gilt nur für ungültige Aktionen, die der Workflow ablehnt.
+for t in tools:
+    assert set(t['effect']['map']) == set(ACTIONS[t['name']]), ('Wirkung fehlt oder überzählig', t['name'])
 bundle = {'format': 1, 'id': 'google-drive', 'name': 'Google Drive', 'version': VERSION, 'pluginApi': 4,
   'description': 'Dateien in Google Drive suchen und lesen, Google Docs schreiben und Google Sheets ergänzen; Anmeldung bei Google direkt im Plugin (OAuth). Je KI-Mitarbeiter mehrere benannte Ablagen (Ordner) mit eigenem Recht.',
   'requires': ['WORKFLOW:Autonomy Gate', 'TABLE:Personnel', 'CREDENTIAL:Portal Header Auth', 'WORKFLOW:Plugin Files'] + G.REQUIRES,
