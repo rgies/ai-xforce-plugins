@@ -41,11 +41,11 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 2);
-  assert.equal(p.version, "1.1.0");
+  assert.equal(p.version, "1.2.0");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
   assert.deepEqual(p.tools.map((t) => [t.name, t.workflow]), [["Google_Drive", "Drive"], ["Google_Drive_Doc", "Doc"], ["Google_Drive_Sheet", "Sheet"]]);
-  assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read", rename: "internal", move: "internal", folder_create: "internal", delete: "internal" }, { create: "internal", append: "internal", overwrite: "internal" }, { read_rows: "read", append_rows: "internal" }]);
+  assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read", rename: "internal", move: "internal", folder_create: "internal", delete: "internal" }, { create: "internal", append: "internal", overwrite: "internal" }, { read_rows: "read", tabs: "read", append_rows: "internal", create: "internal" }]);
   for (const t of p.tools) {
     const w = wf(t.workflow);
     assert.equal(w.settings.callerIds, "{{WORKFLOW:Autonomy Gate}}");
@@ -257,4 +257,34 @@ test("Dateien verwalten: umbenennen, löschen (Papierkorb), verschieben, Ordner 
   const done = run("Drive", "Format Write", [{ statusCode: 200, body: { id: FILE, name: "x" } }], { Plan: [plan({ tool: "Google_Drive", action: "delete", fileId: FILE })], Evaluate: [del] })[0];
   assert.match(done.message, /Papierkorb.*30 Tage/);
   assert.equal(node("Drive", "Google Modify").parameters.method, "PATCH");
+});
+
+test("Sheets: anlegen (optional mit ersten Zeilen) und Tabellenblätter auflisten", () => {
+  const sc = plan({ tool: "Google_Drive_Sheet", action: "create", title: "Test Sheet", rows: '[["Datum","Betrag"]]' });
+  assert.deepEqual([sc.route, sc.ablage, sc.body], ["folder", "Belege", { name: "Test Sheet", mimeType: SHEET, parents: ["FOLDER_BELEGE_0000000001"] }]);
+  assert.deepEqual(sc.rows, [["Datum", "Betrag"]]);
+  assert.deepEqual(plan({ tool: "Google_Drive_Sheet", action: "create", title: "Leer" }).rows, [], "ohne Zeilen");
+  assert.match(plan({ tool: "Google_Drive_Sheet", action: "create", title: "x", rows: "keine Liste" }).error, /JSON-Array/);
+  assert.match(plan({ tool: "Google_Drive_Sheet", action: "create", title: "x", ablage: "Marketing" }).error, /nur lesen/);
+  assert.match(plan({ tool: "Google_Drive_Sheet", action: "create" }).error, /Titel/);
+  assert.equal(plan({ tool: "Google_Drive_Doc", action: "create", title: "Doc", content: "x" }).route, "create", "Doc-create unverändert");
+  // Ablauf: Anlegen, bei Zeilen danach anhängen (reine Werte).
+  assert.deepEqual(wf("Sheet").connections["Google Create File"].main[0][0].node, "Initial Rows?");
+  const init = run("Sheet", "Plan Initial Rows", [{ statusCode: 200, body: { id: FILE } }], { Plan: [sc] })[0];
+  assert.match(init.url, new RegExp(FILE + "/values/A1:append\\?valueInputOption=RAW"));
+  assert.deepEqual(init.body, { values: [["Datum", "Betrag"]] });
+  const created = { statusCode: 200, body: { id: FILE, name: "Test Sheet", webViewLink: "https://docs.google.com/s" } };
+  const ok = run("Sheet", "Format Write", [{ statusCode: 200, body: { updates: {} } }], { Plan: [sc], "Google Create File": [created] })[0];
+  assert.deepEqual([ok.ok, ok.id, ok.message], [true, FILE, "Google Sheet angelegt. Zeilen übernommen."]);
+  const noRows = { ...sc, rows: [] };
+  assert.equal(run("Sheet", "Format Write", [created], { Plan: [noRows], "Google Create File": [created] })[0].message, "Google Sheet angelegt.");
+  assert.match(run("Sheet", "Format Write", [{ statusCode: 500 }], { Plan: [sc], "Google Create File": [created] })[0].message, /nicht übernommen/);
+  assert.match(run("Sheet", "Format Write", [{ statusCode: 403 }], { Plan: [sc], "Google Create File": [{ statusCode: 403 }] })[0].error, /kein Anlegen/);
+  // Tabellenblätter
+  const sheet = [f("Belege 2026", SHEET, ["FOLDER_BELEGE_0000000001"], { id: FILE })];
+  const tabs = walk(plan({ tool: "Google_Drive_Sheet", action: "tabs", fileId: FILE }), sheet);
+  assert.equal(tabs.tabs, true); assert.match(tabs.url, /fields=sheets\.properties/);
+  const listed = run("Sheet", "Format Read", [{ statusCode: 200, body: { sheets: [{ properties: { title: "Juli", gridProperties: { rowCount: 100, columnCount: 8 } } }] } }], { Evaluate: [tabs], Configuration: [cfg] })[0];
+  assert.deepEqual(listed.tabs, [{ title: "Juli", rows: 100, columns: 8 }]);
+  assert.match(walk(plan({ tool: "Google_Drive_Sheet", action: "tabs", fileId: FILE }), [f("Doc", DOC, ["FOLDER_BELEGE_0000000001"], { id: FILE })]).error, /kein Google Sheet/);
 });
