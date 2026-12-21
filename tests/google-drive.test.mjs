@@ -41,7 +41,7 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 4);
-  assert.equal(p.version, "1.5.2");
+  assert.equal(p.version, "1.6.0");
   assert.ok(p.requires.includes("WORKFLOW:Plugin Files"), "Smart Files nur über den Kern");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
@@ -108,7 +108,7 @@ test("Lesen und Schreiben: Recht der Ablage, Dateityp passend zum Werkzeug", () 
   const read = walk(plan({ tool: "Google_Drive", action: "read", fileId: "https://docs.google.com/document/d/" + FILE + "/edit" }), doc(["FOLDER_MARKETING_00000001"]));
   assert.equal(read.route, "export"); assert.match(read.url, new RegExp(FILE + "/export\\?mimeType=text%2Fhtml"));
   assert.match(walk(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "Neu" }), doc(["FOLDER_MARKETING_00000001"])).error, /„Marketing“ darf ich nur lesen/);
-  assert.equal(walk(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "Neu" }), doc(["Y2026_00000000000000000001"])).route, "export", "anhängen liest erst den Bestand");
+  assert.equal(walk(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "Neu" }), doc(["Y2026_00000000000000000001"])).route, "docappend", "anhängen über die Docs-API");
   assert.equal(walk(plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" }), doc(["FOLDER_BELEGE_0000000001"])).route, "write");
   assert.match(walk(plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" }), doc(["PRIVAT_0000000000000000001"])).error, /in keiner meiner Ablagen/);
   // Außerhalb der Ablagen: read/fetch verweisen auf read_outside/fetch_outside (Wirkung extern, Freigabe je nach Stufe).
@@ -149,7 +149,7 @@ test("Eingaben: Datei-ID aus Link, Grenzen für Inhalt und Zeilen, Ablage beim A
   assert.match(plan({ tool: "Google_Drive_Doc", action: "create", content: "y" }).error, /Titel/);
 });
 
-test("Docs schreiben: Google wandelt HTML um; anhängen behält den Bestand, neues Doc in der Ablage", () => {
+test("Docs schreiben: create und overwrite über HTML, neues Doc in der Ablage", () => {
   const base = plan({ tool: "Google_Drive_Doc", action: "create", title: "Bericht", content: "# Hallo" });
   const created = run("Drive", "Build Upload", [{ html: "<h1>Hallo</h1>" }], { Plan: [base] })[0];
   assert.equal(created.route, "create");
@@ -159,13 +159,12 @@ test("Docs schreiben: Google wandelt HTML um; anhängen behält den Bestand, neu
   assert.match(meta.description, /AI-XForce \(Katrin\)/);
   const app = plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "Neu" });
   const ev = { route: "export", file: { id: FILE, name: "Konzept", ablage: "Belege" } };
-  const appended = run("Drive", "Build Upload", [{ html: "<p>Neu</p>" }], { Plan: [app], Evaluate: [ev], "Clean Export": [{ existing: "<html><body><p>Alt</p></body></html>" }] })[0];
-  assert.equal(appended.route, "update"); assert.match(appended.url, new RegExp("files/" + FILE + "\\?uploadType=multipart"));
-  assert.match(appended.raw, /<p>Alt<\/p><p><br><\/p><p>Neu<\/p><\/body>/);
   const over = run("Drive", "Build Upload", [{ html: "<p>Neu</p>" }], { Plan: [plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" })], Evaluate: [ev] })[0];
   assert.ok(!over.raw.includes("Alt"));
-  const ok = run("Drive", "Format Write", [{ statusCode: 200, body: { id: FILE, name: "Konzept", webViewLink: "https://docs.google.com/x" } }], { Plan: [app], Evaluate: [ev] })[0];
-  assert.deepEqual([ok.ok, ok.ablage, ok.message], [true, "Belege", "Text angehängt."]);
+  const ok = run("Drive", "Format Write", [{ statusCode: 200, body: { documentId: FILE, replies: [] } }], { Plan: [app], Evaluate: [{ ...ev, file: { ...ev.file, link: "https://docs.google.com/x" } }] })[0];
+  assert.deepEqual([ok.ok, ok.ablage, ok.link], [true, "Belege", "https://docs.google.com/x"]);
+  assert.match(ok.message, /Kommentare und Formatierung bleiben/);
+  assert.match(run("Drive", "Format Write", [{ statusCode: 400, body: { error: { message: "The required revision ID 'x' does not match the latest revision." } } }], { Plan: [app], Evaluate: [ev] })[0].error, /gerade von jemand anderem geändert/);
   assert.match(run("Drive", "Format Write", [{ statusCode: 500 }], { Plan: [app], Evaluate: [ev] })[0].error, /nicht blind wiederholen/);
 });
 
@@ -372,4 +371,37 @@ test("Smart Files: save legt ein Smart File unverändert in einer beschreibbaren
   const done = run("Drive", "Format Write", [{ statusCode: 200, body: { id: FILE, name: "Rechnung.pdf" } }], { Plan: [s1], "Plan Fetch": [fetch] })[0];
   assert.deepEqual([done.ablage, done.message], ["Belege", "In Google Drive gespeichert."]);
   assert.equal(node("Drive", "Google Upload File").parameters.contentType, "binaryData");
+});
+
+test("Docs anhängen: Docs-API am Ende, Struktur aus Markdown, Revision geschützt", () => {
+  const app = plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "## Neu\n\nText mit **fett**, *kursiv*, `code` und [Link](https://ok.example) und [böse](javascript:x) ![Bild](https://evil.example/q)\nzweite Zeile\n\n- eins\n- zwei\n\n1. a\n2. b\n\n> Zitat\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```\nx = 1\n```" });
+  const ev = walk(app, [f("Konzept", DOC, ["FOLDER_BELEGE_0000000001"], { id: FILE })]);
+  assert.equal(ev.route, "docappend");
+  assert.match(ev.url, new RegExp("docs\\.googleapis\\.com/v1/documents/" + FILE + "\\?fields="));
+  const get = { statusCode: 200, body: { revisionId: "REV1", body: { content: [{ endIndex: 1 }, { endIndex: 120 }] } } };
+  const r = run("Drive", "Plan Doc Append", [get], { Plan: [app], Evaluate: [ev] })[0];
+  assert.equal(r.route, "ok");
+  assert.match(r.url, new RegExp("documents/" + FILE + ":batchUpdate$"));
+  assert.deepEqual(r.body.writeControl, { requiredRevisionId: "REV1" });
+  const q = r.body.requests, ins = q[0].insertText;
+  assert.equal(ins.location.index, 119, "vor dem letzten Zeilenumbruch");
+  const lines = ins.text.split("\n");
+  assert.deepEqual(lines.slice(0, 3), ["", "", "Neu"], "Umbruch beendet den Bestand, dann Leerabsatz, dann Überschrift");
+  assert.ok(lines.includes("Text mit fett, kursiv, code und Link und böse Bild zweite Zeile"));
+  assert.ok(lines.includes("A | B") && lines.includes("1 | 2") && lines.includes("x = 1"));
+  const styles = q.filter(x => x.updateParagraphStyle).map(x => x.updateParagraphStyle.paragraphStyle.namedStyleType);
+  assert.ok(styles.includes("HEADING_2"));
+  const bullets = q.filter(x => x.createParagraphBullets).map(x => x.createParagraphBullets.bulletPreset);
+  assert.deepEqual(bullets, ["BULLET_DISC_CIRCLE_SQUARE", "NUMBERED_DECIMAL_ALPHA_ROMAN"]);
+  const links = q.filter(x => x.updateTextStyle?.textStyle.link).map(x => x.updateTextStyle.textStyle.link.url);
+  assert.deepEqual(links, ["https://ok.example"], "nur http(s)/mailto, keine Bildadressen");
+  assert.ok(q.some(x => x.updateTextStyle?.textStyle.bold) && q.some(x => x.updateTextStyle?.textStyle.italic) && q.some(x => x.updateTextStyle?.textStyle.weightedFontFamily));
+  // Bereiche bleiben im eingefügten Text.
+  const lo = ins.location.index, hi = lo + ins.text.length;
+  for (const x of q.slice(1)) { const rg = Object.values(x)[0].range; assert.ok(rg.startIndex >= lo && rg.endIndex <= hi + 1 && rg.endIndex > rg.startIndex, JSON.stringify(x)); }
+  // Fehler: Docs API aus, Doc nicht lesbar, leerer Inhalt.
+  assert.match(run("Drive", "Plan Doc Append", [{ statusCode: 403, body: { error: { message: "Google Docs API has not been used in project 1 before or it is disabled." } } }], { Plan: [app], Evaluate: [ev] })[0].error, /Docs API.*aktivieren/);
+  assert.match(run("Drive", "Plan Doc Append", [{ statusCode: 404, body: {} }], { Plan: [app], Evaluate: [ev] })[0].error, /HTTP 404/);
+  assert.match(run("Drive", "Plan Doc Append", [get], { Plan: [{ ...app, content: "\n\n---\n" }], Evaluate: [ev] })[0].error, /leer/);
+  assert.ok(p.access.internet.includes("docs.googleapis.com"));
 });

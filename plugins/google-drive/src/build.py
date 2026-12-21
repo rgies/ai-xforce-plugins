@@ -3,7 +3,7 @@ import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools'))
 import google_oauth as G
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '1.5.2'
+VERSION = '1.6.0'
 MAX_ABLAGEN = 10  # je KI-Mitarbeiter
 # Eigene Google-Verbindung des Plugins (OAuth, Einrichtung auf der Plugin-Seite); das System Setup bleibt anbieterneutral.
 SCOPE = 'https://www.googleapis.com/auth/drive'
@@ -13,6 +13,7 @@ PORTAL = {'httpHeaderAuth': {'id': '{{CREDENTIAL:Portal Header Auth}}', 'name': 
 DRIVE = 'https://www.googleapis.com/drive/v3'
 UPLOAD = 'https://www.googleapis.com/upload/drive/v3'
 SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets'
+DOCS = 'https://docs.googleapis.com/v1/documents'
 # Welche Aktionen zu welchem Werkzeug gehören: das Werkzeug ist in der Personalakte einzeln freigegeben, sein Workflow führt nur dessen Aktionen aus.
 ACTIONS = {'Google_Drive': ['search', 'read', 'rename', 'move', 'folder_create', 'delete', 'fetch', 'save', 'read_outside', 'fetch_outside'], 'Google_Drive_Doc': ['read', 'create', 'append', 'overwrite'], 'Google_Drive_Sheet': ['read_rows', 'append_rows', 'create', 'tabs']}
 INPUTS = ['action', 'ablage', 'query', 'fileId', 'title', 'content', 'range', 'rows', 'name', 'folderId', 'assetId', 'format']
@@ -298,7 +299,9 @@ if (p.action === 'fetch') {
   return [{ json: { route: 'download', file, ext: RAW[c.mimeType], mimeType: c.mimeType, url: '""" + DRIVE + r"""/files/' + id + '?alt=media&supportsAllDrives=true' } }];
 }
 const range = p.range || (p.action === 'append_rows' ? 'A1' : 'A1:Z' + cfg.maxRows);
-if (p.action === 'read' && isDoc || p.action === 'append') return [{ json: { route: 'export', file, url: '""" + DRIVE + r"""/files/' + id + '/export?mimeType=text%2Fhtml' } }];
+if (p.action === 'read' && isDoc) return [{ json: { route: 'export', file, url: '""" + DRIVE + r"""/files/' + id + '/export?mimeType=text%2Fhtml' } }];
+// Anhängen über die Docs-API (Einfügen am Ende): Bestand, Kommentare und Formatierung bleiben; Revision schützt vor gleichzeitigen Änderungen.
+if (p.action === 'append') return [{ json: { route: 'docappend', file, url: '""" + DOCS + r"""/' + id + '?fields=' + encodeURIComponent('revisionId,body(content(endIndex))') } }];
 if (p.action === 'overwrite') return [{ json: { route: 'write', file } }];
 // Tabellenblätter eines Sheets (Name, Zeilen, Spalten), damit read_rows/append_rows das richtige Blatt treffen.
 if (p.action === 'tabs') return [{ json: { route: 'rows', tabs: true, file, url: '""" + SHEETS + r"""/' + id + '?fields=' + encodeURIComponent('sheets.properties(title,index,gridProperties(rowCount,columnCount))') } }];
@@ -339,7 +342,7 @@ const md = String(r.markdown ?? '').replace(/\n{3,}/g, '\n\n').trim();
 return [{ json: { ok: true, file: e.file, format: 'markdown', ...cut(md) } }];
 """
 build_upload = r"""
-// Neues Doc (create), Inhalt ersetzen (overwrite) oder anhängen (append): Google wandelt HTML beim Hochladen in ein Google Doc um.
+// Neues Doc (create) oder Inhalt ersetzen (overwrite): Google wandelt HTML beim Hochladen in ein Google Doc um. Anhängen läuft über die Docs-API (Plan Doc Append).
 const p = $('Plan').first().json, h = $input.first().json;
 // Nur einfache Formatierung übernehmen: keine Bilder, Einbettungen, Skripte, Stile oder Ereignis-Attribute.
 // Google ruft Bildadressen beim Umwandeln ab; eine Adresse mit Daten darin wäre ein Abflusskanal ohne Freigabe.
@@ -362,10 +365,6 @@ if (p.action === 'create') {
   meta = { name: p.title, mimeType: '""" + DOC_MIME + r"""', parents: [p.folderId], description: 'Angelegt von AI-XForce (' + (p.agentName || 'KI-Mitarbeiter') + ')' };
 } else {
   meta = { mimeType: '""" + DOC_MIME + r"""' };
-  if (p.action === 'append') {
-    const existing = String($('Clean Export').first().json.existing ?? '');
-    html = /<\/body>/i.test(existing) ? existing.replace(/<\/body>(?![\s\S]*<\/body>)/i, '<p><br></p>' + add + '</body>') : existing + '<p><br></p>' + add;
-  }
 }
 // Grenze je Aufruf zufällig und nicht im Inhalt (sonst wäre der Upload abgeschnitten).
 let boundary;
@@ -415,6 +414,81 @@ if (r.error || r.status !== 'ready' || !r.assetId) return [{ json: { ok: false, 
 return [{ json: { ok: true, file: e.file, attachment: { reference: r.reference, fileName: r.fileName, mimeType: r.mimeType, sizeBytes: r.sizeBytes, expiresAt: r.expiresAt },
   message: 'Als Smart File bereitgestellt (7 Tage). Referenz exakt weitergeben (im Chat wird die Datei zum Download angezeigt).' } }];
 """
+plan_doc_append = r"""
+// Markdown als Absätze ans Ende des Docs einfügen (Docs-API batchUpdate): Überschriften, Listen, Zitate, Code, fett, kursiv, Links.
+// Tabellen kommen als Textzeilen (Zellen mit „ | “); Bilder nur als Alternativtext. Indizes zählen in UTF-16 wie JavaScript-Strings.
+const p = $('Plan').first().json, e = $('Evaluate').first().json, r = $input.first().json, b = r.body ?? {};
+const fail = error => [{ json: { route: 'failed', ok: false, error } }];
+const msg = String(b.error?.message ?? '') + JSON.stringify(b.error?.details ?? '');
+if (r.statusCode === 403 && /has not been used|is disabled|SERVICE_DISABLED/i.test(msg)) return fail('Die Google Docs API ist im Google-Cloud-Projekt nicht aktiviert (Plugin-Seite, Schritt 1: Docs API aktivieren).');
+if (r.statusCode !== 200 || typeof b.revisionId !== 'string') return fail('Das Google Doc „' + e.file.name + '“ ließ sich nicht öffnen (HTTP ' + (r.statusCode ?? '?') + ').');
+const content = Array.isArray(b.body?.content) ? b.body.content : [];
+const end = Number(content[content.length - 1]?.endIndex);
+if (!Number.isSafeInteger(end) || end < 2) return fail('Das Ende des Google Docs „' + e.file.name + '“ ließ sich nicht bestimmen.');
+const plain = t => String(t).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/\t/g, ' ');
+const okUrl = u => /^(https?:|mailto:)/i.test(u);
+function inline(src) {
+  let text = '', last = 0, m;
+  const runs = [];
+  const re = /(!?)\[([^\]]*)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|__([^_]+)__|`([^`]+)`|\*([^*\s][^*]*)\*|\b_([^_]+)_\b/g;
+  while ((m = re.exec(src))) {
+    text += src.slice(last, m.index);
+    const st = text.length;
+    if (m[2] !== undefined) { text += m[2]; if (!m[1] && okUrl(m[3])) runs.push({ s: st, e: text.length, link: m[3] }); }
+    else if (m[4] !== undefined || m[5] !== undefined) { text += m[4] ?? m[5]; runs.push({ s: st, e: text.length, bold: true }); }
+    else if (m[6] !== undefined) { text += m[6]; runs.push({ s: st, e: text.length, code: true }); }
+    else { text += m[7] ?? m[8]; runs.push({ s: st, e: text.length, italic: true }); }
+    last = re.lastIndex;
+  }
+  return { text: text + src.slice(last), runs };
+}
+// Erster neuer Absatz leer: Abstand zum Bestand.
+const paras = [{ text: '', runs: [], style: 'NORMAL_TEXT' }];
+let code = false, buf = null;
+const flush = () => { if (buf !== null) { paras.push({ ...inline(buf), style: 'NORMAL_TEXT' }); buf = null; } };
+for (const raw of plain(p.content).split(/\r?\n/)) {
+  const line = raw.replace(/\s+$/, '');
+  if (/^\s*```/.test(line)) { flush(); code = !code; continue; }
+  if (code) { paras.push({ text: line, runs: line ? [{ s: 0, e: line.length, code: true }] : [], style: 'NORMAL_TEXT' }); continue; }
+  if (!line.trim() || /^\s*([-*_])(\s*\1){2,}\s*$/.test(line) || /^\s*\|?\s*:?-{3,}/.test(line)) { flush(); continue; }
+  let m;
+  if ((m = line.match(/^\s*(#{1,6})\s+(.*)$/))) { flush(); paras.push({ ...inline(m[2]), style: 'HEADING_' + m[1].length }); continue; }
+  if ((m = line.match(/^\s*[-*+]\s+(.*)$/))) { flush(); paras.push({ ...inline(m[1]), style: 'NORMAL_TEXT', bullet: 'BULLET_DISC_CIRCLE_SQUARE' }); continue; }
+  if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { flush(); paras.push({ ...inline(m[1]), style: 'NORMAL_TEXT', bullet: 'NUMBERED_DECIMAL_ALPHA_ROMAN' }); continue; }
+  if ((m = line.match(/^\s*>\s?(.*)$/))) { flush(); paras.push({ ...inline(m[1]), style: 'NORMAL_TEXT', quote: true }); continue; }
+  if (/^\s*\|.*\|\s*$/.test(line)) { flush(); paras.push({ ...inline(line.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim()).join(' | ')), style: 'NORMAL_TEXT' }); continue; }
+  buf = buf === null ? line.trim() : buf + ' ' + line.trim();
+}
+flush();
+while (paras.length > 1 && !paras[paras.length - 1].text) paras.pop();
+if (!paras.some(x => x.text.trim())) return fail('Der Inhalt ist leer.');
+// Einfügen vor dem letzten Zeilenumbruch des Docs: „\n“ beendet den bisherigen letzten Absatz, danach folgen die neuen Absätze.
+const at = end - 1, text = '\n' + paras.map(x => x.text).join('\n');
+const req = [{ insertText: { location: { index: at }, text } }];
+// Neue Absätze erben sonst Stil, Liste und Zeichenformat der Einfügestelle.
+req.push({ updateTextStyle: { range: { startIndex: at + 1, endIndex: at + text.length }, textStyle: {}, fields: 'bold,italic,underline,strikethrough,link,weightedFontFamily,backgroundColor,foregroundColor,fontSize,baselineOffset,smallCaps' } });
+req.push({ deleteParagraphBullets: { range: { startIndex: at + 1, endIndex: at + text.length } } });
+let pos = at + 1;
+const placed = paras.map(x => { const s0 = pos; pos += x.text.length + 1; return { ...x, s0 }; });
+for (const x of placed) req.push({ updateParagraphStyle: { range: { startIndex: x.s0, endIndex: x.s0 + x.text.length + 1 },
+  paragraphStyle: { namedStyleType: x.style, indentStart: { magnitude: x.quote ? 36 : 0, unit: 'PT' }, indentFirstLine: { magnitude: x.quote ? 36 : 0, unit: 'PT' } }, fields: 'namedStyleType,indentStart,indentFirstLine' } });
+for (let i = 0; i < placed.length;) {
+  const kind = placed[i].bullet;
+  let j = i;
+  while (j + 1 < placed.length && placed[j + 1].bullet === kind) j++;
+  if (kind) req.push({ createParagraphBullets: { range: { startIndex: placed[i].s0, endIndex: placed[j].s0 + placed[j].text.length }, bulletPreset: kind } });
+  i = j + 1;
+}
+for (const x of placed) for (const u of x.runs) {
+  if (u.e <= u.s) continue;
+  const range = { startIndex: x.s0 + u.s, endIndex: x.s0 + u.e };
+  if (u.link) req.push({ updateTextStyle: { range, textStyle: { link: { url: u.link } }, fields: 'link' } });
+  if (u.bold) req.push({ updateTextStyle: { range, textStyle: { bold: true }, fields: 'bold' } });
+  if (u.italic) req.push({ updateTextStyle: { range, textStyle: { italic: true }, fields: 'italic' } });
+  if (u.code) req.push({ updateTextStyle: { range, textStyle: { weightedFontFamily: { fontFamily: 'Courier New' } }, fields: 'weightedFontFamily' } });
+}
+return [{ json: { route: 'ok', url: '""" + DOCS + r"""/' + encodeURIComponent(e.file.id) + ':batchUpdate', body: { requests: req, writeControl: { requiredRevisionId: b.revisionId } } } }];
+"""
 format_write = r"""
 const p = $('Plan').first().json, r = $input.first().json, b = r.body ?? {};
 if (p.action === 'create' && p.tool === 'Google_Drive_Sheet') {
@@ -427,7 +501,13 @@ if (p.action === 'create' && p.tool === 'Google_Drive_Sheet') {
 }
 const ablage = p.action === 'save' ? $('Plan Fetch').first().json.ablage : $('Evaluate').isExecuted ? $('Evaluate').first().json.file?.ablage ?? p.ablage : p.ablage;
 if (r.statusCode === 403) return [{ json: { ok: false, error: 'Google erlaubt dem verbundenen Konto hier kein Schreiben (Ablage „' + ablage + '“).' } }];
+if (p.action === 'append' && r.statusCode === 400 && /revision/i.test(String(b.error?.message ?? ''))) return [{ json: { ok: false, error: 'Das Google Doc wurde gerade von jemand anderem geändert. Bitte erneut lesen und dann anhängen.' } }];
 if (r.statusCode !== 200) return [{ json: { ok: false, error: 'Google Drive hat nicht bestätigt (HTTP ' + (r.statusCode ?? '?') + '). Bitte Stand prüfen und nicht blind wiederholen.' } }];
+if (p.action === 'append') {
+  // Docs-API: Antwort ohne Name und Link; die kommen aus der Prüfung.
+  const f = $('Evaluate').first().json.file;
+  return [{ json: { ok: true, id: f.id, name: f.name, link: f.link, ablage, message: 'Text angehängt; Bestand, Kommentare und Formatierung bleiben.' } }];
+}
 if (p.action === 'append_rows') return [{ json: { ok: true, ablage, updatedRange: b.updates?.updatedRange ?? null, rows: b.updates?.updatedRows ?? null, message: 'Zeilen angehängt.' } }];
 const msg = { save: 'In Google Drive gespeichert.', create: 'Google Doc angelegt.', append: 'Text angehängt.', overwrite: 'Inhalt ersetzt; der vorige Stand bleibt im Versionsverlauf.', rename: 'Umbenannt.', move: 'Verschoben.',
   delete: 'In den Papierkorb verschoben; dort 30 Tage wiederherstellbar.', folder_create: 'Ordner angelegt.' }[p.action];
@@ -453,7 +533,7 @@ core_nodes.append(iff('Resolved?', '={{ $json.done === true }}', [1980, -300]))
 core_nodes.append(google('Google Parent', [2200, -200]))
 core_nodes.append(code('Merge Parents', merge, [2420, -200]))
 core_nodes.append(code('Evaluate', evaluate, [2200, -500]))
-core_nodes.append(switch('Route File', ['done', 'export', 'write', 'rows', 'append', 'media', 'modify', 'folder', 'download', 'store'], [2420, -500]))
+core_nodes.append(switch('Route File', ['done', 'export', 'write', 'rows', 'append', 'media', 'modify', 'folder', 'download', 'store', 'docappend'], [2420, -500]))
 core_nodes.append(google('Google Modify', [2640, -200], method='PATCH', body='json'))
 core_nodes.append(google('Google Create File', [2640, -100], method='POST', body='json'))
 core_nodes.append(iff('Initial Rows?', "={{ $('Plan').first().json.tool === 'Google_Drive_Sheet' && ($('Plan').first().json.rows ?? []).length > 0 && $json.statusCode === 200 }}", [2860, -100]))
@@ -461,7 +541,6 @@ core_nodes.append(code('Plan Initial Rows', "const p = $('Plan').first().json, r
 core_nodes.append(google('Google Export', [2640, -800], text=True))
 core_nodes.append(code('Clean Export', clean_html, [2860, -800]))
 core_nodes.append(iff('Export OK?', "={{ $json.route === 'ok' }}", [3080, -800]))
-core_nodes.append(iff('Append?', "={{ $('Plan').first().json.action === 'append' }}", [3300, -800]))
 core_nodes.append({'name': 'HTML to Markdown', 'type': 'n8n-nodes-base.markdown', 'typeVersion': 1, 'position': [3520, -900], 'parameters': {'html': '={{ $json.html }}', 'destinationKey': 'markdown', 'options': {}}})
 core_nodes.append({'name': 'Content to HTML', 'type': 'n8n-nodes-base.markdown', 'typeVersion': 1, 'position': [3520, -600],
     'parameters': {'mode': 'markdownToHtml', 'markdown': "={{ $('Plan').first().json.content }}", 'destinationKey': 'html', 'options': {'simplifiedAutoLink': True, 'strikethrough': True, 'tables': True}}})
@@ -475,6 +554,10 @@ core_nodes.append(google('Google Append Rows', [2640, -600], method='POST', body
 core_nodes.append(code('Format Read', format_read, [3740, -900]))
 core_nodes.append(code('Format Write', format_write, [4400, -600]))
 core_nodes.append(google('Google Download', [2640, 100], file=True))
+core_nodes.append(google('Google Doc Get', [2640, 500]))
+core_nodes.append(code('Plan Doc Append', plan_doc_append, [2860, 500]))
+core_nodes.append(iff('Doc Append OK?', "={{ $json.route === 'ok' }}", [3080, 500]))
+core_nodes.append(google('Google Doc Batch', [3300, 500], method='POST', body='json'))
 core_nodes.append(code('Plan Store', plan_store, [2860, 100]))
 core_nodes.append(iff('Download OK?', "={{ $json.route === 'ok' }}", [3080, 100]))
 core_nodes.append(files_call('Store Smart File', [3300, 100]))
@@ -490,11 +573,12 @@ link(cc, 'Route Plan', 'Result', 'Google Find', 'Content to HTML', 'Google Creat
 link(cc, 'Google Find', 'Collect'); link(cc, 'Collect', 'Walk?'); link(cc, 'Walk?', 'Next Parents', 'Result')
 link(cc, 'Next Parents', 'Resolved?'); link(cc, 'Resolved?', 'Evaluate', 'Google Parent'); link(cc, 'Google Parent', 'Merge Parents'); link(cc, 'Merge Parents', 'Next Parents')
 link(cc, 'Evaluate', 'Route File')
-link(cc, 'Route File', 'Result', 'Google Export', 'Content to HTML', 'Google Rows', 'Google Append Rows', 'Google Media', 'Google Modify', 'Google Create File', 'Google Download', 'Plan Fetch')
+link(cc, 'Route File', 'Result', 'Google Export', 'Content to HTML', 'Google Rows', 'Google Append Rows', 'Google Media', 'Google Modify', 'Google Create File', 'Google Download', 'Plan Fetch', 'Google Doc Get')
+link(cc, 'Google Doc Get', 'Plan Doc Append'); link(cc, 'Plan Doc Append', 'Doc Append OK?'); link(cc, 'Doc Append OK?', 'Google Doc Batch', 'Result'); link(cc, 'Google Doc Batch', 'Format Write')
 link(cc, 'Google Download', 'Plan Store'); link(cc, 'Plan Store', 'Download OK?'); link(cc, 'Download OK?', 'Store Smart File', 'Result'); link(cc, 'Store Smart File', 'Format File'); link(cc, 'Format File', 'Result')
 link(cc, 'Plan Fetch', 'Fetch Smart File'); link(cc, 'Fetch Smart File', 'Build File Upload'); link(cc, 'Build File Upload', 'Upload Ready?'); link(cc, 'Upload Ready?', 'Google Upload File', 'Result'); link(cc, 'Google Upload File', 'Format Write')
 link(cc, 'Google Modify', 'Format Write'); link(cc, 'Google Create File', 'Initial Rows?'); link(cc, 'Initial Rows?', 'Plan Initial Rows', 'Format Write'); link(cc, 'Plan Initial Rows', 'Google Append Rows')
-link(cc, 'Google Export', 'Clean Export'); link(cc, 'Clean Export', 'Export OK?'); link(cc, 'Export OK?', 'Append?', 'Result'); link(cc, 'Append?', 'Content to HTML', 'HTML to Markdown')
+link(cc, 'Google Export', 'Clean Export'); link(cc, 'Clean Export', 'Export OK?'); link(cc, 'Export OK?', 'HTML to Markdown', 'Result')
 link(cc, 'HTML to Markdown', 'Format Read'); link(cc, 'Google Rows', 'Format Read'); link(cc, 'Google Media', 'Format Read'); link(cc, 'Format Read', 'Result')
 link(cc, 'Content to HTML', 'Build Upload'); link(cc, 'Build Upload', 'Route Upload'); link(cc, 'Route Upload', 'Google Create', 'Google Update', 'Result')
 link(cc, 'Google Create', 'Format Write'); link(cc, 'Google Update', 'Format Write'); link(cc, 'Google Append Rows', 'Format Write'); link(cc, 'Format Write', 'Result')
@@ -505,7 +589,7 @@ core_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote',
   "**Zugang:** eigene Google-Verbindung *plugin google-drive · Google* (OAuth, eingerichtet auf der Plugin-Seite). Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien.\n\n"
   "**Smart Files (Plugin-Vertrag 4):** fetch stellt eine Drive-Datei als Smart File bereit (Google Docs als DOCX oder PDF, Sheets als XLSX oder PDF, Slides als PDF; sonst PDF, Bilder, Text, CSV, Word, Excel bis maxFileBytes), z. B. als E-Mail-Anhang. save legt ein Smart File (asset:UUID, etwa einen Chat-Anhang oder ein Ergebnis von Office_File_Create) unverändert in einer beschreibbaren Ablage ab. Beides über den Kern-Workflow *Plugin Files*, der Owner und Scope aus dem Laufkontext prüft; ohne Smart Files im Lauf (z. B. zeitgesteuerte Aufträge) wird abgelehnt.\n\n"
   "**Dateien:** umbenennen, verschieben (nur zwischen beschreibbaren Ablagen), Ordner anlegen und löschen nur in den Papierkorb (30 Tage wiederherstellbar); eine Ablage selbst bleibt unangetastet.\n\n"
-  "**Schreiben:** Google Docs aus Markdown (Google wandelt HTML beim Hochladen um), anhängen und ersetzen nur in Ablagen mit Recht *Lesen und Schreiben*; ersetzen lässt den vorigen Stand im Versionsverlauf. Sheets: Zeilen anhängen als reine Werte (RAW, keine Formeln: Schutz vor eingeschleusten Formeln wie IMPORTXML). Kein endgültiges Löschen und kein Teilen.\n\n"
+  "**Schreiben:** Google Docs aus Markdown (Google wandelt HTML beim Hochladen um), anhängen und ersetzen nur in Ablagen mit Recht *Lesen und Schreiben*. Anhängen über die Docs-API am Ende (Bestand, Kommentare und Formatierung bleiben; Revision verhindert das Überschreiben gleichzeitiger Änderungen; Tabellen als Textzeilen). Ersetzen lädt neu hoch, der vorige Stand bleibt im Versionsverlauf. Sheets: Zeilen anhängen als reine Werte (RAW, keine Formeln: Schutz vor eingeschleusten Formeln wie IMPORTXML). Kein endgültiges Löschen und kein Teilen.\n\n"
   "**Konfiguration:** Treffer, Lese- und Schreibgrenzen, Zeilen, Ebenen und Abrufe je Ebene im Knoten *Configuration*."}})
 def tool_workflow(tool, title, desc):
     # Eigenständiger Workflow je Werkzeug aus der gemeinsamen Vorlage; nur das Werkzeug in Configuration unterscheidet sie.
@@ -576,7 +660,7 @@ const ready = about.statusCode === 200;
 const account = String(about.body?.user?.emailAddress ?? '').slice(0, 200);
 const tone = l => l.access === 'none' || !l.access ? 'error' : l.allow === 'write' && l.access !== 'write' ? 'warn' : 'ok';
 const DOC = 'https://github.com/rgies/ai-xforce-plugins/blob/main/plugins/google-drive/README.md';
-""" + G.sections_js('google-drive', 'die Google Drive API und die Google Sheets API') + r"""
+""" + G.sections_js('google-drive', 'die Google Drive API, die Google Docs API und die Google Sheets API') + r"""
 const problem = !about.statusCode ? '' : about.statusCode === 401 || about.statusCode === 400 ? 'Anmeldung abgelaufen oder widerrufen: neu verbinden (Schritt 2).' : 'Google antwortet mit HTTP ' + about.statusCode + '.';
 const sections = [
   ...googleSections(ready, account, problem),
@@ -668,7 +752,7 @@ for t in tools:
 bundle = {'format': 1, 'id': 'google-drive', 'name': 'Google Drive', 'version': VERSION, 'pluginApi': 4,
   'description': 'Dateien in Google Drive suchen und lesen, Google Docs schreiben und Google Sheets ergänzen; Anmeldung bei Google direkt im Plugin (OAuth). Je KI-Mitarbeiter mehrere benannte Ablagen (Ordner) mit eigenem Recht.',
   'requires': ['WORKFLOW:Autonomy Gate', 'TABLE:Personnel', 'CREDENTIAL:Portal Header Auth', 'WORKFLOW:Plugin Files'] + G.REQUIRES,
-  'access': {'internet': G.INTERNET + ['sheets.googleapis.com'], 'coreData': ['Personalakten (Name, Workflow) zur Zuordnung', 'Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)', 'Smart Files des Auftrags (Anhänge holen und bereitstellen, über Plugin Files)'],
+  'access': {'internet': G.INTERNET + ['sheets.googleapis.com', 'docs.googleapis.com'], 'coreData': ['Personalakten (Name, Workflow) zur Zuordnung', 'Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)', 'Smart Files des Auftrags (Anhänge holen und bereitstellen, über Plugin Files)'],
              'notes': ['Eigene Google-Verbindung (OAuth): speichert Client-ID und -Secret als n8n-Zugang über die n8n-API; die Anmeldung bei Google erfolgt in n8n.', 'Liest und ändert nur in den zugeordneten Ablagen; Löschen nur in den Papierkorb, kein Teilen.']},
   'tables': [{'key': 'Links', 'columns': [{'name': c, 'type': {'dateTime': 'date'}.get(t, t)} for c, t in cols]}],
   'credentials': [G.credential(SCOPE)],
