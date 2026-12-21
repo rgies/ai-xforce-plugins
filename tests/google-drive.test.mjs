@@ -41,7 +41,7 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 4);
-  assert.equal(p.version, "1.5.0");
+  assert.equal(p.version, "1.5.1");
   assert.ok(p.requires.includes("WORKFLOW:Plugin Files"), "Smart Files nur über den Kern");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
@@ -112,7 +112,7 @@ test("Lesen und Schreiben: Recht der Ablage, Dateityp passend zum Werkzeug", () 
   assert.equal(walk(plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" }), doc(["FOLDER_BELEGE_0000000001"])).route, "write");
   assert.match(walk(plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" }), doc(["PRIVAT_0000000000000000001"])).error, /in keiner meiner Ablagen/);
   // Außerhalb der Ablagen: read/fetch verweisen auf read_outside/fetch_outside (Wirkung extern, Freigabe je nach Stufe).
-  assert.match(walk(plan({ tool: "Google_Drive", action: "read", fileId: FILE }), doc(["PRIVAT_0000000000000000001"])).error, /außerhalb meiner Ablagen.*action=read_outside/);
+  assert.match(walk(plan({ tool: "Google_Drive", action: "read", fileId: FILE }), doc(["PRIVAT_0000000000000000001"])).error, /außerhalb meiner Ablagen.*sofort Google_Drive mit action=read_outside.*Nicht im Chat um Erlaubnis fragen/);
   assert.match(walk(plan({ tool: "Google_Drive", action: "fetch", fileId: FILE }), doc(["PRIVAT_0000000000000000001"])).error, /action=fetch_outside/);
   assert.match(walk(plan({ tool: "Google_Drive_Sheet", action: "tabs", fileId: FILE }), [f("Fremd", SHEET, ["PRIVAT_0000000000000000001"], { id: FILE })]).error, /read_outside/);
   const outside = walk(plan({ tool: "Google_Drive", action: "read_outside", fileId: FILE }), doc(["PRIVAT_0000000000000000001"]));
