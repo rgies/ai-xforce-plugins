@@ -3,7 +3,7 @@ import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools'))
 import google_oauth as G
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '1.4.1'
+VERSION = '1.4.2'
 MAX_ABLAGEN = 10  # je KI-Mitarbeiter
 # Eigene Google-Verbindung des Plugins (OAuth, Einrichtung auf der Plugin-Seite); das System Setup bleibt anbieterneutral.
 SCOPE = 'https://www.googleapis.com/auth/drive'
@@ -375,7 +375,9 @@ return [{ json: { operation: 'fetch', mcpContextHeader: $('Start').first().json.
 build_binary_upload = r"""
 // Smart File als Datei hochladen (ohne Umwandlung): multipart/related aus Metadaten und Originalbytes.
 const p = $('Plan').first().json, cfg = $('Configuration').first().json, r = $input.first(), t = $('Plan Fetch').first().json;
-if (r.json.error || r.json.status !== 'ready' || !r.binary?.data) return [{ json: { route: 'failed', ok: false, error: 'Das Smart File ist nicht verfügbar (abgelaufen, aus einem anderen Gespräch oder in diesem Lauf keine Dateien).' } }];
+// Ursache mitgeben (Meldung von Plugin Files bzw. Smart Files, ohne Dateiinhalt), damit Fehler ohne gespeicherte Executions eingrenzbar sind.
+const cause = String(r.json.error?.message ?? r.json.error ?? (r.json.status !== 'ready' ? 'Status ' + (r.json.status ?? 'fehlt') : !r.binary?.data ? 'keine Binärdatei zurück' : '')).slice(0, 300);
+if (cause) return [{ json: { route: 'failed', ok: false, assetId: p.assetId, cause, error: 'Das Smart File ist nicht verfügbar (' + cause + '). Ursache dem Nutzer wörtlich nennen; nicht neu hochladen lassen, solange die Ursache unklar ist.' } }];
 const buf = await this.helpers.getBinaryDataBuffer(0, 'data');
 const name = p.name || String(r.json.fileName || 'Datei');
 const meta = { name, parents: [t.folder], description: 'Abgelegt von AI-XForce (' + (p.agentName || 'KI-Mitarbeiter') + ')' };
@@ -386,7 +388,7 @@ return [{ json: { route: 'ok', ablage: t.ablage, url: '""" + UPLOAD + r"""/files
 format_file = r"""
 // Ergebnis von fetch: Referenz asset:UUID für Anhänge (z. B. Email_Reply) oder den Chat.
 const e = $('Evaluate').first().json, r = $input.first().json;
-if (r.error || r.status !== 'ready' || !r.assetId) return [{ json: { ok: false, file: e.file, error: 'Die Datei ließ sich nicht als Smart File bereitstellen' + (/keine Smart Files/.test(String(r.error?.message ?? r.error ?? '')) ? ' (in diesem Lauf gibt es keine Smart Files, z. B. bei zeitgesteuerten Aufträgen).' : '.') } }];
+if (r.error || r.status !== 'ready' || !r.assetId) return [{ json: { ok: false, file: e.file, cause: String(r.error?.message ?? r.error ?? 'Status ' + r.status).slice(0, 300), error: 'Die Datei ließ sich nicht als Smart File bereitstellen' + (/keine Smart Files/.test(String(r.error?.message ?? r.error ?? '')) ? ' (in diesem Lauf gibt es keine Smart Files, z. B. bei zeitgesteuerten Aufträgen).' : '.') } }];
 return [{ json: { ok: true, file: e.file, attachment: { reference: r.reference, fileName: r.fileName, mimeType: r.mimeType, sizeBytes: r.sizeBytes, expiresAt: r.expiresAt },
   message: 'Als Smart File bereitgestellt (7 Tage). Referenz exakt weitergeben, z. B. als Anhang oder im Chat.' } }];
 """

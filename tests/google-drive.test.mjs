@@ -41,7 +41,7 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 4);
-  assert.equal(p.version, "1.4.1");
+  assert.equal(p.version, "1.4.2");
   assert.ok(p.requires.includes("WORKFLOW:Plugin Files"), "Smart Files nur über den Kern");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
@@ -345,7 +345,7 @@ test("Smart Files: save legt ein Smart File unverändert in einer beschreibbaren
   assert.match(body, /"name":"Rechnung\.pdf","parents":\["FOLDER_BELEGE_0000000001"\]/);
   assert.match(body, /Content-Type: application\/pdf\r\n\r\n%PDF-1\.4 x\r\n--xforce--/);
   assert.match(up.json.url, /uploadType=multipart/);
-  assert.match((await runAsync("Build File Upload", [{ json: { error: { message: "x" } } }], { Plan: [{ json: s1 }], Configuration: [{ json: cfg }], "Plan Fetch": [{ json: fetch }] }))[0].json.error, /nicht verfügbar/);
+  assert.match((await runAsync("Build File Upload", [{ json: { error: { message: "Plugin Files: Datei nicht verfügbar." } } }], { Plan: [{ json: s1 }], Configuration: [{ json: cfg }], "Plan Fetch": [{ json: fetch }] }))[0].json.error, /nicht verfügbar \(Plugin Files: Datei nicht verfügbar\.\)/, "Ursache sichtbar");
   const done = run("Drive", "Format Write", [{ statusCode: 200, body: { id: FILE, name: "Rechnung.pdf" } }], { Plan: [s1], "Plan Fetch": [fetch] })[0];
   assert.deepEqual([done.ablage, done.message], ["Belege", "In Google Drive gespeichert."]);
   assert.equal(node("Drive", "Google Upload File").parameters.contentType, "binaryData");
