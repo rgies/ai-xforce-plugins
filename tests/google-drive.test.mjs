@@ -40,12 +40,13 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
-  assert.equal(p.pluginApi, 2);
-  assert.equal(p.version, "1.3.0");
+  assert.equal(p.pluginApi, 4);
+  assert.equal(p.version, "1.4.0");
+  assert.ok(p.requires.includes("WORKFLOW:Plugin Files"), "Smart Files nur über den Kern");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
   assert.deepEqual(p.tools.map((t) => [t.name, t.workflow]), [["Google_Drive", "Drive"], ["Google_Drive_Doc", "Doc"], ["Google_Drive_Sheet", "Sheet"]]);
-  assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read", rename: "internal", move: "internal", folder_create: "internal", delete: "internal" }, { create: "internal", append: "internal", overwrite: "internal" }, { read_rows: "read", tabs: "read", append_rows: "internal", create: "internal" }]);
+  assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read", rename: "internal", move: "internal", folder_create: "internal", delete: "internal", fetch: "read", save: "internal" }, { create: "internal", append: "internal", overwrite: "internal" }, { read_rows: "read", tabs: "read", append_rows: "internal", create: "internal" }]);
   for (const t of p.tools) {
     const w = wf(t.workflow);
     assert.equal(w.settings.callerIds, "{{WORKFLOW:Autonomy Gate}}");
@@ -54,7 +55,8 @@ test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow 
   }
   // Die Plugins API veröffentlicht alle Workflows eines Plugins gleichzeitig: kein Plugin-Workflow darf einen anderen aufrufen.
   assert.ok(!JSON.stringify(p.workflows).includes("PLUGIN_WORKFLOW"), "keine Verweise zwischen Plugin-Workflows");
-  assert.ok(!p.workflows.some((w) => w.workflow.nodes.some((n) => n.type === "n8n-nodes-base.executeWorkflow")));
+  const calls = p.workflows.flatMap((w) => w.workflow.nodes).filter((n) => n.type === "n8n-nodes-base.executeWorkflow");
+  assert.ok(calls.length && calls.every((n) => n.parameters.workflowId.value === "{{WORKFLOW:Plugin Files}}" && n.onError === "continueRegularOutput"), "Aufrufe nur an Plugin Files");
   const http = p.workflows.flatMap((w) => w.workflow.nodes).filter((n) => n.type === "n8n-nodes-base.httpRequest");
   const google = http.filter((n) => n.parameters.nodeCredentialType === "googleOAuth2Api");
   assert.ok(google.length >= 10 && google.every((n) => n.credentials.googleOAuth2Api.id === "{{PLUGIN_CREDENTIAL:Google}}"));
@@ -67,7 +69,7 @@ test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow 
 
 test("Plan: Laufkontext, Werkzeug bestimmt die erlaubten Aktionen, externe Absender ohne Dateien", () => {
   assert.match(plan({ tool: "Google_Drive", action: "search" }, null).error, /Laufkontext/);
-  assert.match(plan({ tool: "Google_Drive", action: "create", title: "x", content: "y" }).error, /Unbekannte Aktion \(search, read, rename, move, folder_create, delete\)/, "Doc-Aktion nicht über das Lese-Werkzeug");
+  assert.match(plan({ tool: "Google_Drive", action: "create", title: "x", content: "y" }).error, /Unbekannte Aktion \(search, read, rename, move, folder_create, delete, fetch, save\)/, "Doc-Aktion nicht über das Lese-Werkzeug");
   assert.match(plan({ tool: "Google_Drive_Sheet", action: "overwrite" }).error, /Unbekannte Aktion/);
   assert.match(plan({ tool: "Fremd", action: "read" }).error, /Unbekanntes Werkzeug/);
   assert.match(plan({ tool: "Google_Drive", action: "search" }, xforce({ external: true })).error, /externer Absender/);
@@ -292,4 +294,57 @@ test("Sheets: anlegen (optional mit ersten Zeilen) und Tabellenblätter aufliste
   const listed = run("Sheet", "Format Read", [{ statusCode: 200, body: { sheets: [{ properties: { title: "Juli", gridProperties: { rowCount: 100, columnCount: 8 } } }] } }], { Evaluate: [tabs], Configuration: [cfg] })[0];
   assert.deepEqual(listed.tabs, [{ title: "Juli", rows: 100, columns: 8 }]);
   assert.match(walk(plan({ tool: "Google_Drive_Sheet", action: "tabs", fileId: FILE }), [f("Doc", DOC, ["FOLDER_BELEGE_0000000001"], { id: FILE })]).error, /kein Google Sheet/);
+});
+
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+const runAsync = (name, input, nodes) => {
+  const $ = (n) => ({ isExecuted: n in nodes, first: () => nodes[n][0], all: () => nodes[n] });
+  const helpers = { getBinaryDataBuffer: async () => input[0].binary.data.buffer, prepareBinaryData: async (buffer, fileName, mimeType) => ({ buffer, fileName, mimeType }) };
+  return new AsyncFunction("$input", "$", node("Drive", name).parameters.jsCode).call({ helpers }, { first: () => input[0], all: () => input }, $);
+};
+const ASSET = "1b2c3d4e-0000-4000-8000-0123456789ab";
+
+test("Smart Files: fetch stellt Drive-Dateien als Anhang bereit, auch außerhalb der Ablagen", async () => {
+  const one = (file, over = {}) => walk(plan({ tool: "Google_Drive", action: "fetch", fileId: FILE, ...over }), [file]);
+  const d = one(f("Angebot", DOC, ["PRIVAT_0000000000000000001"], { id: FILE }));
+  assert.deepEqual([d.route, d.ext, d.file.ablage], ["download", "docx", null]);
+  assert.match(d.url, /export\?mimeType=application%2Fvnd\.openxmlformats-officedocument\.wordprocessingml\.document/);
+  assert.equal(one(f("Angebot", DOC, ["FOLDER_BELEGE_0000000001"], { id: FILE }), { format: "pdf" }).mimeType, "application/pdf");
+  assert.equal(one(f("Liste", SHEET, ["FOLDER_BELEGE_0000000001"], { id: FILE })).ext, "xlsx");
+  assert.match(one(f("Liste", SHEET, ["FOLDER_BELEGE_0000000001"], { id: FILE }), { format: "docx" }).error, /xlsx oder pdf/);
+  const pdf = one(f("Beleg.pdf", "application/pdf", ["FOLDER_BELEGE_0000000001"], { id: FILE, size: "1200" }));
+  assert.match(pdf.url, /alt=media/);
+  assert.match(one(f("Video", "video/mp4", ["FOLDER_BELEGE_0000000001"], { id: FILE })).error, /nicht als Anhang/);
+  assert.match(one(f("Groß.pdf", "application/pdf", ["FOLDER_BELEGE_0000000001"], { id: FILE, size: "30000000" })).error, /größer als 20 MiB/);
+  assert.match(plan({ tool: "Google_Drive", action: "fetch", fileId: FILE, format: "exe" }).error, /pdf, docx oder xlsx/);
+  // Download → Smart File: Dateiname aus dem Drive-Namen, Kontext-Header nur durchgereicht.
+  const bin = { data: { buffer: Buffer.from("PK..."), fileName: "x", mimeType: "application/octet-stream" } };
+  const st = (await runAsync("Plan Store", [{ json: { statusCode: 200 }, binary: bin }], { Evaluate: [{ json: { ...d, file: { ...d.file, name: "Angebot: 2027/Q1" } } }], Configuration: [{ json: cfg }], Start: [{ json: { mcpContextHeader: "v1.x" } }] }))[0];
+  assert.deepEqual([st.json.operation, st.json.mcpContextHeader, st.binary.data.fileName, st.binary.data.mimeType], ["store", "v1.x", "Angebot 2027 Q1.docx", d.mimeType]);
+  assert.match((await runAsync("Plan Store", [{ json: { statusCode: 404 } }], { Evaluate: [{ json: d }], Configuration: [{ json: cfg }], Start: [{ json: {} }] }))[0].json.error, /HTTP 404/);
+  const ok = run("Drive", "Format File", [{ status: "ready", assetId: ASSET, reference: "asset:" + ASSET, fileName: "Angebot.docx" }], { Evaluate: [d] })[0];
+  assert.equal(ok.attachment.reference, "asset:" + ASSET);
+  assert.match(run("Drive", "Format File", [{ error: { message: "Plugin Files: In diesem Lauf sind keine Smart Files verfügbar." } }], { Evaluate: [d] })[0].error, /keine Smart Files/);
+});
+
+test("Smart Files: save legt ein Smart File unverändert in einer beschreibbaren Ablage ab", async () => {
+  const s1 = plan({ tool: "Google_Drive", action: "save", assetId: "asset:" + ASSET, ablage: "Belege" });
+  assert.deepEqual([s1.route, s1.assetId, s1.folder, s1.ablage], ["store", ASSET, "FOLDER_BELEGE_0000000001", "Belege"]);
+  assert.match(plan({ tool: "Google_Drive", action: "save", assetId: "asset:" + ASSET, ablage: "Marketing" }).error, /nur lesen/);
+  assert.match(plan({ tool: "Google_Drive", action: "save", ablage: "Belege" }).error, /assetId fehlt/);
+  const sub = walk(plan({ tool: "Google_Drive", action: "save", assetId: ASSET, folderId: "Y2026_00000000000000000001" }), [{ id: "Y2026_00000000000000000001", name: "2026", mimeType: FOLDER, parents: ["FOLDER_BELEGE_0000000001"] }]);
+  assert.deepEqual([sub.route, sub.folder, sub.ablage], ["store", "Y2026_00000000000000000001", "Belege"]);
+  assert.match(walk(plan({ tool: "Google_Drive", action: "save", assetId: ASSET, folderId: "PRIVAT_0000000000000000001" }), [{ id: "PRIVAT_0000000000000000001", name: "Privat", mimeType: FOLDER, parents: ["ROOT"] }]).error, /Ordner liegt in keiner meiner Ablagen/);
+  const fetch = run("Drive", "Plan Fetch", [], { Plan: [s1], Start: [{ mcpContextHeader: "v1.x" }] })[0];
+  assert.deepEqual(fetch, { operation: "fetch", mcpContextHeader: "v1.x", assetId: ASSET, folder: "FOLDER_BELEGE_0000000001", ablage: "Belege" });
+  const bin = { data: { buffer: Buffer.from("%PDF-1.4 x"), fileName: "Rechnung.pdf", mimeType: "application/pdf" } };
+  const up = (await runAsync("Build File Upload", [{ json: { status: "ready", fileName: "Rechnung.pdf", mimeType: "application/pdf" }, binary: bin }], { Plan: [{ json: s1 }], Configuration: [{ json: cfg }], "Plan Fetch": [{ json: fetch }] }))[0];
+  const body = up.binary.data.buffer.toString();
+  assert.match(body, /"name":"Rechnung\.pdf","parents":\["FOLDER_BELEGE_0000000001"\]/);
+  assert.match(body, /Content-Type: application\/pdf\r\n\r\n%PDF-1\.4 x\r\n--xforce--/);
+  assert.match(up.json.url, /uploadType=multipart/);
+  assert.match((await runAsync("Build File Upload", [{ json: { error: { message: "x" } } }], { Plan: [{ json: s1 }], Configuration: [{ json: cfg }], "Plan Fetch": [{ json: fetch }] }))[0].json.error, /nicht verfügbar/);
+  const done = run("Drive", "Format Write", [{ statusCode: 200, body: { id: FILE, name: "Rechnung.pdf" } }], { Plan: [s1], "Plan Fetch": [fetch] })[0];
+  assert.deepEqual([done.ablage, done.message], ["Belege", "In Google Drive gespeichert."]);
+  assert.equal(node("Drive", "Google Upload File").parameters.contentType, "binaryData");
 });

@@ -1,11 +1,11 @@
 # Google Drive
 
-KI-Mitarbeiter finden, lesen und verwalten Dateien in Google Drive (umbenennen, verschieben, Ordner anlegen, in den Papierkorb), legen Google Docs an, ergänzen oder ersetzen sie und hängen Zeilen an Google Sheets an, zum Beispiel in einer Ablage „Marketing“ oder „Belege“. Die Anmeldung bei Google richtet das Plugin selbst ein (OAuth, eigene Verbindung). Welche Ordner ein KI-Mitarbeiter davon nutzen darf und mit welchem Recht, legen die Ablagen in diesem Plugin fest.
+KI-Mitarbeiter finden, lesen und verwalten Dateien in Google Drive (umbenennen, verschieben, Ordner anlegen, in den Papierkorb), holen Dateien als Anhang und legen Anhänge in Drive ab, legen Google Docs an, ergänzen oder ersetzen sie und hängen Zeilen an Google Sheets an, zum Beispiel in einer Ablage „Marketing“ oder „Belege“. Die Anmeldung bei Google richtet das Plugin selbst ein (OAuth, eigene Verbindung). Welche Ordner ein KI-Mitarbeiter davon nutzen darf und mit welchem Recht, legen die Ablagen in diesem Plugin fest.
 
 **Aufwand:** Google-Verbindung einmal (etwa 10 Minuten, mit vorhandenem OAuth-Client 2 Minuten), danach pro Ablage etwa 30 Sekunden.
 
 ## Voraussetzungen
-- AI-XForce mit Plugin-Vertrag 2, Rolle Systemadministrator.
+- AI-XForce mit Plugin-Vertrag 4 (Kern mit *Plugin Files*), Rolle Systemadministrator. Ältere Kerne zeigen 1.4 ausgegraut; dort bleibt 1.3 nutzbar.
 - Ein Google-Konto für die Google Cloud Console (OAuth-Client, kostenlos).
 - Das Google-Konto, mit dem die KI-Mitarbeiter arbeiten. Empfehlung: ein eigenes Konto für die KI-Mitarbeiter (z. B. agenten@firma.de), damit neue Dateien nicht einer Einzelperson gehören. Das Konto muss die Ordner sehen, mit denen die KI-Mitarbeiter arbeiten sollen; zum Schreiben braucht es dort mindestens Bearbeiter-Rechte.
 
@@ -38,6 +38,8 @@ In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* einzeln freigeben: 
 | `Google_Drive` | `move` | Intern | Verschieben in eine Ablage (`ablage`) oder einen Ordner darin (`folderId`); Quelle und Ziel brauchen *Lesen und Schreiben* |
 | `Google_Drive` | `folder_create` | Intern | Ordner anlegen, direkt in einer Ablage oder in einem Ordner darin |
 | `Google_Drive` | `delete` | Intern | In den Papierkorb verschieben (30 Tage wiederherstellbar), nie endgültig |
+| `Google_Drive` | `fetch` | Lesen | Datei als Smart File bereitstellen (7 Tage), z. B. als E-Mail-Anhang: Google Docs als DOCX oder PDF, Sheets als XLSX oder PDF, Slides als PDF, sonst PDF, Bilder, Text, CSV, Word, Excel bis 20 MiB; liefert `asset:UUID` |
+| `Google_Drive` | `save` | Intern | Smart File (`assetId`, z. B. Chat-Anhang oder Ergebnis von *Office File Create*) unverändert in einer Ablage oder einem Ordner darin ablegen |
 | `Google_Drive_Doc` | `create` | Intern | Neues Google Doc aus Markdown in einer Ablage; liefert id und Link |
 | `Google_Drive_Doc` | `append` | Intern | Markdown ans Ende eines Google Docs anhängen |
 | `Google_Drive_Doc` | `overwrite` | Intern | Inhalt eines Google Docs ersetzen; der vorige Stand bleibt im Versionsverlauf von Google. Nach gekürztem Lesen nur anhängen |
@@ -46,7 +48,7 @@ In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* einzeln freigeben: 
 | `Google_Drive_Sheet` | `append_rows` | Intern | Zeilen unten anhängen (`rows` als JSON-Array von Zeilen), als reine Werte ohne Formeln (Schutz vor eingeschleusten Formeln) |
 | `Google_Drive_Sheet` | `create` | Intern | Neues Google Sheet in einer Ablage, optional mit ersten Zeilen (z. B. Kopfzeile); liefert id und Link |
 
-Jede Datei wird vor dem Zugriff geprüft: Ändern nur in einer zugeordneten Ablage (auch in Unterordnern) mit Recht *Lesen und Schreiben*. Lesen (`read`, `read_rows`, `tabs`) geht per id oder Link auch außerhalb der Ablagen, für alles, was das verbundene Google-Konto sieht, etwa Doc-Links aus einer Nachricht oder „Für mich freigegeben“; abschaltbar im Knoten *Configuration* (`readOutsideAblagen`). Die Suche durchsucht das ganze Konto, zurück gehen nur Treffer aus den Ablagen; bei sehr vielen Treffern außerhalb genauer suchen. Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien.
+Jede Datei wird vor dem Zugriff geprüft: Ändern nur in einer zugeordneten Ablage (auch in Unterordnern) mit Recht *Lesen und Schreiben*. Lesen (`read`, `read_rows`, `tabs`, `fetch`) geht per id oder Link auch außerhalb der Ablagen, für alles, was das verbundene Google-Konto sieht, etwa Doc-Links aus einer Nachricht oder „Für mich freigegeben“; abschaltbar im Knoten *Configuration* (`readOutsideAblagen`). Die Suche durchsucht das ganze Konto, zurück gehen nur Treffer aus den Ablagen; bei sehr vielen Treffern außerhalb genauer suchen. Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien. Smart Files gibt es nur in Läufen mit Dateibereich (Portal-Chat, E-Mail, Teamplan); zeitgesteuerte Aufträge ohne Dateibereich bekommen eine Absage.
 
 ## Wenn etwas nicht klappt
 | Anzeige | Ursache | Lösung |
@@ -60,7 +62,7 @@ Jede Datei wird vor dem Zugriff geprüft: Ändern nur in einer zugeordneten Abla
 | Sheet: „Bereich prüfen“ | Tabellenname im Bereich falsch | Bereich wie `Tabelle1!A1:F50` angeben |
 
 ## Updates
-*Einstellungen → Plugins → Installiert → Aktualisieren*; Ablagen bleiben erhalten. 1.0.1 ersetzt 1.0.0, die sich nicht installieren ließ (Workflows verwiesen aufeinander und wurden gleichzeitig veröffentlicht). 1.0.2: Google Docs und Textdateien lesen funktioniert (1.0.1 sah den Inhalt nicht). 1.1: umbenennen, verschieben, Ordner anlegen, löschen (Papierkorb); in der Personalakte nichts neu freizugeben, die Aktionen gehören zu **Google Drive**. 1.2: Google Sheets anlegen und Tabellenblätter auflisten (Werkzeug **Google Drive Sheet**). 1.3: Lesen per Link auch außerhalb der Ablagen.
+*Einstellungen → Plugins → Installiert → Aktualisieren*; Ablagen bleiben erhalten. 1.0.1 ersetzt 1.0.0, die sich nicht installieren ließ (Workflows verwiesen aufeinander und wurden gleichzeitig veröffentlicht). 1.0.2: Google Docs und Textdateien lesen funktioniert (1.0.1 sah den Inhalt nicht). 1.1: umbenennen, verschieben, Ordner anlegen, löschen (Papierkorb); in der Personalakte nichts neu freizugeben, die Aktionen gehören zu **Google Drive**. 1.2: Google Sheets anlegen und Tabellenblätter auflisten (Werkzeug **Google Drive Sheet**). 1.3: Lesen per Link auch außerhalb der Ablagen. 1.4: Dateien als Anhang holen (`fetch`) und Anhänge in Drive ablegen (`save`), braucht Plugin-Vertrag 4.
 
 ## Daten und Betrieb ohne Portal
 - Zugang *plugin google-drive · Google* (n8n-Credential, Typ Google OAuth2 API, Bereich Drive).
@@ -73,4 +75,3 @@ Ohne Portal im Zugang Client-ID und -Secret eintragen, in n8n verbinden und die 
 - Kein endgültiges Löschen (nur Papierkorb) und kein Teilen von Dateien (Teilen wäre Wirkung nach außen). Eine Ablage selbst lässt sich nicht umbenennen, verschieben oder löschen.
 - Keine Texterkennung in PDFs und Bildern; Inhalte von Word- und Excel-Dateien nur über Google Docs bzw. Sheets.
 - Neue Dateien gehören dem verbundenen Konto; Google zeigt dieses Konto als Autor.
-- Dateien als Anhang holen oder ablegen (Smart Files) braucht eine Erweiterung der Kernschnittstelle und folgt später.
