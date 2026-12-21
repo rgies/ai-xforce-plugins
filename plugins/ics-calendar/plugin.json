@@ -2,7 +2,7 @@
  "format": 1,
  "id": "ics-calendar",
  "name": "ICS-Kalender",
- "version": "1.0.0",
+ "version": "1.0.1",
  "pluginApi": 2,
  "description": "Abonnierte Kalender (Google, Apple, Outlook u. a.) über ihre private ICS- bzw. Webcal-Adresse lesen. Werkzeug Ics Calendar, nur lesend; je KI-Mitarbeiter mehrere benannte Kalender.",
  "requires": [
@@ -1120,7 +1120,7 @@
    "name": "Ics_Calendar",
    "workflow": "Calendar",
    "effect": "read",
-   "description": "Abonnierte Kalender des KI-Mitarbeiters (ICS/Webcal), nur lesen: Termine bzw. belegte Zeiten eines Zeitraums (höchstens 31 Tage, ohne from/to die nächsten 7 Tage); ohne calendar alle zugeordneten. calendar = Name eines zugeordneten Kalenders; ein unbekannter Name liefert die verfügbaren. Zeiten als ISO 8601 mit Uhrzeit. Eintragen, Ändern und Löschen sind hier nicht möglich. Bei Fragen zur Verfügbarkeit alle verfügbaren Kalender-Werkzeuge prüfen. Beschreibung und Teilnehmer werden nie geliefert.",
+   "description": "Liest Termine aus abonnierten Kalendern (ICS/Webcal).\n\nNur lesen: Termine bzw. belegte Zeiten eines Zeitraums (höchstens 31 Tage, ohne from/to die nächsten 7 Tage); ohne calendar alle zugeordneten. calendar = Name eines zugeordneten Kalenders; ein unbekannter Name liefert die verfügbaren. Zeiten als ISO 8601 mit Uhrzeit. Eintragen, Ändern und Löschen sind hier nicht möglich. Bei Fragen zur Verfügbarkeit alle verfügbaren Kalender-Werkzeuge prüfen. Beschreibung und Teilnehmer werden nie geliefert.",
    "params": [
     {
      "name": "calendar",

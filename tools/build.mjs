@@ -69,6 +69,9 @@ export function validate(p, id) {
       const params = t.params ?? [];
       target = t.workflow;
       need(noTmpl(t.description) && t.description.length <= 2000, `Werkzeug ${t.name}: Beschreibung`);
+      // Erster Absatz: genau ein kurzer Satz für die Fähigkeitenansicht im Portal, dann Leerzeile, dann die Regeln für den Agenten.
+      const lead = String(t.description ?? "").trim().split(/\n\s*\n/)[0].trim();
+      need(lead.length <= 120 && /[.!?]$/.test(lead) && !/[.!?]\s/.test(lead), `Werkzeug ${t.name}: Beschreibung beginnt mit einem kurzen Satz (höchstens 120 Zeichen) und einer Leerzeile`);
       need(Array.isArray(params) && params.length <= 20 && new Set(params.map((x) => x.name)).size === params.length && params.every((x) => /^[a-z][A-Za-z0-9]{0,39}$/.test(x.name) && !RESERVED.includes(x.name)
         && ["string", "number", "boolean"].includes(x.type) && noTmpl(x.description) && x.description.length <= 300 && (x.default === undefined || typeof x.default === x.type)), `Werkzeug ${t.name}: Parameter (reserviert: ${RESERVED.join(", ")})`);
       const e = t.effect;
