@@ -3,7 +3,7 @@ import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools'))
 import google_oauth as G
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 MAX_ABLAGEN = 10  # je KI-Mitarbeiter
 # Eigene Google-Verbindung des Plugins (OAuth, Einrichtung auf der Plugin-Seite); das System Setup bleibt anbieterneutral.
 SCOPE = 'https://www.googleapis.com/auth/drive'
@@ -14,7 +14,7 @@ DRIVE = 'https://www.googleapis.com/drive/v3'
 UPLOAD = 'https://www.googleapis.com/upload/drive/v3'
 SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets'
 # Welche Aktionen zu welchem Werkzeug gehören: das Werkzeug ist in der Personalakte einzeln freigegeben, sein Workflow führt nur dessen Aktionen aus.
-ACTIONS = {'Google_Drive': ['search', 'read', 'rename', 'move', 'folder_create', 'delete'], 'Google_Drive_Doc': ['create', 'append', 'overwrite'], 'Google_Drive_Sheet': ['read_rows', 'append_rows']}
+ACTIONS = {'Google_Drive': ['search', 'read', 'rename', 'move', 'folder_create', 'delete'], 'Google_Drive_Doc': ['create', 'append', 'overwrite'], 'Google_Drive_Sheet': ['read_rows', 'append_rows', 'create', 'tabs']}
 INPUTS = ['action', 'ablage', 'query', 'fileId', 'title', 'content', 'range', 'rows', 'name', 'folderId']
 
 def code(name, js, p): return {'name': name, 'type': 'n8n-nodes-base.code', 'typeVersion': 2, 'position': p, 'parameters': {'mode': 'runOnceForAllItems', 'jsCode': js.strip()}}
@@ -69,6 +69,15 @@ const wanted = text(i.ablage, 60);
 const hit = wanted ? mine.find(l => String(l.name).toLowerCase() === wanted.toLowerCase()) : null;
 if (wanted && !hit) return out('Die Ablage „' + wanted + '“ ist mir nicht zugeordnet. Verfügbar: ' + names(mine) + '.');
 const base = { ok: true, tool, action, memberId: x.memberId, agentName: String(x.agentName ?? '').slice(0, 60), links: mine.map(l => ({ name: l.name, folderId: l.folderId, allow: l.allow === 'write' ? 'write' : 'read' })) };
+// Zeilen als JSON-Array von Zeilen (append_rows, create); null = ungültig.
+const parseRows = (v, optional) => {
+  if (optional && (v === undefined || v === null || String(v).trim() === '')) return [];
+  let rows; try { rows = JSON.parse(String(v ?? '')); } catch { return null; }
+  const cell = x => x === null || ['string', 'number', 'boolean'].includes(typeof x);
+  if (!Array.isArray(rows) || (!optional && !rows.length) || rows.length > cfg.maxRows || !rows.every(r => Array.isArray(r) && r.length && r.length <= 50 && r.every(cell))) return null;
+  return rows.map(r => r.map(x => typeof x === 'string' ? x.slice(0, 5000) : x));
+};
+const ROWS_HINT = 'rows als JSON-Array von Zeilen angeben, z. B. [["2026-12-20","Beleg",12.5]] (höchstens ' + cfg.maxRows + ' Zeilen).';
 const q = s => "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
 const ALL = '&supportsAllDrives=true&includeItemsFromAllDrives=true&corpora=allDrives';
 const FIELDS = 'files(id,name,mimeType,modifiedTime,webViewLink,parents)';
@@ -79,6 +88,17 @@ if (action === 'search') {
   const where = words ? '(name contains ' + q(words) + ' or fullText contains ' + q(words) + ')' : '(' + targets.map(l => q(l.folderId) + ' in parents').join(' or ') + ')';
   const order = words ? '' : '&orderBy=modifiedTime desc';
   return [{ json: { ...base, route: 'list', only: targets.map(l => l.folderId), url: '""" + DRIVE + r"""/files?q=' + encodeURIComponent('trashed=false and ' + where) + '&fields=' + encodeURIComponent(FIELDS) + '&pageSize=' + cfg.searchPageSize + order + ALL } }];
+}
+if (action === 'create' && tool === 'Google_Drive_Sheet') {
+  // Neues Google Sheet in einer beschreibbaren Ablage, optional mit ersten Zeilen (z. B. Kopfzeile).
+  const writable = (hit ? [hit] : mine).filter(l => l.allow === 'write');
+  if (hit && hit.allow !== 'write') return out('In der Ablage „' + hit.name + '“ darf ich nur lesen.');
+  if (writable.length !== 1) return out(writable.length ? 'Bitte die Ablage angeben: ' + names(writable) + '.' : 'Ich darf in keiner meiner Ablagen Dateien anlegen.');
+  const title = text(i.title, 201);
+  if (!title || title.length > 200) return out('Titel fehlt oder ist zu lang (höchstens 200 Zeichen).');
+  const rows = parseRows(i.rows, true);
+  if (rows === null) return out(ROWS_HINT);
+  return [{ json: { ...base, route: 'folder', title, rows, ablage: writable[0].name, url: '""" + DRIVE + r"""/files?supportsAllDrives=true&fields=id,name,webViewLink', body: { name: title, mimeType: '""" + SHEET_MIME + r"""', parents: [writable[0].folderId] } } }];
 }
 if (action === 'create') {
   const writable = (hit ? [hit] : mine).filter(l => l.allow === 'write');
@@ -129,11 +149,9 @@ if (action === 'read_rows' || action === 'append_rows') {
   more.range = range;
 }
 if (action === 'append_rows') {
-  let rows; try { rows = JSON.parse(String(i.rows ?? '')); } catch { rows = null; }
-  const cell = v => v === null || ['string', 'number', 'boolean'].includes(typeof v);
-  if (!Array.isArray(rows) || !rows.length || rows.length > cfg.maxRows || !rows.every(r => Array.isArray(r) && r.length && r.length <= 50 && r.every(cell)))
-    return out('rows als JSON-Array von Zeilen angeben, z. B. [["2026-12-20","Beleg",12.5]] (höchstens ' + cfg.maxRows + ' Zeilen).');
-  more.rows = rows.map(r => r.map(v => typeof v === 'string' ? v.slice(0, 5000) : v));
+  const rows = parseRows(i.rows, false);
+  if (rows === null) return out(ROWS_HINT);
+  more.rows = rows;
 }
 return [{ json: { ...base, ...more, route: 'list', fileId, url: '""" + DRIVE + r"""/files/' + encodeURIComponent(fileId) + '?fields=id,name,mimeType,modifiedTime,webViewLink,parents,size&supportsAllDrives=true' } }];
 """
@@ -227,11 +245,13 @@ if (p.action === 'move') {
 }
 const isDoc = c.mimeType === '""" + DOC_MIME + r"""', isSheet = c.mimeType === '""" + SHEET_MIME + r"""';
 if ((p.action === 'append' || p.action === 'overwrite') && !isDoc) return out('„' + c.name + '“ ist kein Google Doc.');
-if ((p.action === 'read_rows' || p.action === 'append_rows') && !isSheet) return out('„' + c.name + '“ ist kein Google Sheet.');
+if (['read_rows', 'append_rows', 'tabs'].includes(p.action) && !isSheet) return out('„' + c.name + '“ ist kein Google Sheet.');
 const id = encodeURIComponent(c.id);
 const range = p.range || (p.action === 'append_rows' ? 'A1' : 'A1:Z' + cfg.maxRows);
 if (p.action === 'read' && isDoc || p.action === 'append') return [{ json: { route: 'export', file, url: '""" + DRIVE + r"""/files/' + id + '/export?mimeType=text%2Fhtml' } }];
 if (p.action === 'overwrite') return [{ json: { route: 'write', file } }];
+// Tabellenblätter eines Sheets (Name, Zeilen, Spalten), damit read_rows/append_rows das richtige Blatt treffen.
+if (p.action === 'tabs') return [{ json: { route: 'rows', tabs: true, file, url: '""" + SHEETS + r"""/' + id + '?fields=' + encodeURIComponent('sheets.properties(title,index,gridProperties(rowCount,columnCount))') } }];
 if (p.action === 'read' && isSheet || p.action === 'read_rows') return [{ json: { route: 'rows', file, url: '""" + SHEETS + r"""/' + id + '/values/' + encodeURIComponent(p.action === 'read' ? 'A1:Z' + cfg.maxRows : range) + '?majorDimension=ROWS' } }];
 if (p.action === 'append_rows') return [{ json: { route: 'append', file, url: '""" + SHEETS + r"""/' + id + '/values/' + encodeURIComponent(range) + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS', body: { values: p.rows } } }];
 const textual = /^text\//.test(c.mimeType) || ['application/json', 'application/xml'].includes(c.mimeType);
@@ -250,6 +270,11 @@ format_read = r"""
 // Ergebnis von read/read_rows, gekürzt auf maxReadChars bzw. maxRows.
 const e = $('Evaluate').first().json, cfg = $('Configuration').first().json, r = $input.first().json;
 const cut = s => s.length > cfg.maxReadChars ? { content: s.slice(0, cfg.maxReadChars), truncated: true } : { content: s };
+if (e.route === 'rows' && e.tabs) {
+  if (r.statusCode !== 200) return [{ json: { ok: false, error: 'Die Tabellenblätter von „' + e.file.name + '“ ließen sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];
+  const tabs = (Array.isArray(r.body?.sheets) ? r.body.sheets : []).map(x => x.properties ?? {}).map(t => ({ title: t.title, rows: t.gridProperties?.rowCount ?? null, columns: t.gridProperties?.columnCount ?? null }));
+  return [{ json: { ok: true, file: e.file, tabs } }];
+}
 if (e.route === 'rows') {
   if (r.statusCode !== 200) return [{ json: { ok: false, error: 'Das Google Sheet „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + (r.statusCode === 400 ? ', Bereich prüfen' : '') + ').' } }];
   const rows = (Array.isArray(r.body?.values) ? r.body.values : []).slice(0, cfg.maxRows);
@@ -287,6 +312,14 @@ return [{ json: { route: p.action === 'create' ? 'create' : 'update', raw, url }
 """
 format_write = r"""
 const p = $('Plan').first().json, r = $input.first().json, b = r.body ?? {};
+if (p.action === 'create' && p.tool === 'Google_Drive_Sheet') {
+  // Neues Sheet: Ergebnis des Anlegens; erste Zeilen (falls gegeben) wurden danach angehängt.
+  const c = $('Google Create File').first().json, cb = c.body ?? {};
+  if (c.statusCode === 403) return [{ json: { ok: false, error: 'Google erlaubt dem verbundenen Konto hier kein Anlegen (Ablage „' + p.ablage + '“).' } }];
+  if (c.statusCode !== 200) return [{ json: { ok: false, error: 'Google Drive hat das Anlegen nicht bestätigt (HTTP ' + (c.statusCode ?? '?') + '). Bitte Stand prüfen und nicht blind wiederholen.' } }];
+  const rowsNote = !p.rows?.length ? '' : r.statusCode === 200 && r !== c ? ' Zeilen übernommen.' : ' Zeilen nicht übernommen (HTTP ' + (r.statusCode ?? '?') + '), bitte mit append_rows nachtragen.';
+  return [{ json: { ok: true, id: cb.id ?? null, name: cb.name ?? null, link: cb.webViewLink ?? null, ablage: p.ablage, message: 'Google Sheet angelegt.' + rowsNote } }];
+}
 const ablage = $('Evaluate').isExecuted ? $('Evaluate').first().json.file?.ablage ?? p.ablage : p.ablage;
 if (r.statusCode === 403) return [{ json: { ok: false, error: 'Google erlaubt dem verbundenen Konto hier kein Schreiben (Ablage „' + ablage + '“).' } }];
 if (r.statusCode !== 200) return [{ json: { ok: false, error: 'Google Drive hat nicht bestätigt (HTTP ' + (r.statusCode ?? '?') + '). Bitte Stand prüfen und nicht blind wiederholen.' } }];
@@ -316,7 +349,9 @@ core_nodes.append(code('Merge Parents', merge, [2420, -200]))
 core_nodes.append(code('Evaluate', evaluate, [2200, -500]))
 core_nodes.append(switch('Route File', ['done', 'export', 'write', 'rows', 'append', 'media', 'modify', 'folder'], [2420, -500]))
 core_nodes.append(google('Google Modify', [2640, -200], method='PATCH', body='json'))
-core_nodes.append(google('Google Create Folder', [2640, -100], method='POST', body='json'))
+core_nodes.append(google('Google Create File', [2640, -100], method='POST', body='json'))
+core_nodes.append(iff('Initial Rows?', "={{ $('Plan').first().json.tool === 'Google_Drive_Sheet' && ($('Plan').first().json.rows ?? []).length > 0 && $json.statusCode === 200 }}", [2860, -100]))
+core_nodes.append(code('Plan Initial Rows', "const p = $('Plan').first().json, r = $input.first().json;\nreturn [{ json: { url: '" + SHEETS + "/' + encodeURIComponent(r.body.id) + '/values/A1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS', body: { values: p.rows } } }];", [3080, -100]))
 core_nodes.append(google('Google Export', [2640, -800], text=True))
 core_nodes.append(code('Clean Export', clean_html, [2860, -800]))
 core_nodes.append(iff('Export OK?', "={{ $json.route === 'ok' }}", [3080, -800]))
@@ -335,12 +370,12 @@ core_nodes.append(code('Format Read', format_read, [3740, -900]))
 core_nodes.append(code('Format Write', format_write, [4400, -600]))
 core_nodes.append(code('Result', "return $input.all().map(x => { const { route, ...rest } = x.json; return { json: rest }; });", [4620, -300]))
 link(cc, 'Start', 'Configuration'); link(cc, 'Configuration', 'Read Links'); link(cc, 'Read Links', 'Plan'); link(cc, 'Plan', 'Route Plan')
-link(cc, 'Route Plan', 'Result', 'Google Find', 'Content to HTML', 'Google Create Folder')
+link(cc, 'Route Plan', 'Result', 'Google Find', 'Content to HTML', 'Google Create File')
 link(cc, 'Google Find', 'Collect'); link(cc, 'Collect', 'Walk?'); link(cc, 'Walk?', 'Next Parents', 'Result')
 link(cc, 'Next Parents', 'Resolved?'); link(cc, 'Resolved?', 'Evaluate', 'Google Parent'); link(cc, 'Google Parent', 'Merge Parents'); link(cc, 'Merge Parents', 'Next Parents')
 link(cc, 'Evaluate', 'Route File')
-link(cc, 'Route File', 'Result', 'Google Export', 'Content to HTML', 'Google Rows', 'Google Append Rows', 'Google Media', 'Google Modify', 'Google Create Folder')
-link(cc, 'Google Modify', 'Format Write'); link(cc, 'Google Create Folder', 'Format Write')
+link(cc, 'Route File', 'Result', 'Google Export', 'Content to HTML', 'Google Rows', 'Google Append Rows', 'Google Media', 'Google Modify', 'Google Create File')
+link(cc, 'Google Modify', 'Format Write'); link(cc, 'Google Create File', 'Initial Rows?'); link(cc, 'Initial Rows?', 'Plan Initial Rows', 'Format Write'); link(cc, 'Plan Initial Rows', 'Google Append Rows')
 link(cc, 'Google Export', 'Clean Export'); link(cc, 'Clean Export', 'Export OK?'); link(cc, 'Export OK?', 'Append?', 'Result'); link(cc, 'Append?', 'Content to HTML', 'HTML to Markdown')
 link(cc, 'HTML to Markdown', 'Format Read'); link(cc, 'Google Rows', 'Format Read'); link(cc, 'Google Media', 'Format Read'); link(cc, 'Format Read', 'Result')
 link(cc, 'Content to HTML', 'Build Upload'); link(cc, 'Build Upload', 'Route Upload'); link(cc, 'Route Upload', 'Google Create', 'Google Update', 'Result')
@@ -499,11 +534,11 @@ tools = [
    'params': [param('action', 'create, append oder overwrite', True), param('ablage', 'create: Name der Ablage; leer, wenn nur eine beschreibbar ist'), param('fileId', 'append/overwrite: id oder Link des Google Docs'),
               param('title', 'create: Titel des Dokuments'), param('content', 'Inhalt als Markdown (Überschriften, Listen, Tabellen, Links)')],
    'display': {'version': 1, 'action': 'ein Google Doc schreiben', 'fields': [{'label': 'Aktion', 'path': 'action'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Dokument', 'path': 'fileId'}, {'label': 'Titel', 'path': 'title'}, {'label': 'Inhalt', 'path': 'content'}]}},
-  {'name': 'Google_Drive_Sheet', 'workflow': 'Sheet', 'effect': {'field': 'action', 'map': {'read_rows': 'read', 'append_rows': 'internal'}, 'default': 'external'},
-   'description': 'Google Sheets in den Google-Drive-Ablagen des KI-Mitarbeiters. action=read_rows: Zellen lesen (fileId; range optional, z. B. Tabelle1!A1:F50; ohne range die erste Tabelle ab A1, höchstens 200 Zeilen). action=append_rows: Zeilen unten anhängen (fileId; rows als JSON-Array von Zeilen, z. B. [["2026-12-20","Beleg",12.5]]; range optional für eine bestimmte Tabelle, z. B. Tabelle1). Werte werden als reine Werte übernommen, keine Formeln. Schreiben nur in Ablagen mit Recht Lesen und Schreiben.' + SHARED,
-   'params': [param('action', 'read_rows oder append_rows', True), param('fileId', 'id oder Link des Google Sheets', True), param('range', 'Bereich, z. B. Tabelle1!A1:F50; leer = erste Tabelle'),
-              param('rows', 'append_rows: JSON-Array von Zeilen, z. B. [["2026-12-20","Beleg",12.5]]')],
-   'display': {'version': 1, 'action': 'ein Google Sheet ergänzen', 'fields': [{'label': 'Aktion', 'path': 'action'}, {'label': 'Tabelle', 'path': 'fileId'}, {'label': 'Bereich', 'path': 'range'}, {'label': 'Zeilen', 'path': 'rows'}]}},
+  {'name': 'Google_Drive_Sheet', 'workflow': 'Sheet', 'effect': {'field': 'action', 'map': {'read_rows': 'read', 'tabs': 'read', 'append_rows': 'internal', 'create': 'internal'}, 'default': 'external'},
+   'description': 'Google Sheets in den Google-Drive-Ablagen des KI-Mitarbeiters. action=tabs: Tabellenblätter eines Sheets auflisten (fileId; Name, Zeilen, Spalten). action=read_rows: Zellen lesen (fileId; range optional, z. B. Tabelle1!A1:F50; ohne range die erste Tabelle ab A1, höchstens 200 Zeilen). action=append_rows: Zeilen unten anhängen (fileId; rows als JSON-Array von Zeilen, z. B. [["2026-12-20","Beleg",12.5]]; range optional für ein bestimmtes Blatt, z. B. Tabelle1). action=create: neues Google Sheet anlegen (title; ablage, leer wenn nur eine beschreibbar ist; rows optional als erste Zeilen, z. B. die Kopfzeile); liefert id und Link. Werte werden als reine Werte übernommen, keine Formeln. Schreiben nur in Ablagen mit Recht Lesen und Schreiben.' + SHARED,
+   'params': [param('action', 'tabs, read_rows, append_rows oder create', True), param('fileId', 'id oder Link des Google Sheets (nicht bei create)'), param('range', 'Bereich, z. B. Tabelle1!A1:F50; leer = erste Tabelle'),
+              param('rows', 'JSON-Array von Zeilen, z. B. [["2026-12-20","Beleg",12.5]]'), param('title', 'create: Name des neuen Sheets'), param('ablage', 'create: Name der Ablage; leer, wenn nur eine beschreibbar ist')],
+   'display': {'version': 1, 'action': 'mit einem Google Sheet arbeiten', 'fields': [{'label': 'Aktion', 'path': 'action'}, {'label': 'Tabelle', 'path': 'fileId'}, {'label': 'Titel', 'path': 'title'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Bereich', 'path': 'range'}, {'label': 'Zeilen', 'path': 'rows'}]}},
 ]
 
 bundle = {'format': 1, 'id': 'google-drive', 'name': 'Google Drive', 'version': VERSION, 'pluginApi': 2,

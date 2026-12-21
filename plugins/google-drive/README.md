@@ -27,7 +27,7 @@ Empfehlung: ein eigenes Google-Konto für die KI-Mitarbeiter (z. B. agenten@firm
 Eine Ablage umfasst alle Unterordner. Ein KI-Mitarbeiter kann bis zu 10 Ablagen haben; unter dem Namen spricht er eine Ablage an, ein zweiter Eintrag mit demselben Namen ersetzt die Zuordnung. Das Recht in der Zuordnung legt fest, was er darf, auch wenn Google mehr erlaubt.
 
 ## Schritt 3 · Werkzeuge freigeben
-In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* einzeln freigeben: **Google Drive** (suchen, lesen, Dateien verwalten), **Google Drive Doc** (Google Docs schreiben), **Google Drive Sheet** (Google Sheets lesen und ergänzen). Lesen läuft ohne Rückfrage; ob er ohne Rückfrage schreibt, bestimmt seine Autonomiestufe.
+In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* einzeln freigeben: **Google Drive** (suchen, lesen, Dateien verwalten), **Google Drive Doc** (Google Docs schreiben), **Google Drive Sheet** (Google Sheets anlegen, lesen und ergänzen). Lesen läuft ohne Rückfrage; ob er ohne Rückfrage schreibt, bestimmt seine Autonomiestufe.
 
 ## Was die Werkzeuge tun
 | Werkzeug | Aktion | Wirkung | Verhalten |
@@ -41,8 +41,10 @@ In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* einzeln freigeben: 
 | `Google_Drive_Doc` | `create` | Intern | Neues Google Doc aus Markdown in einer Ablage; liefert id und Link |
 | `Google_Drive_Doc` | `append` | Intern | Markdown ans Ende eines Google Docs anhängen |
 | `Google_Drive_Doc` | `overwrite` | Intern | Inhalt eines Google Docs ersetzen; der vorige Stand bleibt im Versionsverlauf von Google. Nach gekürztem Lesen nur anhängen |
+| `Google_Drive_Sheet` | `tabs` | Lesen | Tabellenblätter eines Sheets mit Zeilen- und Spaltenzahl |
 | `Google_Drive_Sheet` | `read_rows` | Lesen | Zellen eines Bereichs, ohne Bereich die erste Tabelle ab A1; höchstens 200 Zeilen |
 | `Google_Drive_Sheet` | `append_rows` | Intern | Zeilen unten anhängen (`rows` als JSON-Array von Zeilen), als reine Werte ohne Formeln (Schutz vor eingeschleusten Formeln) |
+| `Google_Drive_Sheet` | `create` | Intern | Neues Google Sheet in einer Ablage, optional mit ersten Zeilen (z. B. Kopfzeile); liefert id und Link |
 
 Jede Datei wird vor dem Zugriff geprüft: Sie muss in einer zugeordneten Ablage liegen (auch in Unterordnern), Schreiben nur mit Recht *Lesen und Schreiben*. Die Suche durchsucht das ganze Konto, zurück gehen nur Treffer aus den Ablagen; bei sehr vielen Treffern außerhalb genauer suchen. Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien.
 
@@ -58,7 +60,7 @@ Jede Datei wird vor dem Zugriff geprüft: Sie muss in einer zugeordneten Ablage 
 | Sheet: „Bereich prüfen“ | Tabellenname im Bereich falsch | Bereich wie `Tabelle1!A1:F50` angeben |
 
 ## Updates
-*Einstellungen → Plugins → Installiert → Aktualisieren*; Ablagen bleiben erhalten. 1.0.1 ersetzt 1.0.0, die sich nicht installieren ließ (Workflows verwiesen aufeinander und wurden gleichzeitig veröffentlicht). 1.0.2: Google Docs und Textdateien lesen funktioniert (1.0.1 sah den Inhalt nicht). 1.1: umbenennen, verschieben, Ordner anlegen, löschen (Papierkorb); in der Personalakte nichts neu freizugeben, die Aktionen gehören zu **Google Drive**.
+*Einstellungen → Plugins → Installiert → Aktualisieren*; Ablagen bleiben erhalten. 1.0.1 ersetzt 1.0.0, die sich nicht installieren ließ (Workflows verwiesen aufeinander und wurden gleichzeitig veröffentlicht). 1.0.2: Google Docs und Textdateien lesen funktioniert (1.0.1 sah den Inhalt nicht). 1.1: umbenennen, verschieben, Ordner anlegen, löschen (Papierkorb); in der Personalakte nichts neu freizugeben, die Aktionen gehören zu **Google Drive**. 1.2: Google Sheets anlegen und Tabellenblätter auflisten (Werkzeug **Google Drive Sheet**).
 
 ## Daten und Betrieb ohne Portal
 - Zugang *plugin google-drive · Google* (n8n-Credential, Typ Google OAuth2 API, Bereich Drive).
