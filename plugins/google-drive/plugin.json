@@ -2,7 +2,7 @@
  "format": 1,
  "id": "google-drive",
  "name": "Google Drive",
- "version": "1.0.1",
+ "version": "1.0.2",
  "pluginApi": 2,
  "description": "Dateien in Google Drive suchen und lesen, Google Docs schreiben und Google Sheets ergänzen; Anmeldung bei Google direkt im Plugin (OAuth). Je KI-Mitarbeiter mehrere benannte Ablagen (Ordner) mit eigenem Recht.",
  "requires": [
@@ -678,7 +678,8 @@
          "response": {
           "fullResponse": true,
           "neverError": true,
-          "responseFormat": "text"
+          "responseFormat": "text",
+          "outputPropertyName": "body"
          }
         }
        }
@@ -694,7 +695,7 @@
       ],
       "parameters": {
        "mode": "runOnceForAllItems",
-       "jsCode": "// Google-Docs-Export ohne Kopf, Stile und Skripte; Markdown-Umwandlung folgt im nächsten Knoten.\nconst r = $input.first().json, e = $('Evaluate').first().json;\nif (r.statusCode !== 200 || typeof r.body !== 'string') return [{ json: { route: 'failed', ok: false, error: 'Das Google Doc „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];\nconst body = (r.body.match(/<body\\b[^>]*>([\\s\\S]*)<\\/body>/i) ?? [null, r.body])[1];\nconst html = body.replace(/<(style|script)\\b[\\s\\S]*?<\\/\\1>/gi, '').replace(/\\s(style|class|id)=\"[^\"]*\"/gi, '');\nreturn [{ json: { route: 'ok', html, existing: r.body } }];"
+       "jsCode": "// Google-Docs-Export ohne Kopf, Stile und Skripte; Markdown-Umwandlung folgt im nächsten Knoten.\nconst r = $input.first().json, e = $('Evaluate').first().json, text = r.body ?? r.data;\nif (r.statusCode !== 200 || typeof text !== 'string') return [{ json: { route: 'failed', ok: false, error: 'Das Google Doc „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];\nconst body = (text.match(/<body\\b[^>]*>([\\s\\S]*)<\\/body>/i) ?? [null, text])[1];\nconst html = body.replace(/<(style|script)\\b[\\s\\S]*?<\\/\\1>/gi, '').replace(/\\s(style|class|id)=\"[^\"]*\"/gi, '');\nreturn [{ json: { route: 'ok', html, existing: text } }];"
       }
      },
      {
@@ -1019,7 +1020,8 @@
          "response": {
           "fullResponse": true,
           "neverError": true,
-          "responseFormat": "text"
+          "responseFormat": "text",
+          "outputPropertyName": "body"
          }
         }
        }
@@ -1069,7 +1071,7 @@
       ],
       "parameters": {
        "mode": "runOnceForAllItems",
-       "jsCode": "// Ergebnis von read/read_rows, gekürzt auf maxReadChars bzw. maxRows.\nconst e = $('Evaluate').first().json, cfg = $('Configuration').first().json, r = $input.first().json;\nconst cut = s => s.length > cfg.maxReadChars ? { content: s.slice(0, cfg.maxReadChars), truncated: true } : { content: s };\nif (e.route === 'rows') {\n  if (r.statusCode !== 200) return [{ json: { ok: false, error: 'Das Google Sheet „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + (r.statusCode === 400 ? ', Bereich prüfen' : '') + ').' } }];\n  const rows = (Array.isArray(r.body?.values) ? r.body.values : []).slice(0, cfg.maxRows);\n  return [{ json: { ok: true, file: e.file, range: r.body?.range ?? null, rows, ...(rows.length >= cfg.maxRows ? { truncated: true } : {}) } }];\n}\nif (e.route === 'media') {\n  if (r.statusCode !== 200) return [{ json: { ok: false, error: '„' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];\n  return [{ json: { ok: true, file: e.file, format: 'text', ...cut(typeof r.body === 'string' ? r.body : JSON.stringify(r.body)) } }];\n}\nconst md = String(r.markdown ?? '').replace(/\\n{3,}/g, '\\n\\n').trim();\nreturn [{ json: { ok: true, file: e.file, format: 'markdown', ...cut(md) } }];"
+       "jsCode": "// Ergebnis von read/read_rows, gekürzt auf maxReadChars bzw. maxRows.\nconst e = $('Evaluate').first().json, cfg = $('Configuration').first().json, r = $input.first().json;\nconst cut = s => s.length > cfg.maxReadChars ? { content: s.slice(0, cfg.maxReadChars), truncated: true } : { content: s };\nif (e.route === 'rows') {\n  if (r.statusCode !== 200) return [{ json: { ok: false, error: 'Das Google Sheet „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + (r.statusCode === 400 ? ', Bereich prüfen' : '') + ').' } }];\n  const rows = (Array.isArray(r.body?.values) ? r.body.values : []).slice(0, cfg.maxRows);\n  return [{ json: { ok: true, file: e.file, range: r.body?.range ?? null, rows, ...(rows.length >= cfg.maxRows ? { truncated: true } : {}) } }];\n}\nif (e.route === 'media') {\n  if (r.statusCode !== 200) return [{ json: { ok: false, error: '„' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];\n  const t = r.body ?? r.data;\n  return [{ json: { ok: true, file: e.file, format: 'text', ...cut(typeof t === 'string' ? t : JSON.stringify(t ?? '')) } }];\n}\nconst md = String(r.markdown ?? '').replace(/\\n{3,}/g, '\\n\\n').trim();\nreturn [{ json: { ok: true, file: e.file, format: 'markdown', ...cut(md) } }];"
       }
      },
      {
@@ -2132,7 +2134,8 @@
          "response": {
           "fullResponse": true,
           "neverError": true,
-          "responseFormat": "text"
+          "responseFormat": "text",
+          "outputPropertyName": "body"
          }
         }
        }
@@ -2148,7 +2151,7 @@
       ],
       "parameters": {
        "mode": "runOnceForAllItems",
-       "jsCode": "// Google-Docs-Export ohne Kopf, Stile und Skripte; Markdown-Umwandlung folgt im nächsten Knoten.\nconst r = $input.first().json, e = $('Evaluate').first().json;\nif (r.statusCode !== 200 || typeof r.body !== 'string') return [{ json: { route: 'failed', ok: false, error: 'Das Google Doc „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];\nconst body = (r.body.match(/<body\\b[^>]*>([\\s\\S]*)<\\/body>/i) ?? [null, r.body])[1];\nconst html = body.replace(/<(style|script)\\b[\\s\\S]*?<\\/\\1>/gi, '').replace(/\\s(style|class|id)=\"[^\"]*\"/gi, '');\nreturn [{ json: { route: 'ok', html, existing: r.body } }];"
+       "jsCode": "// Google-Docs-Export ohne Kopf, Stile und Skripte; Markdown-Umwandlung folgt im nächsten Knoten.\nconst r = $input.first().json, e = $('Evaluate').first().json, text = r.body ?? r.data;\nif (r.statusCode !== 200 || typeof text !== 'string') return [{ json: { route: 'failed', ok: false, error: 'Das Google Doc „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];\nconst body = (text.match(/<body\\b[^>]*>([\\s\\S]*)<\\/body>/i) ?? [null, text])[1];\nconst html = body.replace(/<(style|script)\\b[\\s\\S]*?<\\/\\1>/gi, '').replace(/\\s(style|class|id)=\"[^\"]*\"/gi, '');\nreturn [{ json: { route: 'ok', html, existing: text } }];"
       }
      },
      {
@@ -2473,7 +2476,8 @@
          "response": {
           "fullResponse": true,
           "neverError": true,
-          "responseFormat": "text"
+          "responseFormat": "text",
+          "outputPropertyName": "body"
          }
         }
        }
@@ -2523,7 +2527,7 @@
       ],
       "parameters": {
        "mode": "runOnceForAllItems",
-       "jsCode": "// Ergebnis von read/read_rows, gekürzt auf maxReadChars bzw. maxRows.\nconst e = $('Evaluate').first().json, cfg = $('Configuration').first().json, r = $input.first().json;\nconst cut = s => s.length > cfg.maxReadChars ? { content: s.slice(0, cfg.maxReadChars), truncated: true } : { content: s };\nif (e.route === 'rows') {\n  if (r.statusCode !== 200) return [{ json: { ok: false, error: 'Das Google Sheet „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + (r.statusCode === 400 ? ', Bereich prüfen' : '') + ').' } }];\n  const rows = (Array.isArray(r.body?.values) ? r.body.values : []).slice(0, cfg.maxRows);\n  return [{ json: { ok: true, file: e.file, range: r.body?.range ?? null, rows, ...(rows.length >= cfg.maxRows ? { truncated: true } : {}) } }];\n}\nif (e.route === 'media') {\n  if (r.statusCode !== 200) return [{ json: { ok: false, error: '„' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];\n  return [{ json: { ok: true, file: e.file, format: 'text', ...cut(typeof r.body === 'string' ? r.body : JSON.stringify(r.body)) } }];\n}\nconst md = String(r.markdown ?? '').replace(/\\n{3,}/g, '\\n\\n').trim();\nreturn [{ json: { ok: true, file: e.file, format: 'markdown', ...cut(md) } }];"
+       "jsCode": "// Ergebnis von read/read_rows, gekürzt auf maxReadChars bzw. maxRows.\nconst e = $('Evaluate').first().json, cfg = $('Configuration').first().json, r = $input.first().json;\nconst cut = s => s.length > cfg.maxReadChars ? { content: s.slice(0, cfg.maxReadChars), truncated: true } : { content: s };\nif (e.route === 'rows') {\n  if (r.statusCode !== 200) return [{ json: { ok: false, error: 'Das Google Sheet „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + (r.statusCode === 400 ? ', Bereich prüfen' : '') + ').' } }];\n  const rows = (Array.isArray(r.body?.values) ? r.body.values : []).slice(0, cfg.maxRows);\n  return [{ json: { ok: true, file: e.file, range: r.body?.range ?? null, rows, ...(rows.length >= cfg.maxRows ? { truncated: true } : {}) } }];\n}\nif (e.route === 'media') {\n  if (r.statusCode !== 200) return [{ json: { ok: false, error: '„' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];\n  const t = r.body ?? r.data;\n  return [{ json: { ok: true, file: e.file, format: 'text', ...cut(typeof t === 'string' ? t : JSON.stringify(t ?? '')) } }];\n}\nconst md = String(r.markdown ?? '').replace(/\\n{3,}/g, '\\n\\n').trim();\nreturn [{ json: { ok: true, file: e.file, format: 'markdown', ...cut(md) } }];"
       }
      },
      {
@@ -3586,7 +3590,8 @@
          "response": {
           "fullResponse": true,
           "neverError": true,
-          "responseFormat": "text"
+          "responseFormat": "text",
+          "outputPropertyName": "body"
          }
         }
        }
@@ -3602,7 +3607,7 @@
       ],
       "parameters": {
        "mode": "runOnceForAllItems",
-       "jsCode": "// Google-Docs-Export ohne Kopf, Stile und Skripte; Markdown-Umwandlung folgt im nächsten Knoten.\nconst r = $input.first().json, e = $('Evaluate').first().json;\nif (r.statusCode !== 200 || typeof r.body !== 'string') return [{ json: { route: 'failed', ok: false, error: 'Das Google Doc „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];\nconst body = (r.body.match(/<body\\b[^>]*>([\\s\\S]*)<\\/body>/i) ?? [null, r.body])[1];\nconst html = body.replace(/<(style|script)\\b[\\s\\S]*?<\\/\\1>/gi, '').replace(/\\s(style|class|id)=\"[^\"]*\"/gi, '');\nreturn [{ json: { route: 'ok', html, existing: r.body } }];"
+       "jsCode": "// Google-Docs-Export ohne Kopf, Stile und Skripte; Markdown-Umwandlung folgt im nächsten Knoten.\nconst r = $input.first().json, e = $('Evaluate').first().json, text = r.body ?? r.data;\nif (r.statusCode !== 200 || typeof text !== 'string') return [{ json: { route: 'failed', ok: false, error: 'Das Google Doc „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];\nconst body = (text.match(/<body\\b[^>]*>([\\s\\S]*)<\\/body>/i) ?? [null, text])[1];\nconst html = body.replace(/<(style|script)\\b[\\s\\S]*?<\\/\\1>/gi, '').replace(/\\s(style|class|id)=\"[^\"]*\"/gi, '');\nreturn [{ json: { route: 'ok', html, existing: text } }];"
       }
      },
      {
@@ -3927,7 +3932,8 @@
          "response": {
           "fullResponse": true,
           "neverError": true,
-          "responseFormat": "text"
+          "responseFormat": "text",
+          "outputPropertyName": "body"
          }
         }
        }
@@ -3977,7 +3983,7 @@
       ],
       "parameters": {
        "mode": "runOnceForAllItems",
-       "jsCode": "// Ergebnis von read/read_rows, gekürzt auf maxReadChars bzw. maxRows.\nconst e = $('Evaluate').first().json, cfg = $('Configuration').first().json, r = $input.first().json;\nconst cut = s => s.length > cfg.maxReadChars ? { content: s.slice(0, cfg.maxReadChars), truncated: true } : { content: s };\nif (e.route === 'rows') {\n  if (r.statusCode !== 200) return [{ json: { ok: false, error: 'Das Google Sheet „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + (r.statusCode === 400 ? ', Bereich prüfen' : '') + ').' } }];\n  const rows = (Array.isArray(r.body?.values) ? r.body.values : []).slice(0, cfg.maxRows);\n  return [{ json: { ok: true, file: e.file, range: r.body?.range ?? null, rows, ...(rows.length >= cfg.maxRows ? { truncated: true } : {}) } }];\n}\nif (e.route === 'media') {\n  if (r.statusCode !== 200) return [{ json: { ok: false, error: '„' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];\n  return [{ json: { ok: true, file: e.file, format: 'text', ...cut(typeof r.body === 'string' ? r.body : JSON.stringify(r.body)) } }];\n}\nconst md = String(r.markdown ?? '').replace(/\\n{3,}/g, '\\n\\n').trim();\nreturn [{ json: { ok: true, file: e.file, format: 'markdown', ...cut(md) } }];"
+       "jsCode": "// Ergebnis von read/read_rows, gekürzt auf maxReadChars bzw. maxRows.\nconst e = $('Evaluate').first().json, cfg = $('Configuration').first().json, r = $input.first().json;\nconst cut = s => s.length > cfg.maxReadChars ? { content: s.slice(0, cfg.maxReadChars), truncated: true } : { content: s };\nif (e.route === 'rows') {\n  if (r.statusCode !== 200) return [{ json: { ok: false, error: 'Das Google Sheet „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + (r.statusCode === 400 ? ', Bereich prüfen' : '') + ').' } }];\n  const rows = (Array.isArray(r.body?.values) ? r.body.values : []).slice(0, cfg.maxRows);\n  return [{ json: { ok: true, file: e.file, range: r.body?.range ?? null, rows, ...(rows.length >= cfg.maxRows ? { truncated: true } : {}) } }];\n}\nif (e.route === 'media') {\n  if (r.statusCode !== 200) return [{ json: { ok: false, error: '„' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];\n  const t = r.body ?? r.data;\n  return [{ json: { ok: true, file: e.file, format: 'text', ...cut(typeof t === 'string' ? t : JSON.stringify(t ?? '')) } }];\n}\nconst md = String(r.markdown ?? '').replace(/\\n{3,}/g, '\\n\\n').trim();\nreturn [{ json: { ok: true, file: e.file, format: 'markdown', ...cut(md) } }];"
       }
      },
      {

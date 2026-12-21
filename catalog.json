@@ -80,14 +80,14 @@
   {
    "id": "google-drive",
    "name": "Google Drive",
-   "version": "1.0.1",
+   "version": "1.0.2",
    "description": "Dateien in Google Drive suchen und lesen, Google Docs schreiben und Google Sheets ergänzen; Anmeldung bei Google direkt im Plugin (OAuth). Je KI-Mitarbeiter mehrere benannte Ablagen (Ordner) mit eigenem Recht.",
    "author": "AI-XForce",
    "license": "Apache-2.0",
    "tier": "official",
    "pluginApi": 2,
-   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-drive-1.0.1.xforce-plugin.json",
-   "sha256": "8789c03b7bc3c7a333c953c22e59a9b85a9f03d878830a33a8f7d17dd41801af",
+   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-drive-1.0.2.xforce-plugin.json",
+   "sha256": "50d5d262a78727d9ce25c9e84d11a5e3d1750c51a08fad1f2a7be4c0a80b8a37",
    "access": {
     "internet": [
      "www.googleapis.com",
@@ -118,6 +118,12 @@
     "Google_Drive_Sheet"
    ],
    "previous": [
+    {
+     "version": "1.0.1",
+     "pluginApi": 2,
+     "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/google-drive-1.0.1.xforce-plugin.json",
+     "sha256": "8789c03b7bc3c7a333c953c22e59a9b85a9f03d878830a33a8f7d17dd41801af"
+    },
     {
      "version": "1.0.0",
      "pluginApi": 2,

@@ -41,7 +41,7 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 2);
-  assert.equal(p.version, "1.0.1");
+  assert.equal(p.version, "1.0.2");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
   assert.deepEqual(p.tools.map((t) => [t.name, t.workflow]), [["Google_Drive", "Drive"], ["Google_Drive_Doc", "Doc"], ["Google_Drive_Sheet", "Sheet"]]);
@@ -166,6 +166,10 @@ test("Lesen formatiert: Markdown gekürzt, Zeilen begrenzt", () => {
   assert.deepEqual(rows.rows, [["a", "b"], ["1", "2"]]);
   const clean = run("Drive", "Clean Export", [{ statusCode: 200, body: '<html><head><style>p{}</style></head><body class="c"><p style="x" class="c1">Hallo</p></body></html>' }], { Evaluate: [ev("export")] })[0];
   assert.equal(clean.html, "<p>Hallo</p>");
+  // n8n legt Text-Antworten mit fullResponse unter outputPropertyName ab: fest auf „body“, Code liest zur Sicherheit auch „data“.
+  for (const n of ["Google Export", "Google Media"]) assert.equal(node("Drive", n).parameters.options.response.response.outputPropertyName, "body", n);
+  assert.equal(run("Drive", "Clean Export", [{ statusCode: 200, data: "<html><body><p>Hallo</p></body></html>" }], { Evaluate: [ev("export")] })[0].html, "<p>Hallo</p>");
+  assert.equal(run("Drive", "Format Read", [{ statusCode: 200, data: "Notiz" }], { Evaluate: [ev("media")], Configuration: [cfg] })[0].content, "Notiz");
 });
 
 test("Seite: Ablage per Ordner-Link, Recht aus Googles Ordnerrechten, ohne Verbindung keine Zuordnung", () => {

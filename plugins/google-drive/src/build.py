@@ -3,7 +3,7 @@ import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools'))
 import google_oauth as G
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '1.0.1'
+VERSION = '1.0.2'
 MAX_ABLAGEN = 10  # je KI-Mitarbeiter
 # Eigene Google-Verbindung des Plugins (OAuth, Einrichtung auf der Plugin-Seite); das System Setup bleibt anbieterneutral.
 SCOPE = 'https://www.googleapis.com/auth/drive'
@@ -30,7 +30,8 @@ def switch(name, keys, p):
 def google(name, p, method='GET', body=None, text=False):
     # Google-APIs mit der Google-Verbindung des Plugins; URL (und Körper) aus dem Item, Antworten nie als Fehler.
     # Methode und sendBody fest je Knoten: n8n wertet sendBody nicht als Ausdruck aus.
-    opts = {'timeout': 30000, 'response': {'response': {'fullResponse': True, 'neverError': True, **({'responseFormat': 'text'} if text else {})}}}
+    # Text-Antworten legt n8n mit fullResponse unter outputPropertyName ab (Standard „data“), nicht unter „body“: deshalb fest „body“.
+    opts = {'timeout': 30000, 'response': {'response': {'fullResponse': True, 'neverError': True, **({'responseFormat': 'text', 'outputPropertyName': 'body'} if text else {})}}}
     prm = {'method': method, 'url': '={{ $json.url }}', 'authentication': 'predefinedCredentialType', 'nodeCredentialType': 'googleOAuth2Api', 'options': opts}
     if body == 'json': prm.update({'sendBody': True, 'specifyBody': 'json', 'jsonBody': '={{ JSON.stringify($json.body) }}'})
     if body == 'multipart': prm.update({'sendBody': True, 'contentType': 'raw', 'rawContentType': 'multipart/related; boundary=xforce', 'body': '={{ $json.raw }}'})
@@ -190,11 +191,11 @@ return [{ json: { route: 'done', ok: true, file, message: 'Den Inhalt dieses Dat
 """
 clean_html = r"""
 // Google-Docs-Export ohne Kopf, Stile und Skripte; Markdown-Umwandlung folgt im nächsten Knoten.
-const r = $input.first().json, e = $('Evaluate').first().json;
-if (r.statusCode !== 200 || typeof r.body !== 'string') return [{ json: { route: 'failed', ok: false, error: 'Das Google Doc „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];
-const body = (r.body.match(/<body\b[^>]*>([\s\S]*)<\/body>/i) ?? [null, r.body])[1];
+const r = $input.first().json, e = $('Evaluate').first().json, text = r.body ?? r.data;
+if (r.statusCode !== 200 || typeof text !== 'string') return [{ json: { route: 'failed', ok: false, error: 'Das Google Doc „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];
+const body = (text.match(/<body\b[^>]*>([\s\S]*)<\/body>/i) ?? [null, text])[1];
 const html = body.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, '').replace(/\s(style|class|id)="[^"]*"/gi, '');
-return [{ json: { route: 'ok', html, existing: r.body } }];
+return [{ json: { route: 'ok', html, existing: text } }];
 """
 format_read = r"""
 // Ergebnis von read/read_rows, gekürzt auf maxReadChars bzw. maxRows.
@@ -207,7 +208,8 @@ if (e.route === 'rows') {
 }
 if (e.route === 'media') {
   if (r.statusCode !== 200) return [{ json: { ok: false, error: '„' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];
-  return [{ json: { ok: true, file: e.file, format: 'text', ...cut(typeof r.body === 'string' ? r.body : JSON.stringify(r.body)) } }];
+  const t = r.body ?? r.data;
+  return [{ json: { ok: true, file: e.file, format: 'text', ...cut(typeof t === 'string' ? t : JSON.stringify(t ?? '')) } }];
 }
 const md = String(r.markdown ?? '').replace(/\n{3,}/g, '\n\n').trim();
 return [{ json: { ok: true, file: e.file, format: 'markdown', ...cut(md) } }];
