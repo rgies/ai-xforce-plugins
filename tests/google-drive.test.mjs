@@ -41,7 +41,7 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 4);
-  assert.equal(p.version, "1.4.2");
+  assert.equal(p.version, "1.4.3");
   assert.ok(p.requires.includes("WORKFLOW:Plugin Files"), "Smart Files nur über den Kern");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");

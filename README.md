@@ -22,15 +22,16 @@ Per Pull Request mit `plugins/<id>/plugin.json`, README des Plugins, Tests und d
 1. Paketformat, Version `x.y.z`, Plugin-Vertrag höchstens 2; README vorhanden.
 2. Kernbezüge nur über `requires` und nur aus der öffentlichen Kernschnittstelle (Autonomy Gate, Personnel lesend, Portal-Header-Auth, n8n-API, die drei n8n-Adressen); keine fest eingetragenen n8n-IDs.
 3. Werkzeuge deklarativ (ab Vertrag 2), Name mit der Plugin-ID (`Google_Calendar` ↔ `google-calendar`), keine reservierten Parameter (`mcpContextHeader`, `xforce`, `mode`, `approvalId`, `tool`, `target`, `effect`, `args`, `display`), Wirkung `read`/`internal`/`external` oder je Parameterwert; der Ziel-Workflow ist nur vom Autonomy Gate aufrufbar.
-4. Plugin-Seite genau unter `ai-xforce/plugin/<id>` mit der Header-Auth des Portals und ohne gespeicherte Läufe; öffentliche Endpunkte nur unter `…/public/` und in `access.public` genannt.
+4. Werkzeugbeschreibung beginnt mit genau einem kurzen Satz (höchstens 120 Zeichen) für die Fähigkeitenansicht der Personalakte, dann Leerzeile, dann die Regeln für den Agenten (nur hier geprüft, die Plugins API prüft es nicht).
+5. Plugin-Seite genau unter `ai-xforce/plugin/<id>` mit der Header-Auth des Portals und ohne gespeicherte Läufe; öffentliche Endpunkte nur unter `…/public/` und in `access.public` genannt.
 
 **Beim Review (Maintainer):**
-5. Code-Knoten und HTTP-Aufrufe vollständig gelesen: keine Daten an andere Ziele als die in `access` genannten, keine Geheimnisse in Tabellen, Antworten oder gespeicherten Läufen.
-6. Werkzeugbeschreibung erklärt Wirkung und Grenzen selbst (der Agent sieht nur sie); allgemein formuliert, ohne Annahmen über andere Plugins.
-7. Plugin-Daten in eigenen Tabellen und Zugängen, ohne Portal in n8n pflegbar; Identität und Herkunft nur aus `xforce`.
+6. Code-Knoten und HTTP-Aufrufe vollständig gelesen: keine Daten an andere Ziele als die in `access` genannten, keine Geheimnisse in Tabellen, Antworten oder gespeicherten Läufen.
+7. Werkzeugbeschreibung erklärt Wirkung und Grenzen selbst (der Agent sieht nur sie); allgemein formuliert, ohne Annahmen über andere Plugins.
+8. Plugin-Daten in eigenen Tabellen und Zugängen, ohne Portal in n8n pflegbar; Identität und Herkunft nur aus `xforce`.
    Plugin-Workflows rufen einander nicht auf (die Plugins API veröffentlicht sie gleichzeitig).
    Verbindungen zu Fremddiensten (Google, Microsoft …) stellt jedes Plugin selbst her (eigener Zugang, Einrichtung auf der Plugin-Seite); keine Verbindung aus dem Kern oder aus einem anderen Plugin.
-8. Hauptversion erhöht, wenn Werkzeuge entfallen oder sich das Datenmodell anders als durch neue Spalten ändert.
+9. Hauptversion erhöht, wenn Werkzeuge entfallen oder sich das Datenmodell anders als durch neue Spalten ändert.
 
 Plugins laufen in n8n mit vollem Vertrauen. Schutz sind diese Prüfung, die feste Prüfsumme und die Bestätigung der angezeigten Zugriffe beim Installieren.
 

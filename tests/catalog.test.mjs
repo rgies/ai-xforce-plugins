@@ -16,6 +16,8 @@ test("Kernschnittstelle, Werkzeuge, Webhooks, Läufe und feste IDs", () => {
   p = copy(); p.tools[0].name = "Calendar_Read"; assert.match(errs(p), /Name muss zur Plugin-ID passen/);
   p = copy(); p.tools[0].params.push({ name: "xforce", type: "string", description: "x" }); assert.match(errs(p), /reserviert/);
   p = copy(); p.tools[0].node = {}; assert.match(errs(p), /ab Plugin-Vertrag 2 deklarativ/);
+  p = copy(); p.tools[0].description = p.tools[0].description.replace("\n\n", " "); assert.match(errs(p), /kurzen Satz/, "Kurzsatz als eigener Absatz");
+  p = copy(); p.tools[0].description = "x".repeat(121) + ".\n\nRegeln."; assert.match(errs(p), /kurzen Satz/, "Kurzsatz höchstens 120 Zeichen");
   p = copy(); p.workflows[0].workflow.settings.callerPolicy = "any"; assert.match(errs(p), /callerPolicy/);
   p = copy(); delete p.workflows[1].workflow.nodes[0].parameters.authentication; assert.match(errs(p), /Header-Auth/);
   p = copy(); p.workflows[1].workflow.nodes.push({ name: "Hook", type: "n8n-nodes-base.webhook", parameters: { path: "ai-xforce/plugin/google-calendar/public/cb" } });

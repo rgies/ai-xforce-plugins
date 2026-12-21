@@ -2,7 +2,7 @@
  "format": 1,
  "id": "google-calendar",
  "name": "Google Kalender",
- "version": "2.3.0",
+ "version": "2.3.1",
  "pluginApi": 2,
  "description": "Termine im Google Kalender lesen und eintragen; Anmeldung bei Google direkt im Plugin (OAuth). Werkzeug Google Calendar (lesen, eintragen, eigene Termine ändern und löschen); je KI-Mitarbeiter mehrere benannte Kalender mit eigenem Recht.",
  "requires": [
@@ -1756,7 +1756,7 @@
     },
     "default": "external"
    },
-   "description": "Google Kalender des KI-Mitarbeiters. action=read: Termine bzw. belegte Zeiten eines Zeitraums (höchstens 31 Tage, ohne from/to die nächsten 7 Tage); ohne calendar alle zugeordneten Kalender. action=create: Termin eintragen, ohne Gäste und ohne Benachrichtigung; vorher mit read prüfen, dass der Zeitraum frei ist. action=update/delete: Termin ändern bzw. löschen, nur Termine mit id aus read (von AI-XForce angelegt); bei update nur die zu ändernden Felder angeben. calendar = Name eines zugeordneten Kalenders; ein unbekannter Name liefert die verfügbaren. Zeiten als ISO 8601 mit Uhrzeit. Bei Fragen zur Verfügbarkeit alle verfügbaren Kalender-Werkzeuge prüfen. Erfolg nur melden, wenn die Änderung ausgeführt oder eine Freigabe angelegt wurde. Beschreibung und Teilnehmer werden nie geliefert.",
+   "description": "Liest, erstellt, ändert und löscht Termine in den zugeordneten Google Kalendern.\n\naction=read: Termine bzw. belegte Zeiten eines Zeitraums (höchstens 31 Tage, ohne from/to die nächsten 7 Tage); ohne calendar alle zugeordneten Kalender. action=create: Termin eintragen, ohne Gäste und ohne Benachrichtigung; vorher mit read prüfen, dass der Zeitraum frei ist. action=update/delete: Termin ändern bzw. löschen, nur Termine mit id aus read (von AI-XForce angelegt); bei update nur die zu ändernden Felder angeben. calendar = Name eines zugeordneten Kalenders; ein unbekannter Name liefert die verfügbaren. Zeiten als ISO 8601 mit Uhrzeit. Bei Fragen zur Verfügbarkeit alle verfügbaren Kalender-Werkzeuge prüfen. Erfolg nur melden, wenn die Änderung ausgeführt oder eine Freigabe angelegt wurde. Beschreibung und Teilnehmer werden nie geliefert.",
    "params": [
     {
      "name": "action",

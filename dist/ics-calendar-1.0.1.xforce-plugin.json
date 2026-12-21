@@ -1,0 +1,1147 @@
+{
+ "format": 1,
+ "id": "ics-calendar",
+ "name": "ICS-Kalender",
+ "version": "1.0.1",
+ "pluginApi": 2,
+ "description": "Abonnierte Kalender (Google, Apple, Outlook u. a.) über ihre private ICS- bzw. Webcal-Adresse lesen. Werkzeug Ics Calendar, nur lesend; je KI-Mitarbeiter mehrere benannte Kalender.",
+ "requires": [
+  "WORKFLOW:Autonomy Gate",
+  "TABLE:Personnel",
+  "CREDENTIAL:Portal Header Auth"
+ ],
+ "access": {
+  "internet": [
+   "die eingetragenen Kalender-Adressen (nur HTTPS, öffentliche Hostnamen)"
+  ],
+  "coreData": [
+   "Personalakten (Name, Workflow) zur Zuordnung",
+   "Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)"
+  ],
+  "notes": [
+   "Speichert die privaten Kalender-Adressen in einer eigenen Tabelle; sie werden nie angezeigt und Läufe nicht gespeichert."
+  ]
+ },
+ "tables": [
+  {
+   "key": "Links",
+   "columns": [
+    {
+     "name": "memberId",
+     "type": "number"
+    },
+    {
+     "name": "name",
+     "type": "string"
+    },
+    {
+     "name": "url",
+     "type": "string"
+    },
+    {
+     "name": "host",
+     "type": "string"
+    },
+    {
+     "name": "timeZone",
+     "type": "string"
+    },
+    {
+     "name": "status",
+     "type": "string"
+    },
+    {
+     "name": "checkedAt",
+     "type": "date"
+    },
+    {
+     "name": "message",
+     "type": "string"
+    }
+   ]
+  }
+ ],
+ "workflows": [
+  {
+   "key": "Calendar",
+   "workflow": {
+    "name": "📆 ICS Calendar",
+    "description": "Liest die zugeordneten ICS-Kalender (Webcal-Adressen) eines KI-Mitarbeiters (Plugin ics-calendar).",
+    "nodes": [
+     {
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+       0,
+       0
+      ],
+      "parameters": {
+       "workflowInputs": {
+        "values": [
+         {
+          "name": "calendar"
+         },
+         {
+          "name": "from"
+         },
+         {
+          "name": "to"
+         },
+         {
+          "name": "mcpContextHeader"
+         },
+         {
+          "name": "xforce",
+          "type": "object"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "name": "Read Links",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       220,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Links}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Plan Call",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       440,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "const icsUrl = v => {\n  const u = String(v ?? '').trim().replace(/^webcals?:\\/\\//i, 'https://');\n  const m = u.length <= 2000 && u.match(/^https:\\/\\/([A-Za-z0-9.-]+)(?::(443))?(\\/[^\\s]*)?$/);\n  if (!m) return null;\n  const host = m[1].toLowerCase();\n  if (!host.includes('.') || /^[\\d.]+$/.test(host) || /(^|\\.)(localhost|local|internal|intranet|lan|home|corp|arpa)$/.test(host)) return null;\n  return { url: 'https://' + host + (m[3] ?? '/'), host };\n};\n\n// Ics_Calendar: benannte ICS-Kalender des aufrufenden KI-Mitarbeiters (Plugin-Tabelle Links); Aufrufer und Herkunft liefert das Autonomy Gate in xforce.\nconst i = $('Start').first().json, x = i.xforce;\nconst out = (error) => [{ json: { ok: false, error } }];\nif (!x || typeof x !== 'object' || x.version !== 1 || !Number.isSafeInteger(x.memberId)) return out('Kein gültiger Laufkontext.');\nconst mine = $('Read Links').all().map(r => r.json).filter(l => l && Number(l.memberId) === x.memberId && l.name && l.url)\n  .sort((a, b) => String(a.name).localeCompare(String(b.name))).slice(0, 10);\nif (!mine.length) return out('Mir ist kein ICS-Kalender zugeordnet.');\nconst wanted = typeof i.calendar === 'string' ? i.calendar.trim() : '';\nlet targets = mine;\nif (wanted) { const hit = mine.find(l => String(l.name).toLowerCase() === wanted.toLowerCase()); if (!hit) return out('Der ICS-Kalender „' + wanted.slice(0, 40) + '“ ist mir nicht zugeordnet. Verfügbar: ' + mine.map(l => l.name).join(', ') + '.'); targets = [hit]; }\nconst iso = v => typeof v === 'string' && v.length <= 40 && Number.isFinite(Date.parse(v)) ? v : null;\nconst from = iso(i.from) ?? new Date().toISOString(), to = iso(i.to) ?? new Date(Date.parse(from) + 7 * 864e5).toISOString();\nconst span = Date.parse(to) - Date.parse(from);\nif (!(span > 0) || span > 31 * 864e5) return out('Zeitraum ungültig (höchstens 31 Tage).');\nconst checked = targets.map(l => ({ l, u: icsUrl(l.url) })), invalid = checked.filter(v => !v.u).map(v => v.l.name);\nif (!checked.some(v => v.u)) return out('Die Adresse von ' + invalid.map(n => '„' + n + '“').join(', ') + ' ist ungültig; bitte neu zuordnen.');\nreturn checked.filter(v => v.u).map(({ l, u }) => ({ json: { ok: true, calendar: l.name, url: u.url, timeZone: l.timeZone || 'Europe/Berlin', from, to, external: x.external === true, invalid } }));"
+      }
+     },
+     {
+      "name": "Fetch?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       660,
+       0
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.ok === true }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Fetch ICS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       880,
+       -100
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "method": "GET",
+       "url": "={{ $json.url }}",
+       "sendHeaders": true,
+       "headerParameters": {
+        "parameters": [
+         {
+          "name": "Accept",
+          "value": "text/calendar, text/plain;q=0.5"
+         }
+        ]
+       },
+       "options": {
+        "timeout": 20000,
+        "redirect": {
+         "redirect": {
+          "followRedirects": false
+         }
+        },
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true,
+          "responseFormat": "text"
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Format Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1100,
+       -100
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// ICS-Auswertung ohne Bibliotheken (n8n-Code-Knoten): Termine eines Zeitraums inklusive Serien (RRULE), Ausnahmen (EXDATE),\n// geänderter Einzeltermine (RECURRENCE-ID) und Zeitzonen (TZID, auch gängige Windows-Namen). Wird in die Code-Knoten eingebettet.\nconst ICS_WIN = { 'W. Europe Standard Time': 'Europe/Berlin', 'Central Europe Standard Time': 'Europe/Budapest', 'Romance Standard Time': 'Europe/Paris',\n  'Central European Standard Time': 'Europe/Warsaw', 'GMT Standard Time': 'Europe/London', 'E. Europe Standard Time': 'Europe/Bucharest', 'FLE Standard Time': 'Europe/Helsinki',\n  'Eastern Standard Time': 'America/New_York', 'Central Standard Time': 'America/Chicago', 'Mountain Standard Time': 'America/Denver', 'Pacific Standard Time': 'America/Los_Angeles',\n  'UTC': 'UTC', 'Coordinated Universal Time': 'UTC' };\nconst icsTz = tz => { if (!tz) return null; const z = ICS_WIN[tz] ?? tz; try { new Intl.DateTimeFormat('en-US', { timeZone: z }); return z; } catch { return null; } };\nconst icsOffset = (tz, ms) => {\n  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })\n    .formatToParts(new Date(ms)).map(x => [x.type, x.value]));\n  return (Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - ms) / 60000;\n};\nconst icsZoned = (y, mo, d, h, mi, s, tz) => {\n  const guess = Date.UTC(y, mo - 1, d, h, mi, s); let t = guess - icsOffset(tz, guess) * 60000;\n  const off2 = icsOffset(tz, t); return guess - off2 * 60000;\n};\nconst icsFormat = (ms, tz) => {\n  const off = icsOffset(tz, ms), d = new Date(ms + off * 60000), pad = n => String(Math.abs(n)).padStart(2, '0');\n  return d.toISOString().slice(0, 19) + (off >= 0 ? '+' : '-') + pad(Math.trunc(off / 60)) + ':' + pad(off % 60);\n};\nconst icsUnescape = v => v.replace(/\\\\n/gi, ' ').replace(/\\\\([,;\\\\])/g, '$1').trim();\nfunction icsParse(text) {\n  const lines = String(text).replace(/\\r\\n?/g, '\\n').replace(/\\n[ \\t]/g, '').split('\\n');\n  const events = []; let cur = null, nested = 0, calTz = null;\n  for (const raw of lines) {\n    const up = raw.toUpperCase();\n    if (up === 'BEGIN:VEVENT') { cur = { exdates: [] }; nested = 0; continue; }\n    if (up === 'END:VEVENT') { if (cur) events.push(cur); cur = null; continue; }\n    if (cur && up.startsWith('BEGIN:')) { nested++; continue; }\n    if (cur && up.startsWith('END:')) { nested--; continue; }\n    const i = raw.indexOf(':'); if (i < 0) continue;\n    const [name, ...ps] = raw.slice(0, i).split(';'), value = raw.slice(i + 1), N = name.toUpperCase();\n    if (!cur) { if (N === 'X-WR-TIMEZONE') calTz = value.trim(); continue; }\n    if (nested > 0) continue; // VALARM u. Ä.\n    const params = Object.fromEntries(ps.map(p => { const j = p.indexOf('='); return [p.slice(0, j).toUpperCase(), p.slice(j + 1).replace(/^\"|\"$/g, '')]; }));\n    if (N === 'DTSTART' || N === 'DTEND' || N === 'RECURRENCE-ID') cur[N] = { value: value.trim(), params };\n    else if (N === 'EXDATE') for (const v of value.split(',')) cur.exdates.push({ value: v.trim(), params });\n    else if (['SUMMARY', 'LOCATION', 'TRANSP', 'STATUS', 'RRULE', 'UID', 'DURATION'].includes(N)) cur[N] = icsUnescape(value);\n  }\n  return { events, calTz };\n}\n// Zeitpunkt: { ms, allDay, tz, y, mo, d, h, mi, s } (Wandzeit für Serien, damit Sommerzeit stimmt)\nfunction icsTime(prop, defTz) {\n  if (!prop) return null;\n  const v = prop.value; let m = v.match(/^(\\d{4})(\\d{2})(\\d{2})$/);\n  if (m) { const [y, mo, d] = m.slice(1).map(Number); return { allDay: true, tz: defTz, y, mo, d, h: 0, mi: 0, s: 0, ms: icsZoned(y, mo, d, 0, 0, 0, defTz) }; }\n  m = v.match(/^(\\d{4})(\\d{2})(\\d{2})T(\\d{2})(\\d{2})(\\d{2})(Z?)$/); if (!m) return null;\n  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number);\n  if (m[7]) return { allDay: false, tz: 'UTC', y, mo, d, h, mi, s, ms: Date.UTC(y, mo - 1, d, h, mi, s) };\n  const tz = icsTz(prop.params.TZID) ?? defTz;\n  return { allDay: false, tz, y, mo, d, h, mi, s, ms: icsZoned(y, mo, d, h, mi, s, tz) };\n}\nconst icsDuration = v => { const m = String(v ?? '').match(/^P(?:(\\d+)W)?(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?)?$/); return m ? ((+m[1] || 0) * 7 * 86400 + (+m[2] || 0) * 86400 + (+m[3] || 0) * 3600 + (+m[4] || 0) * 60 + (+m[5] || 0)) * 1000 : null; };\nconst ICS_DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];\n// Startzeitpunkte einer Serie im Fenster [from, to) (Wandzeit der Serie, höchstens 2000 Schritte).\nfunction icsOccurrences(st, rrule, from, to, span) {\n  const r = Object.fromEntries(rrule.split(';').map(p => p.split('=')).map(([k, v]) => [k.toUpperCase(), v]));\n  // Seltene Regeln wertet das Plugin nicht aus: dann nur das erste Vorkommen statt falscher Termine.\n  if (['BYSETPOS', 'BYWEEKNO', 'BYYEARDAY', 'BYHOUR', 'BYMINUTE', 'BYSECOND'].some(k => k in r)) return [st.ms].filter(ms => ms + span > from && ms < to);\n  const freq = r.FREQ, iv = Math.max(1, +r.INTERVAL || 1), count = r.COUNT ? +r.COUNT : Infinity;\n  const until = r.UNTIL ? icsTime({ value: r.UNTIL, params: {} }, st.tz)?.ms ?? Infinity : Infinity;\n  const byday = (r.BYDAY ?? '').split(',').filter(Boolean).map(x => { const m = x.match(/^([+-]?\\d+)?([A-Z]{2})$/); return m ? { n: m[1] ? +m[1] : 0, wd: ICS_DAYS.indexOf(m[2]) } : null; }).filter(x => x && x.wd >= 0);\n  const bymd = (r.BYMONTHDAY ?? '').split(',').filter(Boolean).map(Number), bymo = (r.BYMONTH ?? '').split(',').filter(Boolean).map(Number);\n  const at = (y, mo, d) => st.allDay ? icsZoned(y, mo, d, 0, 0, 0, st.tz) : icsZoned(y, mo, d, st.h, st.mi, st.s, st.tz);\n  const day = ms => { const x = new Date(ms); return [x.getUTCFullYear(), x.getUTCMonth() + 1, x.getUTCDate()]; };\n  const base = Date.UTC(st.y, st.mo - 1, st.d), out = []; let n = 0;\n  const take = ms => { if (ms < st.ms) return true; if (ms > until || n >= count) return false; n++; if (ms + span > from && ms < to) out.push(ms); return ms < to; };\n  // Ohne COUNT direkt kurz vor das Fenster springen (lange Serien), mit COUNT von Beginn an zählen.\n  const months = (Date.UTC(new Date(from).getUTCFullYear(), new Date(from).getUTCMonth()) - Date.UTC(st.y, st.mo - 1)) / (30.44 * 864e5);\n  const period = { DAILY: iv * 864e5, WEEKLY: iv * 7 * 864e5 }[freq];\n  const k0 = count !== Infinity ? 0 : Math.max(0, period ? Math.floor((from - span - base) / period) - 1 : Math.floor(months / (freq === 'YEARLY' ? 12 * iv : iv)) - 1);\n  for (let k = k0; k < k0 + 2000; k++) {\n    let cands = [];\n    if (freq === 'DAILY') cands = [base + k * iv * 864e5];\n    else if (freq === 'WEEKLY') {\n      const wk = base - ((new Date(base).getUTCDay() + 6) % 7) * 864e5 + k * iv * 7 * 864e5; // Montag der Woche\n      const days = byday.length ? byday.map(b => b.wd) : [new Date(base).getUTCDay()];\n      cands = days.map(wd => wk + ((wd + 6) % 7) * 864e5).sort((a, b) => a - b);\n    } else if (freq === 'MONTHLY' || freq === 'YEARLY') {\n      const months = freq === 'MONTHLY' ? [st.mo - 1 + k * iv] : (bymo.length ? bymo : [st.mo]).map(m => k * iv * 12 + m - 1);\n      for (const mm of months) {\n        const y = st.y + Math.floor(mm / 12), mo = ((mm % 12) + 12) % 12 + 1, last = new Date(Date.UTC(y, mo, 0)).getUTCDate();\n        if (byday.length) for (const b of byday) {\n          const all = []; for (let d = 1; d <= last; d++) if (new Date(Date.UTC(y, mo - 1, d)).getUTCDay() === b.wd) all.push(d);\n          const pick = b.n > 0 ? [all[b.n - 1]] : b.n < 0 ? [all[all.length + b.n]] : all;\n          for (const d of pick) if (d) cands.push(Date.UTC(y, mo - 1, d));\n        } else for (const d0 of (bymd.length ? bymd : [st.d])) { const d = d0 < 0 ? last + d0 + 1 : d0; if (d >= 1 && d <= last) cands.push(Date.UTC(y, mo - 1, d)); }\n      }\n      cands.sort((a, b) => a - b);\n    } else return [st.ms].filter(ms => ms + span > from && ms < to);\n    for (const c of cands) { const [y, mo, d] = day(c); if (!take(at(y, mo, d))) return out; }\n  }\n  return out;\n}\n// Termine im Fenster: [{ start, end, title, location, allDay, free }], sortiert, höchstens `max`.\nfunction icsEvents(text, fromIso, toIso, defaultTz, max = 250) {\n  const { events, calTz } = icsParse(text);\n  const tz = icsTz(calTz) ?? icsTz(defaultTz) ?? 'Europe/Berlin', from = Date.parse(fromIso), to = Date.parse(toIso);\n  const overrides = new Map(), out = [];\n  for (const e of events) if (e['RECURRENCE-ID'] && e.UID) { const r = icsTime(e['RECURRENCE-ID'], tz); if (r) overrides.set(e.UID + '|' + r.ms, e); }\n  const push = (e, startMs, st, span) => {\n    if (String(e.STATUS ?? '').toUpperCase() === 'CANCELLED') return;\n    const end = startMs + span;\n    if (!(startMs < to && end > from)) return;\n    const fmt = ms => st.allDay ? new Date(ms + icsOffset(st.tz, ms) * 60000).toISOString().slice(0, 10) : icsFormat(ms, tz);\n    out.push({ start: fmt(startMs), end: fmt(end), title: e.SUMMARY || '(ohne Titel)', location: e.LOCATION || '', allDay: st.allDay, free: String(e.TRANSP ?? '').toUpperCase() === 'TRANSPARENT', _ms: startMs });\n  };\n  for (const e of events) {\n    if (e['RECURRENCE-ID']) continue;\n    const st = icsTime(e.DTSTART, tz); if (!st) continue;\n    const en = icsTime(e.DTEND, tz), dur = icsDuration(e.DURATION);\n    const span = en ? Math.max(0, en.ms - st.ms) : dur ?? (st.allDay ? 864e5 : 0);\n    if (!e.RRULE) { push(e, st.ms, st, span); continue; }\n    const ex = new Set(e.exdates.map(x => icsTime(x, st.tz)?.ms).filter(Number.isFinite));\n    for (const ms of icsOccurrences(st, e.RRULE, from, to, span)) {\n      if (ex.has(ms)) continue;\n      const o = e.UID && overrides.get(e.UID + '|' + ms);\n      if (o) { const os = icsTime(o.DTSTART, tz), oe = icsTime(o.DTEND, tz); if (os) push(o, os.ms, os, oe ? Math.max(0, oe.ms - os.ms) : span); }\n      else push(e, ms, st, span);\n    }\n  }\n  // Verschobene Einzeltermine, deren Original außerhalb des Fensters liegt.\n  for (const [key, o] of overrides) {\n    const os = icsTime(o.DTSTART, tz), oe = icsTime(o.DTEND, tz); if (!os) continue;\n    if (out.some(x => x._ms === os.ms && x.title === (o.SUMMARY || '(ohne Titel)'))) continue;\n    const orig = Number(key.split('|')[1]); if (orig < to && orig >= from) continue;\n    push(o, os.ms, os, oe ? Math.max(0, oe.ms - os.ms) : 0);\n  }\n  out.sort((a, b) => a._ms - b._ms);\n  return { tz, events: out.slice(0, max).map(({ _ms, ...x }) => x), truncated: out.length > max, count: events.length };\n}\n\n// Antworten in der Reihenfolge der Anfragen; ein nicht lesbarer Kalender verhindert die übrigen nicht. Nie die Adresse ausgeben.\nconst calls = $('Plan Call').all().map(x => x.json).filter(c => c.ok), res = $input.all().map(x => x.json);\nconst c0 = calls[0];\nconst per = [...(c0?.invalid ?? []).map(n => ({ c: { calendar: n }, error: 'Adresse ungültig, bitte neu zuordnen' })), ...calls.map((c, k) => {\n  const r = res[k] ?? {}, s = r.statusCode, text = String(r.data ?? r.body ?? '');\n  if (s >= 300 && s < 400) return { c, error: 'leitet weiter; bitte die endgültige Adresse eintragen' };\n  if (s === 401 || s === 403 || s === 404) return { c, error: 'nicht abrufbar (Adresse prüfen)' };\n  if (!(s >= 200 && s < 300)) return { c, error: 'antwortet gerade nicht, bitte später erneut versuchen' };\n  if (text.length > 5e6 || !/BEGIN:VCALENDAR/i.test(text)) return { c, error: text.length > 5e6 ? 'Kalenderdatei zu groß' : 'keine Kalenderdatei (ICS)' };\n  try { return { c, ...icsEvents(text, c.from, c.to, c.timeZone) }; } catch { return { c, error: 'Kalenderdatei nicht lesbar' }; }\n})];\nif (!per.length) return [{ json: { ok: false, error: 'Kein ICS-Kalender abrufbar.' } }];\nif (per.every(x => x.error)) return [{ json: { ok: false, error: per.map(x => 'ICS-Kalender „' + x.c.calendar + '“: ' + x.error).join('; ') + '.' } }];\nif (c0.external) {\n  // Läufe aus E-Mails ohne internen Absender: nur belegte Zeiten, zusammengeführt und ohne Kalendernamen.\n  const busy = per.flatMap(x => (x.events ?? []).filter(e => !e.free).map(e => ({ start: e.start, end: e.end }))).sort((a, b) => Date.parse(a.start) - Date.parse(b.start));\n  return [{ json: { ok: true, visibility: 'busy', from: c0.from, to: c0.to, busy, ...(per.some(x => x.error) ? { incomplete: true } : {}) } }];\n}\nreturn [{ json: { ok: true, visibility: 'details', readOnly: true, from: c0.from, to: c0.to, calendars: per.map(x => x.error ? { calendar: x.c.calendar, error: x.error }\n  : { calendar: x.c.calendar, timeZone: x.tz, events: x.events, ...(x.truncated ? { truncated: true } : {}) }) } }];"
+      }
+     },
+     {
+      "name": "Refused",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       880,
+       120
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "return [{ json: { ok: false, error: $json.error } }];"
+      }
+     },
+     {
+      "name": "Documentation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+       0,
+       -420
+      ],
+      "parameters": {
+       "width": 820,
+       "height": 320,
+       "content": "## 📆 ICS Calendar\n**Funktion:** Ziel des Werkzeugs `Ics_Calendar` (Plugin ics-calendar), Aufruf nur über das Autonomy Gate, Wirkung Lesen.\n\n**Kalender:** die dem aufrufenden KI-Mitarbeiter zugeordneten ICS-Adressen (Tabelle *plugin ics-calendar · Links*, höchstens 10, mit Namen). Ohne `calendar` werden alle parallel geladen und ausgewertet (Serien, Ausnahmen, Zeitzonen).\n\n**Sichtbarkeit:** Läufe aus E-Mails ohne internen Absender sehen nur belegte Zeiten ohne Kalendernamen; sonst Titel, Ort und Zeit. Beschreibung und Teilnehmer nie. Adressen werden nie ausgegeben; Läufe werden nicht gespeichert, weil sie die Adresse tragen.\n\n**Abruf:** nur HTTPS, öffentlicher Hostname, keine Weiterleitungen."
+      }
+     }
+    ],
+    "connections": {
+     "Start": {
+      "main": [
+       [
+        {
+         "node": "Read Links",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Links": {
+      "main": [
+       [
+        {
+         "node": "Plan Call",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Plan Call": {
+      "main": [
+       [
+        {
+         "node": "Fetch?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Fetch ICS": {
+      "main": [
+       [
+        {
+         "node": "Format Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Fetch?": {
+      "main": [
+       [
+        {
+         "node": "Fetch ICS",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Refused",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     }
+    },
+    "settings": {
+     "executionOrder": "v1",
+     "saveDataSuccessExecution": "none",
+     "saveDataErrorExecution": "none",
+     "saveManualExecutions": false,
+     "callerPolicy": "workflowsFromAList",
+     "callerIds": "{{WORKFLOW:Autonomy Gate}}"
+    }
+   }
+  },
+  {
+   "key": "Page",
+   "workflow": {
+    "name": "📆 ICS Calendar - Seite",
+    "description": "Seite des Plugins ics-calendar: ICS-Kalender den KI-Mitarbeitern zuordnen (Plugin-API).",
+    "nodes": [
+     {
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+       0,
+       0
+      ],
+      "credentials": {
+       "httpHeaderAuth": {
+        "id": "{{CREDENTIAL:Portal Header Auth}}",
+        "name": "AI-XForce Portal Auth account"
+       }
+      },
+      "parameters": {
+       "httpMethod": "POST",
+       "path": "ai-xforce/plugin/ics-calendar",
+       "authentication": "headerAuth",
+       "responseMode": "responseNode",
+       "options": {}
+      }
+     },
+     {
+      "name": "Read Links",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       220,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Links}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Read Personnel",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       440,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{TABLE:Personnel}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Plan Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       660,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "const icsUrl = v => {\n  const u = String(v ?? '').trim().replace(/^webcals?:\\/\\//i, 'https://');\n  const m = u.length <= 2000 && u.match(/^https:\\/\\/([A-Za-z0-9.-]+)(?::(443))?(\\/[^\\s]*)?$/);\n  if (!m) return null;\n  const host = m[1].toLowerCase();\n  if (!host.includes('.') || /^[\\d.]+$/.test(host) || /(^|\\.)(localhost|local|internal|intranet|lan|home|corp|arpa)$/.test(host)) return null;\n  return { url: 'https://' + host + (m[3] ?? '/'), host };\n};\n\n// Plugin-Seite: describe, link-set, link-test, link-remove. Aufruf nur über die Portal-Fassade (Header-Auth); Läufe werden nicht gespeichert.\nconst b = $('Webhook').first().json.body ?? {};\nconst links = $('Read Links').all().map(x => x.json).filter(r => r && r.id !== undefined);\nconst people = $('Read Personnel').all().map(x => x.json).filter(p => p && p.id !== undefined);\nconst err = (status, error) => [{ json: { route: 'respond', status, body: { version: 1, error } } }];\nif (!b || typeof b !== 'object' || !['describe', 'link-set', 'link-test', 'link-remove'].includes(b.action)) return err(400, 'Ungültige Aktion.');\nif (b.action === 'describe') return [{ json: { route: 'describe' } }];\nconst values = b.values && typeof b.values === 'object' ? b.values : {};\nconst same = (l, m, n) => Number(l.memberId) === m && String(l.name ?? '').toLowerCase() === n.toLowerCase();\nlet memberId, name, u, timeZone;\nif (b.action === 'link-set') {\n  memberId = Number(values.memberId); name = String(values.name ?? '').trim().replace(/\\s+/g, ' '); u = icsUrl(values.url);\n  timeZone = String(values.timeZone ?? 'Europe/Berlin');\n  if (!people.some(p => Number(p.memberId) === memberId && String(p.workflowId ?? '').length)) return err(400, 'KI-Mitarbeiter unbekannt.');\n  if (!/^[\\p{L}\\p{N}][\\p{L}\\p{N} ._-]{0,39}$/u.test(name)) return err(400, 'Name ungültig: bis 40 Zeichen, z. B. „Privat“.');\n  if (!u) return err(400, 'Adresse ungültig: nur https:// oder webcal:// mit öffentlichem Hostnamen.');\n  try { new Intl.DateTimeFormat('en-US', { timeZone }); } catch { return err(400, 'Zeitzone ungültig.'); }\n  const own = links.filter(l => Number(l.memberId) === memberId);\n  if (!own.some(l => same(l, memberId, name)) && own.length >= 10) return err(409, 'Höchstens 10 ICS-Kalender je KI-Mitarbeiter.');\n} else {\n  const row = links.find(l => String(l.id) === String(b.rowId));\n  if (!row) return err(404, 'Zuordnung nicht gefunden.');\n  if (b.action === 'link-remove') return [{ json: { route: 'remove', rowId: row.id } }];\n  memberId = Number(row.memberId); name = String(row.name ?? ''); u = icsUrl(row.url); timeZone = row.timeZone || 'Europe/Berlin';\n  if (!u) return err(409, 'Gespeicherte Adresse ungültig; bitte neu zuordnen.');\n}\nreturn [{ json: { route: 'test', memberId, name, url: u.url, host: u.host, timeZone } }];"
+      }
+     },
+     {
+      "name": "Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+       880,
+       0
+      ],
+      "parameters": {
+       "rules": {
+        "values": [
+         {
+          "outputKey": "describe",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "describe",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "test",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "test",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "remove",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "remove",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "respond",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "respond",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Fetch ICS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       1100,
+       0
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "method": "GET",
+       "url": "={{ $json.url }}",
+       "sendHeaders": true,
+       "headerParameters": {
+        "parameters": [
+         {
+          "name": "Accept",
+          "value": "text/calendar, text/plain;q=0.5"
+         }
+        ]
+       },
+       "options": {
+        "timeout": 20000,
+        "redirect": {
+         "redirect": {
+          "followRedirects": false
+         }
+        },
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true,
+          "responseFormat": "text"
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Test Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1320,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// ICS-Auswertung ohne Bibliotheken (n8n-Code-Knoten): Termine eines Zeitraums inklusive Serien (RRULE), Ausnahmen (EXDATE),\n// geänderter Einzeltermine (RECURRENCE-ID) und Zeitzonen (TZID, auch gängige Windows-Namen). Wird in die Code-Knoten eingebettet.\nconst ICS_WIN = { 'W. Europe Standard Time': 'Europe/Berlin', 'Central Europe Standard Time': 'Europe/Budapest', 'Romance Standard Time': 'Europe/Paris',\n  'Central European Standard Time': 'Europe/Warsaw', 'GMT Standard Time': 'Europe/London', 'E. Europe Standard Time': 'Europe/Bucharest', 'FLE Standard Time': 'Europe/Helsinki',\n  'Eastern Standard Time': 'America/New_York', 'Central Standard Time': 'America/Chicago', 'Mountain Standard Time': 'America/Denver', 'Pacific Standard Time': 'America/Los_Angeles',\n  'UTC': 'UTC', 'Coordinated Universal Time': 'UTC' };\nconst icsTz = tz => { if (!tz) return null; const z = ICS_WIN[tz] ?? tz; try { new Intl.DateTimeFormat('en-US', { timeZone: z }); return z; } catch { return null; } };\nconst icsOffset = (tz, ms) => {\n  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })\n    .formatToParts(new Date(ms)).map(x => [x.type, x.value]));\n  return (Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - ms) / 60000;\n};\nconst icsZoned = (y, mo, d, h, mi, s, tz) => {\n  const guess = Date.UTC(y, mo - 1, d, h, mi, s); let t = guess - icsOffset(tz, guess) * 60000;\n  const off2 = icsOffset(tz, t); return guess - off2 * 60000;\n};\nconst icsFormat = (ms, tz) => {\n  const off = icsOffset(tz, ms), d = new Date(ms + off * 60000), pad = n => String(Math.abs(n)).padStart(2, '0');\n  return d.toISOString().slice(0, 19) + (off >= 0 ? '+' : '-') + pad(Math.trunc(off / 60)) + ':' + pad(off % 60);\n};\nconst icsUnescape = v => v.replace(/\\\\n/gi, ' ').replace(/\\\\([,;\\\\])/g, '$1').trim();\nfunction icsParse(text) {\n  const lines = String(text).replace(/\\r\\n?/g, '\\n').replace(/\\n[ \\t]/g, '').split('\\n');\n  const events = []; let cur = null, nested = 0, calTz = null;\n  for (const raw of lines) {\n    const up = raw.toUpperCase();\n    if (up === 'BEGIN:VEVENT') { cur = { exdates: [] }; nested = 0; continue; }\n    if (up === 'END:VEVENT') { if (cur) events.push(cur); cur = null; continue; }\n    if (cur && up.startsWith('BEGIN:')) { nested++; continue; }\n    if (cur && up.startsWith('END:')) { nested--; continue; }\n    const i = raw.indexOf(':'); if (i < 0) continue;\n    const [name, ...ps] = raw.slice(0, i).split(';'), value = raw.slice(i + 1), N = name.toUpperCase();\n    if (!cur) { if (N === 'X-WR-TIMEZONE') calTz = value.trim(); continue; }\n    if (nested > 0) continue; // VALARM u. Ä.\n    const params = Object.fromEntries(ps.map(p => { const j = p.indexOf('='); return [p.slice(0, j).toUpperCase(), p.slice(j + 1).replace(/^\"|\"$/g, '')]; }));\n    if (N === 'DTSTART' || N === 'DTEND' || N === 'RECURRENCE-ID') cur[N] = { value: value.trim(), params };\n    else if (N === 'EXDATE') for (const v of value.split(',')) cur.exdates.push({ value: v.trim(), params });\n    else if (['SUMMARY', 'LOCATION', 'TRANSP', 'STATUS', 'RRULE', 'UID', 'DURATION'].includes(N)) cur[N] = icsUnescape(value);\n  }\n  return { events, calTz };\n}\n// Zeitpunkt: { ms, allDay, tz, y, mo, d, h, mi, s } (Wandzeit für Serien, damit Sommerzeit stimmt)\nfunction icsTime(prop, defTz) {\n  if (!prop) return null;\n  const v = prop.value; let m = v.match(/^(\\d{4})(\\d{2})(\\d{2})$/);\n  if (m) { const [y, mo, d] = m.slice(1).map(Number); return { allDay: true, tz: defTz, y, mo, d, h: 0, mi: 0, s: 0, ms: icsZoned(y, mo, d, 0, 0, 0, defTz) }; }\n  m = v.match(/^(\\d{4})(\\d{2})(\\d{2})T(\\d{2})(\\d{2})(\\d{2})(Z?)$/); if (!m) return null;\n  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number);\n  if (m[7]) return { allDay: false, tz: 'UTC', y, mo, d, h, mi, s, ms: Date.UTC(y, mo - 1, d, h, mi, s) };\n  const tz = icsTz(prop.params.TZID) ?? defTz;\n  return { allDay: false, tz, y, mo, d, h, mi, s, ms: icsZoned(y, mo, d, h, mi, s, tz) };\n}\nconst icsDuration = v => { const m = String(v ?? '').match(/^P(?:(\\d+)W)?(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?)?$/); return m ? ((+m[1] || 0) * 7 * 86400 + (+m[2] || 0) * 86400 + (+m[3] || 0) * 3600 + (+m[4] || 0) * 60 + (+m[5] || 0)) * 1000 : null; };\nconst ICS_DAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];\n// Startzeitpunkte einer Serie im Fenster [from, to) (Wandzeit der Serie, höchstens 2000 Schritte).\nfunction icsOccurrences(st, rrule, from, to, span) {\n  const r = Object.fromEntries(rrule.split(';').map(p => p.split('=')).map(([k, v]) => [k.toUpperCase(), v]));\n  // Seltene Regeln wertet das Plugin nicht aus: dann nur das erste Vorkommen statt falscher Termine.\n  if (['BYSETPOS', 'BYWEEKNO', 'BYYEARDAY', 'BYHOUR', 'BYMINUTE', 'BYSECOND'].some(k => k in r)) return [st.ms].filter(ms => ms + span > from && ms < to);\n  const freq = r.FREQ, iv = Math.max(1, +r.INTERVAL || 1), count = r.COUNT ? +r.COUNT : Infinity;\n  const until = r.UNTIL ? icsTime({ value: r.UNTIL, params: {} }, st.tz)?.ms ?? Infinity : Infinity;\n  const byday = (r.BYDAY ?? '').split(',').filter(Boolean).map(x => { const m = x.match(/^([+-]?\\d+)?([A-Z]{2})$/); return m ? { n: m[1] ? +m[1] : 0, wd: ICS_DAYS.indexOf(m[2]) } : null; }).filter(x => x && x.wd >= 0);\n  const bymd = (r.BYMONTHDAY ?? '').split(',').filter(Boolean).map(Number), bymo = (r.BYMONTH ?? '').split(',').filter(Boolean).map(Number);\n  const at = (y, mo, d) => st.allDay ? icsZoned(y, mo, d, 0, 0, 0, st.tz) : icsZoned(y, mo, d, st.h, st.mi, st.s, st.tz);\n  const day = ms => { const x = new Date(ms); return [x.getUTCFullYear(), x.getUTCMonth() + 1, x.getUTCDate()]; };\n  const base = Date.UTC(st.y, st.mo - 1, st.d), out = []; let n = 0;\n  const take = ms => { if (ms < st.ms) return true; if (ms > until || n >= count) return false; n++; if (ms + span > from && ms < to) out.push(ms); return ms < to; };\n  // Ohne COUNT direkt kurz vor das Fenster springen (lange Serien), mit COUNT von Beginn an zählen.\n  const months = (Date.UTC(new Date(from).getUTCFullYear(), new Date(from).getUTCMonth()) - Date.UTC(st.y, st.mo - 1)) / (30.44 * 864e5);\n  const period = { DAILY: iv * 864e5, WEEKLY: iv * 7 * 864e5 }[freq];\n  const k0 = count !== Infinity ? 0 : Math.max(0, period ? Math.floor((from - span - base) / period) - 1 : Math.floor(months / (freq === 'YEARLY' ? 12 * iv : iv)) - 1);\n  for (let k = k0; k < k0 + 2000; k++) {\n    let cands = [];\n    if (freq === 'DAILY') cands = [base + k * iv * 864e5];\n    else if (freq === 'WEEKLY') {\n      const wk = base - ((new Date(base).getUTCDay() + 6) % 7) * 864e5 + k * iv * 7 * 864e5; // Montag der Woche\n      const days = byday.length ? byday.map(b => b.wd) : [new Date(base).getUTCDay()];\n      cands = days.map(wd => wk + ((wd + 6) % 7) * 864e5).sort((a, b) => a - b);\n    } else if (freq === 'MONTHLY' || freq === 'YEARLY') {\n      const months = freq === 'MONTHLY' ? [st.mo - 1 + k * iv] : (bymo.length ? bymo : [st.mo]).map(m => k * iv * 12 + m - 1);\n      for (const mm of months) {\n        const y = st.y + Math.floor(mm / 12), mo = ((mm % 12) + 12) % 12 + 1, last = new Date(Date.UTC(y, mo, 0)).getUTCDate();\n        if (byday.length) for (const b of byday) {\n          const all = []; for (let d = 1; d <= last; d++) if (new Date(Date.UTC(y, mo - 1, d)).getUTCDay() === b.wd) all.push(d);\n          const pick = b.n > 0 ? [all[b.n - 1]] : b.n < 0 ? [all[all.length + b.n]] : all;\n          for (const d of pick) if (d) cands.push(Date.UTC(y, mo - 1, d));\n        } else for (const d0 of (bymd.length ? bymd : [st.d])) { const d = d0 < 0 ? last + d0 + 1 : d0; if (d >= 1 && d <= last) cands.push(Date.UTC(y, mo - 1, d)); }\n      }\n      cands.sort((a, b) => a - b);\n    } else return [st.ms].filter(ms => ms + span > from && ms < to);\n    for (const c of cands) { const [y, mo, d] = day(c); if (!take(at(y, mo, d))) return out; }\n  }\n  return out;\n}\n// Termine im Fenster: [{ start, end, title, location, allDay, free }], sortiert, höchstens `max`.\nfunction icsEvents(text, fromIso, toIso, defaultTz, max = 250) {\n  const { events, calTz } = icsParse(text);\n  const tz = icsTz(calTz) ?? icsTz(defaultTz) ?? 'Europe/Berlin', from = Date.parse(fromIso), to = Date.parse(toIso);\n  const overrides = new Map(), out = [];\n  for (const e of events) if (e['RECURRENCE-ID'] && e.UID) { const r = icsTime(e['RECURRENCE-ID'], tz); if (r) overrides.set(e.UID + '|' + r.ms, e); }\n  const push = (e, startMs, st, span) => {\n    if (String(e.STATUS ?? '').toUpperCase() === 'CANCELLED') return;\n    const end = startMs + span;\n    if (!(startMs < to && end > from)) return;\n    const fmt = ms => st.allDay ? new Date(ms + icsOffset(st.tz, ms) * 60000).toISOString().slice(0, 10) : icsFormat(ms, tz);\n    out.push({ start: fmt(startMs), end: fmt(end), title: e.SUMMARY || '(ohne Titel)', location: e.LOCATION || '', allDay: st.allDay, free: String(e.TRANSP ?? '').toUpperCase() === 'TRANSPARENT', _ms: startMs });\n  };\n  for (const e of events) {\n    if (e['RECURRENCE-ID']) continue;\n    const st = icsTime(e.DTSTART, tz); if (!st) continue;\n    const en = icsTime(e.DTEND, tz), dur = icsDuration(e.DURATION);\n    const span = en ? Math.max(0, en.ms - st.ms) : dur ?? (st.allDay ? 864e5 : 0);\n    if (!e.RRULE) { push(e, st.ms, st, span); continue; }\n    const ex = new Set(e.exdates.map(x => icsTime(x, st.tz)?.ms).filter(Number.isFinite));\n    for (const ms of icsOccurrences(st, e.RRULE, from, to, span)) {\n      if (ex.has(ms)) continue;\n      const o = e.UID && overrides.get(e.UID + '|' + ms);\n      if (o) { const os = icsTime(o.DTSTART, tz), oe = icsTime(o.DTEND, tz); if (os) push(o, os.ms, os, oe ? Math.max(0, oe.ms - os.ms) : span); }\n      else push(e, ms, st, span);\n    }\n  }\n  // Verschobene Einzeltermine, deren Original außerhalb des Fensters liegt.\n  for (const [key, o] of overrides) {\n    const os = icsTime(o.DTSTART, tz), oe = icsTime(o.DTEND, tz); if (!os) continue;\n    if (out.some(x => x._ms === os.ms && x.title === (o.SUMMARY || '(ohne Titel)'))) continue;\n    const orig = Number(key.split('|')[1]); if (orig < to && orig >= from) continue;\n    push(o, os.ms, os, oe ? Math.max(0, oe.ms - os.ms) : 0);\n  }\n  out.sort((a, b) => a._ms - b._ms);\n  return { tz, events: out.slice(0, max).map(({ _ms, ...x }) => x), truncated: out.length > max, count: events.length };\n}\n\nconst t = $('Plan Request').first().json, r = $input.first().json, s = r.statusCode, text = String(r.data ?? r.body ?? '');\nlet message, status = 'error', count = 0;\nif (s >= 300 && s < 400) message = 'Adresse leitet weiter – bitte die endgültige Adresse eintragen';\nelse if (s === 401 || s === 403 || s === 404) message = 'Nicht abrufbar (HTTP ' + s + ') – Adresse prüfen';\nelse if (!(s >= 200 && s < 300)) message = s ? 'Nicht erreichbar (HTTP ' + s + ')' : 'Nicht erreichbar';\nelse if (text.length > 5e6) message = 'Kalenderdatei zu groß (über 5 MB)';\nelse if (!/BEGIN:VCALENDAR/i.test(text)) message = 'Keine Kalenderdatei (ICS)';\nelse { try { count = icsParse(text).events.length; status = 'ok'; message = count + ' Termine gefunden'; } catch { message = 'Kalenderdatei nicht lesbar'; } }\nconst existing = $('Read Links').all().map(x => x.json).find(l => l && Number(l.memberId) === t.memberId && String(l.name ?? '').toLowerCase() === t.name.toLowerCase());\nreturn [{ json: { rowId: existing?.id ?? null, row: { memberId: t.memberId, name: t.name, url: t.url, host: t.host, timeZone: t.timeZone, status, checkedAt: new Date().toISOString(), message } } }];"
+      }
+     },
+     {
+      "name": "Existing Link?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       1540,
+       0
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.rowId !== null }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Update Link",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1760,
+       -80
+      ],
+      "parameters": {
+       "operation": "update",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Links}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $('Test Result').first().json.rowId }}"
+         }
+        ]
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "memberId": "={{ $('Test Result').first().json.row.memberId }}",
+         "name": "={{ $('Test Result').first().json.row.name }}",
+         "url": "={{ $('Test Result').first().json.row.url }}",
+         "host": "={{ $('Test Result').first().json.row.host }}",
+         "timeZone": "={{ $('Test Result').first().json.row.timeZone }}",
+         "status": "={{ $('Test Result').first().json.row.status }}",
+         "checkedAt": "={{ $('Test Result').first().json.row.checkedAt }}",
+         "message": "={{ $('Test Result').first().json.row.message }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "memberId",
+          "displayName": "memberId",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "number",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "name",
+          "displayName": "name",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "url",
+          "displayName": "url",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "host",
+          "displayName": "host",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "timeZone",
+          "displayName": "timeZone",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "status",
+          "displayName": "status",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "checkedAt",
+          "displayName": "checkedAt",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "dateTime",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "message",
+          "displayName": "message",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Insert Link",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1760,
+       80
+      ],
+      "parameters": {
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Links}}"
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "memberId": "={{ $('Test Result').first().json.row.memberId }}",
+         "name": "={{ $('Test Result').first().json.row.name }}",
+         "url": "={{ $('Test Result').first().json.row.url }}",
+         "host": "={{ $('Test Result').first().json.row.host }}",
+         "timeZone": "={{ $('Test Result').first().json.row.timeZone }}",
+         "status": "={{ $('Test Result').first().json.row.status }}",
+         "checkedAt": "={{ $('Test Result').first().json.row.checkedAt }}",
+         "message": "={{ $('Test Result').first().json.row.message }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "memberId",
+          "displayName": "memberId",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "number",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "name",
+          "displayName": "name",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "url",
+          "displayName": "url",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "host",
+          "displayName": "host",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "timeZone",
+          "displayName": "timeZone",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "status",
+          "displayName": "status",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "checkedAt",
+          "displayName": "checkedAt",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "dateTime",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "message",
+          "displayName": "message",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Remove Link",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1100,
+       300
+      ],
+      "alwaysOutputData": true,
+      "parameters": {
+       "operation": "deleteRows",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Links}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $('Plan Request').first().json.rowId }}"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "name": "Action Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1980,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "const r = $('Plan Request').first().json.route;\nreturn [{ json: { message: r === 'remove' ? 'Zuordnung entfernt.' : 'Geprüft: ' + $('Test Result').first().json.row.message + '.' } }];"
+      }
+     },
+     {
+      "name": "Read Links After",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       2200,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Links}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Describe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       2420,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Seite aus drei Bausteinen; die Adressen selbst werden nie angezeigt (nur der Hostname).\nconst links = ($('Read Links After').isExecuted ? $('Read Links After') : $('Read Links')).all().map(x => x.json).filter(r => r && r.id !== undefined);\nconst people = $('Read Personnel').all().map(x => x.json).filter(p => p && p.id !== undefined);\nconst agents = people.filter(p => { try { return JSON.parse(p.profile || '{}').employeeType !== 'Human'; } catch { return true; } }).filter(p => String(p.workflowId ?? '').length);\nconst name = id => people.find(p => Number(p.memberId) === Number(id))?.name ?? 'Mitarbeiter ' + id;\nconst when = v => v ? new Date(v).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', dateStyle: 'short', timeStyle: 'short' }) : '–';\nconst DOC = 'https://github.com/rgies/ai-xforce-plugins/blob/main/plugins/ics-calendar/README.md';\nconst ok = links.filter(l => l.status === 'ok').length;\nconst sections = [\n  { type: 'status', id: 'overview', title: 'ICS-Kalender', text: 'Liest abonnierte Kalender über ihre private ICS- bzw. Webcal-Adresse, nur lesend. Die Adresse ist wie ein Passwort: Sie wird nur in n8n gespeichert und nie angezeigt.',\n    links: [{ label: 'Anleitung', url: DOC }],\n    items: [{ label: 'Zuordnungen', value: String(links.length) }, { label: 'Abrufbar', value: links.length ? ok + ' von ' + links.length : '–', tone: !links.length ? 'neutral' : ok === links.length ? 'ok' : 'warn' }] },\n  { type: 'form', id: 'link', title: 'Kalender zuordnen',\n    text: '1. Die private Adresse des Kalenders kopieren: Google Kalender → Einstellungen → Kalender → „Privatadresse im iCal-Format“; Apple iCloud → Kalender teilen → „Öffentlicher Kalender“; Outlook → Kalender veröffentlichen → ICS-Link.\\n2. Hier KI-Mitarbeiter, einen kurzen Namen (z. B. „Privat“) und die Adresse eintragen. Der Name muss sich von den Namen anderer Kalender-Werkzeuge unterscheiden.\\nBis zu 10 Kalender je KI-Mitarbeiter; gleicher Name ersetzt die Zuordnung (Adresse neu eintragen).',\n    fields: [{ name: 'memberId', label: 'KI-Mitarbeiter', type: 'select', required: true, options: agents.map(p => ({ value: String(p.memberId), label: p.name })), ...(agents.length === 1 ? { default: String(agents[0].memberId) } : {}) },\n             { name: 'name', label: 'Name', type: 'text', placeholder: 'Privat', required: true },\n             { name: 'url', label: 'ICS-Adresse', type: 'secret', placeholder: 'webcal://… oder https://…', required: true, help: 'Wird nur an n8n übertragen und nie wieder angezeigt.' },\n             { name: 'timeZone', label: 'Zeitzone für Termine ohne Zeitzone', type: 'select', required: true, default: 'Europe/Berlin',\n               options: ['Europe/Berlin', 'Europe/Vienna', 'Europe/Zurich', 'Europe/London', 'UTC', 'America/New_York'].map(z => ({ value: z, label: z })) }],\n    submit: { label: 'Zuordnen und testen', action: 'link-set' } },\n  { type: 'rows', id: 'links', title: 'ICS-Kalender der KI-Mitarbeiter',\n    text: 'In der Personalakte des KI-Mitarbeiters unter Fähigkeiten „Ics Calendar“ freigeben. Lesen braucht keine Freigabe.',\n    columns: [{ key: 'agent', label: 'KI-Mitarbeiter' }, { key: 'name', label: 'Name' }, { key: 'host', label: 'Quelle' }, { key: 'checked', label: 'Geprüft' }],\n    rows: links.sort((a, b) => name(a.memberId).localeCompare(name(b.memberId)) || String(a.name ?? '').localeCompare(String(b.name ?? ''))).map(l => ({ id: String(l.id),\n      cells: { agent: name(l.memberId), name: l.name || '–', host: l.host || '–', checked: when(l.checkedAt) }, tone: l.status === 'ok' ? 'ok' : 'error', status: l.message || '–' })),\n    actions: [{ label: 'Testen', action: 'link-test' }, { label: 'Entfernen', action: 'link-remove', danger: true }] },\n];\nconst status = !links.length ? { label: 'Einrichtung offen', tone: 'warn' } : ok === links.length ? { label: 'Bereit', tone: 'ok' } : { label: 'Prüfen', tone: 'warn' };\nconst msg = $('Action Message').isExecuted ? $('Action Message').first().json.message : undefined;\nreturn [{ json: { status: 200, body: { version: 1, title: 'ICS-Kalender', status, sections, ...(msg ? { message: msg } : {}) } } }];"
+      }
+     },
+     {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+       2640,
+       0
+      ],
+      "parameters": {
+       "respondWith": "json",
+       "responseBody": "={{ $json.body }}",
+       "options": {
+        "responseCode": "={{ $json.status }}",
+        "responseHeaders": {
+         "entries": [
+          {
+           "name": "Cache-Control",
+           "value": "no-store"
+          }
+         ]
+        }
+       }
+      }
+     },
+     {
+      "name": "Documentation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+       0,
+       -480
+      ],
+      "parameters": {
+       "width": 820,
+       "height": 300,
+       "content": "## 📆 ICS Calendar - Seite\n**Funktion:** Seite des Plugins ics-calendar im Portal (`POST /webhook/ai-xforce/plugin/ics-calendar`, Header-Auth des Portals): `describe`, `link-set`, `link-test`, `link-remove`.\n\n**Zuordnung:** KI-Mitarbeiter (memberId) + Name → ICS-Adresse in *plugin ics-calendar · Links*, höchstens 10 je KI-Mitarbeiter. Test: Datei laden (nur HTTPS, keine Weiterleitungen), Termine zählen.\n\n**Geheimnis:** Die Adresse steht nur in der Tabelle, nie in Antworten; Läufe werden nicht gespeichert.\n\n**Ohne Portal:** Zeilen der Tabelle bearbeiten."
+      }
+     }
+    ],
+    "connections": {
+     "Webhook": {
+      "main": [
+       [
+        {
+         "node": "Read Links",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Links": {
+      "main": [
+       [
+        {
+         "node": "Read Personnel",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Personnel": {
+      "main": [
+       [
+        {
+         "node": "Plan Request",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Fetch ICS": {
+      "main": [
+       [
+        {
+         "node": "Test Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Test Result": {
+      "main": [
+       [
+        {
+         "node": "Existing Link?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Update Link": {
+      "main": [
+       [
+        {
+         "node": "Action Message",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Insert Link": {
+      "main": [
+       [
+        {
+         "node": "Action Message",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Remove Link": {
+      "main": [
+       [
+        {
+         "node": "Action Message",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Action Message": {
+      "main": [
+       [
+        {
+         "node": "Read Links After",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Links After": {
+      "main": [
+       [
+        {
+         "node": "Describe",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Describe": {
+      "main": [
+       [
+        {
+         "node": "Respond",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Plan Request": {
+      "main": [
+       [
+        {
+         "node": "Route",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Route": {
+      "main": [
+       [
+        {
+         "node": "Describe",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Fetch ICS",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Remove Link",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Respond",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Existing Link?": {
+      "main": [
+       [
+        {
+         "node": "Update Link",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Insert Link",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     }
+    },
+    "settings": {
+     "executionOrder": "v1",
+     "saveManualExecutions": false,
+     "saveDataSuccessExecution": "none",
+     "saveDataErrorExecution": "none",
+     "callerPolicy": "none"
+    }
+   }
+  }
+ ],
+ "tools": [
+  {
+   "name": "Ics_Calendar",
+   "workflow": "Calendar",
+   "effect": "read",
+   "description": "Liest Termine aus abonnierten Kalendern (ICS/Webcal).\n\nNur lesen: Termine bzw. belegte Zeiten eines Zeitraums (höchstens 31 Tage, ohne from/to die nächsten 7 Tage); ohne calendar alle zugeordneten. calendar = Name eines zugeordneten Kalenders; ein unbekannter Name liefert die verfügbaren. Zeiten als ISO 8601 mit Uhrzeit. Eintragen, Ändern und Löschen sind hier nicht möglich. Bei Fragen zur Verfügbarkeit alle verfügbaren Kalender-Werkzeuge prüfen. Beschreibung und Teilnehmer werden nie geliefert.",
+   "params": [
+    {
+     "name": "calendar",
+     "type": "string",
+     "description": "Name des Kalenders; leer = alle zugeordneten",
+     "default": ""
+    },
+    {
+     "name": "from",
+     "type": "string",
+     "description": "Beginn des Zeitraums, ISO 8601 mit Uhrzeit, z. B. 2026-12-18T08:00:00+01:00; leer = jetzt",
+     "default": ""
+    },
+    {
+     "name": "to",
+     "type": "string",
+     "description": "Ende des Zeitraums; leer = 7 Tage nach Beginn",
+     "default": ""
+    }
+   ]
+  }
+ ],
+ "api": "Page"
+}
