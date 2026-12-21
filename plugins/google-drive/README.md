@@ -1,6 +1,6 @@
 # Google Drive
 
-KI-Mitarbeiter finden und lesen Dateien in Google Drive, legen Google Docs an, ergänzen oder ersetzen sie und hängen Zeilen an Google Sheets an, zum Beispiel in einer Ablage „Marketing“ oder „Belege“. Die Anmeldung bei Google richtet das Plugin selbst ein (OAuth, eigene Verbindung). Welche Ordner ein KI-Mitarbeiter davon nutzen darf und mit welchem Recht, legen die Ablagen in diesem Plugin fest.
+KI-Mitarbeiter finden, lesen und verwalten Dateien in Google Drive (umbenennen, verschieben, Ordner anlegen, in den Papierkorb), legen Google Docs an, ergänzen oder ersetzen sie und hängen Zeilen an Google Sheets an, zum Beispiel in einer Ablage „Marketing“ oder „Belege“. Die Anmeldung bei Google richtet das Plugin selbst ein (OAuth, eigene Verbindung). Welche Ordner ein KI-Mitarbeiter davon nutzen darf und mit welchem Recht, legen die Ablagen in diesem Plugin fest.
 
 **Aufwand:** Google-Verbindung einmal (etwa 10 Minuten, mit vorhandenem OAuth-Client 2 Minuten), danach pro Ablage etwa 30 Sekunden.
 
@@ -27,13 +27,17 @@ Empfehlung: ein eigenes Google-Konto für die KI-Mitarbeiter (z. B. agenten@firm
 Eine Ablage umfasst alle Unterordner. Ein KI-Mitarbeiter kann bis zu 10 Ablagen haben; unter dem Namen spricht er eine Ablage an, ein zweiter Eintrag mit demselben Namen ersetzt die Zuordnung. Das Recht in der Zuordnung legt fest, was er darf, auch wenn Google mehr erlaubt.
 
 ## Schritt 3 · Werkzeuge freigeben
-In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* einzeln freigeben: **Google Drive** (suchen, lesen), **Google Drive Doc** (Google Docs schreiben), **Google Drive Sheet** (Google Sheets lesen und ergänzen). Lesen läuft ohne Rückfrage; ob er ohne Rückfrage schreibt, bestimmt seine Autonomiestufe.
+In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* einzeln freigeben: **Google Drive** (suchen, lesen, Dateien verwalten), **Google Drive Doc** (Google Docs schreiben), **Google Drive Sheet** (Google Sheets lesen und ergänzen). Lesen läuft ohne Rückfrage; ob er ohne Rückfrage schreibt, bestimmt seine Autonomiestufe.
 
 ## Was die Werkzeuge tun
 | Werkzeug | Aktion | Wirkung | Verhalten |
 |---|---|---|---|
 | `Google_Drive` | `search` | Lesen | Dateien nach Name oder Inhalt (`query`), ohne Suchbegriff die zuletzt geänderten Dateien direkt in der Ablage; höchstens 20 Treffer mit id, Name, Typ, Ablage und Link |
 | `Google_Drive` | `read` | Lesen | Google Docs als Markdown, Google Sheets als Zeilen der ersten Tabelle, Text-, CSV- und JSON-Dateien als Text; andere Typen nur Name und Link; höchstens 60.000 Zeichen (dann `truncated`) |
+| `Google_Drive` | `rename` | Intern | Datei oder Ordner umbenennen |
+| `Google_Drive` | `move` | Intern | Verschieben in eine Ablage (`ablage`) oder einen Ordner darin (`folderId`); Quelle und Ziel brauchen *Lesen und Schreiben* |
+| `Google_Drive` | `folder_create` | Intern | Ordner anlegen, direkt in einer Ablage oder in einem Ordner darin |
+| `Google_Drive` | `delete` | Intern | In den Papierkorb verschieben (30 Tage wiederherstellbar), nie endgültig |
 | `Google_Drive_Doc` | `create` | Intern | Neues Google Doc aus Markdown in einer Ablage; liefert id und Link |
 | `Google_Drive_Doc` | `append` | Intern | Markdown ans Ende eines Google Docs anhängen |
 | `Google_Drive_Doc` | `overwrite` | Intern | Inhalt eines Google Docs ersetzen; der vorige Stand bleibt im Versionsverlauf von Google. Nach gekürztem Lesen nur anhängen |
@@ -54,7 +58,7 @@ Jede Datei wird vor dem Zugriff geprüft: Sie muss in einer zugeordneten Ablage 
 | Sheet: „Bereich prüfen“ | Tabellenname im Bereich falsch | Bereich wie `Tabelle1!A1:F50` angeben |
 
 ## Updates
-*Einstellungen → Plugins → Installiert → Aktualisieren*; Ablagen bleiben erhalten. 1.0.1 ersetzt 1.0.0, die sich nicht installieren ließ (Workflows verwiesen aufeinander und wurden gleichzeitig veröffentlicht). 1.0.2: Google Docs und Textdateien lesen funktioniert (1.0.1 sah den Inhalt nicht).
+*Einstellungen → Plugins → Installiert → Aktualisieren*; Ablagen bleiben erhalten. 1.0.1 ersetzt 1.0.0, die sich nicht installieren ließ (Workflows verwiesen aufeinander und wurden gleichzeitig veröffentlicht). 1.0.2: Google Docs und Textdateien lesen funktioniert (1.0.1 sah den Inhalt nicht). 1.1: umbenennen, verschieben, Ordner anlegen, löschen (Papierkorb); in der Personalakte nichts neu freizugeben, die Aktionen gehören zu **Google Drive**.
 
 ## Daten und Betrieb ohne Portal
 - Zugang *plugin google-drive · Google* (n8n-Credential, Typ Google OAuth2 API, Bereich Drive).
@@ -64,7 +68,7 @@ Jede Datei wird vor dem Zugriff geprüft: Sie muss in einer zugeordneten Ablage 
 Ohne Portal im Zugang Client-ID und -Secret eintragen, in n8n verbinden und die Zeilen der Tabelle bearbeiten.
 
 ## Grenzen
-- Kein Löschen, Verschieben, Umbenennen und kein Teilen von Dateien (Teilen wäre Wirkung nach außen).
+- Kein endgültiges Löschen (nur Papierkorb) und kein Teilen von Dateien (Teilen wäre Wirkung nach außen). Eine Ablage selbst lässt sich nicht umbenennen, verschieben oder löschen.
 - Keine Texterkennung in PDFs und Bildern; Inhalte von Word- und Excel-Dateien nur über Google Docs bzw. Sheets.
 - Neue Dateien gehören dem verbundenen Konto; Google zeigt dieses Konto als Autor.
 - Dateien als Anhang holen oder ablegen (Smart Files) braucht eine Erweiterung der Kernschnittstelle und folgt später.

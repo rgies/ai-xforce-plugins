@@ -41,11 +41,11 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 2);
-  assert.equal(p.version, "1.0.2");
+  assert.equal(p.version, "1.1.0");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
   assert.deepEqual(p.tools.map((t) => [t.name, t.workflow]), [["Google_Drive", "Drive"], ["Google_Drive_Doc", "Doc"], ["Google_Drive_Sheet", "Sheet"]]);
-  assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read" }, { create: "internal", append: "internal", overwrite: "internal" }, { read_rows: "read", append_rows: "internal" }]);
+  assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read", rename: "internal", move: "internal", folder_create: "internal", delete: "internal" }, { create: "internal", append: "internal", overwrite: "internal" }, { read_rows: "read", append_rows: "internal" }]);
   for (const t of p.tools) {
     const w = wf(t.workflow);
     assert.equal(w.settings.callerIds, "{{WORKFLOW:Autonomy Gate}}");
@@ -67,7 +67,7 @@ test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow 
 
 test("Plan: Laufkontext, Werkzeug bestimmt die erlaubten Aktionen, externe Absender ohne Dateien", () => {
   assert.match(plan({ tool: "Google_Drive", action: "search" }, null).error, /Laufkontext/);
-  assert.match(plan({ tool: "Google_Drive", action: "create", title: "x", content: "y" }).error, /Unbekannte Aktion \(search, read\)/, "Doc-Aktion nicht über das Lese-Werkzeug");
+  assert.match(plan({ tool: "Google_Drive", action: "create", title: "x", content: "y" }).error, /Unbekannte Aktion \(search, read, rename, move, folder_create, delete\)/, "Doc-Aktion nicht über das Lese-Werkzeug");
   assert.match(plan({ tool: "Google_Drive_Sheet", action: "overwrite" }).error, /Unbekannte Aktion/);
   assert.match(plan({ tool: "Fremd", action: "read" }).error, /Unbekanntes Werkzeug/);
   assert.match(plan({ tool: "Google_Drive", action: "search" }, xforce({ external: true })).error, /externer Absender/);
@@ -202,4 +202,59 @@ test("Seite: Ablage per Ordner-Link, Recht aus Googles Ordnerrechten, ohne Verbi
   const off = page({ statusCode: 401 });
   assert.deepEqual(off.status, { label: "Einrichtung offen", tone: "warn" });
   assert.equal(off.sections.some((s) => s.id === "link"), false);
+});
+
+// Mehrere Kandidaten (move mit Zielordner): Collect bekommt je Abruf ein Item.
+function walkMany(pl, bodies) {
+  let st = run("Drive", "Collect", bodies.map((body) => ({ statusCode: 200, body })), { Plan: [pl] })[0];
+  if (st.route !== "walk") return st;
+  for (let k = 0; k < 20; k++) {
+    const out = run("Drive", "Next Parents", [{ state: st.state }], { Plan: [pl], Configuration: [cfg] });
+    if (out[0].done) return run("Drive", "Evaluate", [out[0]], { Plan: [pl], Configuration: [cfg] })[0];
+    st = run("Drive", "Merge Parents", out.map((o) => (o.fid in tree ? { statusCode: 200, body: { parents: tree[o.fid] } } : { statusCode: 404 })), { "Next Parents": out })[0];
+  }
+  throw new Error("Schleife endet nicht");
+}
+const FOLDER = "application/vnd.google-apps.folder";
+
+test("Dateien verwalten: umbenennen, löschen (Papierkorb), verschieben, Ordner anlegen – nur mit Schreibrecht, Ablage selbst bleibt", () => {
+  const doc = (parents) => [f("Konzept", DOC, parents, { id: FILE })];
+  const ren = walk(plan({ tool: "Google_Drive", action: "rename", fileId: FILE, name: "Test Google Doc – Beispieltext mit Tabelle" }), doc(["Y2026_00000000000000000001"]));
+  assert.deepEqual([ren.route, ren.body], ["modify", { name: "Test Google Doc – Beispieltext mit Tabelle" }]);
+  assert.match(ren.url, new RegExp("files/" + FILE + "\\?supportsAllDrives=true"));
+  assert.match(walk(plan({ tool: "Google_Drive", action: "rename", fileId: FILE, name: "x" }), doc(["FOLDER_MARKETING_00000001"])).error, /„Marketing“ darf ich nur lesen/);
+  assert.match(plan({ tool: "Google_Drive", action: "rename", fileId: FILE }).error, /Neuer Name/);
+  const del = walk(plan({ tool: "Google_Drive", action: "delete", fileId: FILE }), doc(["FOLDER_BELEGE_0000000001"]));
+  assert.deepEqual(del.body, { trashed: true }, "nur Papierkorb");
+  assert.ok(!JSON.stringify(p).includes('"DELETE"'), "nie endgültig löschen");
+  const root = walk(plan({ tool: "Google_Drive", action: "delete", fileId: "FOLDER_BELEGE_0000000001" }), [f("Belege", FOLDER, ["ROOT"], { id: "FOLDER_BELEGE_0000000001" })]);
+  assert.match(root.error, /Ablage selbst/);
+  // Verschieben in eine Ablage (Name) oder in einen Ordner (Link) in einer beschreibbaren Ablage.
+  const team = [...links, { id: 4, memberId: 3, name: "Team", folderId: "FOLDER_TEAM_0000000000001", allow: "write" }];
+  const toAblage = plan({ tool: "Google_Drive", action: "move", fileId: FILE, ablage: "Team" }, xforce(), team);
+  const mv = walk(toAblage, doc(["FOLDER_BELEGE_0000000001"]));
+  assert.match(mv.url, /addParents=FOLDER_TEAM_0000000000001&removeParents=FOLDER_BELEGE_0000000001/);
+  assert.equal(mv.file.ablage, "Team");
+  assert.match(plan({ tool: "Google_Drive", action: "move", fileId: FILE, ablage: "Marketing" }).error, /„Marketing“ darf ich nur lesen/);
+  const two = plan({ tool: "Google_Drive", action: "move", fileId: FILE, folderId: "https://drive.google.com/drive/folders/DEZ_000000000000000000001" });
+  const items = run("Drive", "Plan", [], { Start: [{ action: "move", fileId: FILE, folderId: "DEZ_000000000000000000001", xforce: xforce() }], Configuration: [{ ...cfg, tool: "Google_Drive" }], "Read Links": links });
+  assert.equal(items.length, 2, "Datei und Zielordner werden geprüft");
+  const deep = walkMany(two, [doc(["FOLDER_BELEGE_0000000001"])[0], { id: "DEZ_000000000000000000001", name: "Dezember", mimeType: FOLDER, parents: ["Y2026_00000000000000000001"] }]);
+  assert.match(deep.url, /addParents=DEZ_000000000000000000001/);
+  const outside = walkMany(two, [doc(["FOLDER_BELEGE_0000000001"])[0], { id: "DEZ_000000000000000000001", name: "Privat", mimeType: FOLDER, parents: ["PRIVAT_0000000000000000001"] }]);
+  assert.match(outside.error, /Ziel liegt in keiner meiner Ablagen/);
+  const ro = walkMany(two, [doc(["FOLDER_BELEGE_0000000001"])[0], { id: "DEZ_000000000000000000001", name: "Plan", mimeType: FOLDER, parents: ["FOLDER_MARKETING_00000001"] }]);
+  assert.match(ro.error, /„Marketing“ darf ich nichts verschieben/);
+  assert.match(walkMany(two, [doc(["FOLDER_BELEGE_0000000001"])[0], { id: "DEZ_000000000000000000001", name: "x", mimeType: DOC, parents: ["FOLDER_BELEGE_0000000001"] }]).error, /kein Ordner/);
+  // Ordner anlegen: direkt in der Ablage oder in einem Unterordner.
+  const fc = plan({ tool: "Google_Drive", action: "folder_create", name: "2027", ablage: "Belege" });
+  assert.deepEqual([fc.route, fc.body], ["folder", { name: "2027", mimeType: FOLDER, parents: ["FOLDER_BELEGE_0000000001"] }]);
+  assert.match(plan({ tool: "Google_Drive", action: "folder_create", name: "x", ablage: "Marketing" }).error, /nur lesen/);
+  const sub = walk(plan({ tool: "Google_Drive", action: "folder_create", name: "Januar", folderId: "Y2026_00000000000000000001" }), [{ id: "Y2026_00000000000000000001", name: "2026", mimeType: FOLDER, parents: ["FOLDER_BELEGE_0000000001"] }]);
+  assert.deepEqual([sub.route, sub.body.parents], ["folder", ["Y2026_00000000000000000001"]]);
+  const inRoot = walk(plan({ tool: "Google_Drive", action: "folder_create", name: "Januar", folderId: "FOLDER_BELEGE_0000000001" }), [{ id: "FOLDER_BELEGE_0000000001", name: "Belege", mimeType: FOLDER, parents: ["ROOT"] }]);
+  assert.equal(inRoot.route, "folder", "Ablage selbst als Elternordner");
+  const done = run("Drive", "Format Write", [{ statusCode: 200, body: { id: FILE, name: "x" } }], { Plan: [plan({ tool: "Google_Drive", action: "delete", fileId: FILE })], Evaluate: [del] })[0];
+  assert.match(done.message, /Papierkorb.*30 Tage/);
+  assert.equal(node("Drive", "Google Modify").parameters.method, "PATCH");
 });

@@ -3,7 +3,7 @@ import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools'))
 import google_oauth as G
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '1.0.2'
+VERSION = '1.1.0'
 MAX_ABLAGEN = 10  # je KI-Mitarbeiter
 # Eigene Google-Verbindung des Plugins (OAuth, Einrichtung auf der Plugin-Seite); das System Setup bleibt anbieterneutral.
 SCOPE = 'https://www.googleapis.com/auth/drive'
@@ -14,8 +14,8 @@ DRIVE = 'https://www.googleapis.com/drive/v3'
 UPLOAD = 'https://www.googleapis.com/upload/drive/v3'
 SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets'
 # Welche Aktionen zu welchem Werkzeug gehören: das Werkzeug ist in der Personalakte einzeln freigegeben, sein Workflow führt nur dessen Aktionen aus.
-ACTIONS = {'Google_Drive': ['search', 'read'], 'Google_Drive_Doc': ['create', 'append', 'overwrite'], 'Google_Drive_Sheet': ['read_rows', 'append_rows']}
-INPUTS = ['action', 'ablage', 'query', 'fileId', 'title', 'content', 'range', 'rows']
+ACTIONS = {'Google_Drive': ['search', 'read', 'rename', 'move', 'folder_create', 'delete'], 'Google_Drive_Doc': ['create', 'append', 'overwrite'], 'Google_Drive_Sheet': ['read_rows', 'append_rows']}
+INPUTS = ['action', 'ablage', 'query', 'fileId', 'title', 'content', 'range', 'rows', 'name', 'folderId']
 
 def code(name, js, p): return {'name': name, 'type': 'n8n-nodes-base.code', 'typeVersion': 2, 'position': p, 'parameters': {'mode': 'runOnceForAllItems', 'jsCode': js.strip()}}
 def table(name, ref, p): return {'name': name, 'type': 'n8n-nodes-base.dataTable', 'typeVersion': 1.1, 'position': p, 'alwaysOutputData': True, 'executeOnce': True,
@@ -89,10 +89,35 @@ if (action === 'create') {
   if (!content.trim() || content.length > cfg.maxWriteChars) return out('Inhalt fehlt oder ist zu lang (höchstens ' + cfg.maxWriteChars + ' Zeichen Markdown).');
   return [{ json: { ...base, route: 'create', title, content, ablage: writable[0].name, folderId: writable[0].folderId } }];
 }
+// ID aus id oder Link (Datei- oder Ordnerlink).
+const idOf = v => { const r = text(v, 500); return (r.match(/[-\w]{25,}/) ?? [])[0] ?? (/^[-\w]{10,}$/.test(r) ? r : ''); };
+const name = text(i.name, 201).replace(/[\u0000-\u001f]/g, '');
+const fileUrl = id => '""" + DRIVE + r"""/files/' + encodeURIComponent(id) + '?fields=id,name,mimeType,modifiedTime,webViewLink,parents,size&supportsAllDrives=true';
+// Ziel für move/folder_create ohne folderId: die angegebene Ablage bzw. die einzige beschreibbare.
+const targetLink = () => { const w = (hit ? [hit] : mine).filter(l => l.allow === 'write'); return hit && hit.allow !== 'write' ? null : w.length === 1 ? w[0] : null; };
+if (action === 'folder_create') {
+  if (!name || name.length > 200) return out('Ordnername fehlt oder ist zu lang (höchstens 200 Zeichen).');
+  const parent = idOf(i.folderId);
+  if (parent) return [{ json: { ...base, route: 'list', name, url: fileUrl(parent) } }];
+  const t = targetLink();
+  if (!t) return out(hit ? 'In der Ablage „' + hit.name + '“ darf ich nur lesen.' : 'Bitte die Ablage oder einen Ordner (folderId) angeben.');
+  return [{ json: { ...base, route: 'folder', name, ablage: t.name, url: '""" + DRIVE + r"""/files?supportsAllDrives=true&fields=id,name,webViewLink', body: { name, mimeType: '""" + FOLDER_MIME + r"""', parents: [t.folderId] } } }];
+}
 // Eine bestimmte Datei: ID oder Link aus search.
-const raw = text(i.fileId, 500), fileId = (raw.match(/[-\w]{25,}/) ?? [])[0] ?? (/^[-\w]{10,}$/.test(raw) ? raw : '');
+const fileId = idOf(i.fileId);
 if (!fileId) return out('Datei-ID fehlt oder ist ungültig (id oder Link aus search).');
 const more = {};
+if (action === 'rename') {
+  if (!name || name.length > 200) return out('Neuer Name fehlt oder ist zu lang (höchstens 200 Zeichen).');
+  more.name = name;
+}
+if (action === 'move') {
+  const target = idOf(i.folderId);
+  if (target) { if (target === fileId) return out('Ziel und Datei sind gleich.'); return [{ json: { ...base, route: 'list', fileId, url: fileUrl(fileId) } }, { json: { route: 'list', url: fileUrl(target) } }]; }
+  const t = targetLink();
+  if (!t) return out(hit ? 'In der Ablage „' + hit.name + '“ darf ich nur lesen.' : 'Bitte das Ziel angeben: ablage oder folderId.');
+  more.targetFolder = t.folderId; more.targetAblage = t.name;
+}
 if (action === 'append' || action === 'overwrite') {
   const content = typeof i.content === 'string' ? i.content : '';
   if (!content.trim() || content.length > cfg.maxWriteChars) return out('Inhalt fehlt oder ist zu lang (höchstens ' + cfg.maxWriteChars + ' Zeichen Markdown).');
@@ -114,11 +139,12 @@ return [{ json: { ...base, ...more, route: 'list', fileId, url: '""" + DRIVE + r
 """
 collect = r"""
 // Kandidaten für die Prüfung „liegt in einer meiner Ablagen“: Suchtreffer oder die angefragte Datei.
-const p = $('Plan').first().json, r = $input.first().json;
-if (r.statusCode === 404) return [{ json: { route: 'error', ok: false, error: 'Diese Datei gibt es nicht oder das verbundene Google-Konto sieht sie nicht.' } }];
+const p = $('Plan').first().json, all = $input.all().map(x => x.json);
+const r = all.find(x => x.statusCode !== 200) ?? all[0];
+if (r.statusCode === 404) return [{ json: { route: 'error', ok: false, error: (all.length > 1 && all[0].statusCode === 200 ? 'Den Zielordner' : 'Diese Datei') + ' gibt es nicht oder das verbundene Google-Konto sieht sie nicht.' } }];
 if (r.statusCode === 401 || (!r.statusCode && r.error)) return [{ json: { route: 'error', ok: false, error: 'Die Google-Verbindung von Google Drive funktioniert gerade nicht (Plugin-Seite: neu verbinden).' } }];
 if (r.statusCode !== 200) return [{ json: { route: 'error', ok: false, error: 'Google Drive antwortet gerade nicht (HTTP ' + r.statusCode + '). Bitte später erneut versuchen.' } }];
-const files = p.action === 'search' ? (Array.isArray(r.body?.files) ? r.body.files : []) : [r.body];
+const files = p.action === 'search' ? (Array.isArray(r.body?.files) ? r.body.files : []) : all.map(x => x.body);
 const candidates = files.filter(f => f && typeof f.id === 'string').map(f => ({ id: f.id, name: String(f.name ?? ''), mimeType: String(f.mimeType ?? ''), modifiedTime: f.modifiedTime ?? null, link: f.webViewLink ?? null, size: f.size ?? null, parents: Array.isArray(f.parents) ? f.parents : [] }));
 return [{ json: { route: 'walk', state: { candidates, map: {}, depth: 0 } } }];
 """
@@ -170,12 +196,35 @@ if (p.action === 'search') {
   return [{ json: { route: 'done', ok: true, files: hits, ...(hits.length ? {} : { message: 'Keine passenden Dateien in meinen Ablagen.' }) } }];
 }
 const c = st.candidates[0];
-const a = c ? within(c) : [];
-if (!a.length) return out('Diese Datei liegt in keiner meiner Ablagen.');
+// Ordner, die selbst eine Ablage sind, zählen als in der Ablage (Ziel von move und folder_create).
+const inside = x => byFolder.has(x.id) ? [byFolder.get(x.id)] : within(x);
+const a = c ? (['folder_create', 'rename', 'move', 'delete'].includes(p.action) ? inside(c) : within(c)) : [];
+if (!a.length) return out(p.action === 'folder_create' ? 'Dieser Ordner liegt in keiner meiner Ablagen.' : 'Diese Datei liegt in keiner meiner Ablagen.');
 const right = a.some(l => l.allow === 'write') ? 'write' : 'read';
-const file = { id: c.id, name: c.name, type: kind(c.mimeType), ablage: a[0].name, link: c.link };
-const write = ['append', 'overwrite', 'append_rows'].includes(p.action);
+const file = { id: c.id, name: c.name, type: kind(c.mimeType), ablage: (a.find(l => l.allow === 'write') ?? a[0]).name, link: c.link };
+const write = ['append', 'overwrite', 'append_rows', 'rename', 'move', 'delete', 'folder_create'].includes(p.action);
 if (write && right !== 'write') return out('In der Ablage „' + a[0].name + '“ darf ich nur lesen.');
+const FILES = '""" + DRIVE + r"""/files/' + encodeURIComponent(c.id) + '?supportsAllDrives=true&fields=id,name,webViewLink';
+if (['rename', 'move', 'delete'].includes(p.action) && byFolder.has(c.id)) return out('Eine Ablage selbst kann ich nicht umbenennen, verschieben oder löschen.');
+if (p.action === 'rename') return [{ json: { route: 'modify', file, url: FILES, body: { name: p.name } } }];
+// Löschen nur in den Papierkorb (30 Tage wiederherstellbar), nie endgültig.
+if (p.action === 'delete') return [{ json: { route: 'modify', file, url: FILES, body: { trashed: true } } }];
+if (p.action === 'folder_create') {
+  if (c.mimeType !== '""" + FOLDER_MIME + r"""') return out('„' + c.name + '“ ist kein Ordner.');
+  return [{ json: { route: 'folder', file, url: '""" + DRIVE + r"""/files?supportsAllDrives=true&fields=id,name,webViewLink', body: { name: p.name, mimeType: '""" + FOLDER_MIME + r"""', parents: [c.id] } } }];
+}
+if (p.action === 'move') {
+  let to = p.targetFolder, toAblage = p.targetAblage;
+  if (!to) {
+    const t = st.candidates[1];
+    const ta = t ? inside(t) : [];
+    if (!t || t.mimeType !== '""" + FOLDER_MIME + r"""') return out('Das Ziel ist kein Ordner.');
+    if (!ta.some(l => l.allow === 'write')) return out(ta.length ? 'In die Ablage „' + ta[0].name + '“ darf ich nichts verschieben (nur lesen).' : 'Das Ziel liegt in keiner meiner Ablagen.');
+    to = t.id; toAblage = ta.find(l => l.allow === 'write').name;
+  }
+  if (c.parents.includes(to)) return out('„' + c.name + '“ liegt schon dort.');
+  return [{ json: { route: 'modify', file: { ...file, ablage: toAblage }, url: FILES + '&addParents=' + encodeURIComponent(to) + '&removeParents=' + encodeURIComponent(c.parents.join(',')), body: {} } }];
+}
 const isDoc = c.mimeType === '""" + DOC_MIME + r"""', isSheet = c.mimeType === '""" + SHEET_MIME + r"""';
 if ((p.action === 'append' || p.action === 'overwrite') && !isDoc) return out('„' + c.name + '“ ist kein Google Doc.');
 if ((p.action === 'read_rows' || p.action === 'append_rows') && !isSheet) return out('„' + c.name + '“ ist kein Google Sheet.');
@@ -238,11 +287,12 @@ return [{ json: { route: p.action === 'create' ? 'create' : 'update', raw, url }
 """
 format_write = r"""
 const p = $('Plan').first().json, r = $input.first().json, b = r.body ?? {};
-const ablage = p.action === 'create' ? p.ablage : $('Evaluate').first().json.file.ablage;
+const ablage = $('Evaluate').isExecuted ? $('Evaluate').first().json.file?.ablage ?? p.ablage : p.ablage;
 if (r.statusCode === 403) return [{ json: { ok: false, error: 'Google erlaubt dem verbundenen Konto hier kein Schreiben (Ablage „' + ablage + '“).' } }];
 if (r.statusCode !== 200) return [{ json: { ok: false, error: 'Google Drive hat nicht bestätigt (HTTP ' + (r.statusCode ?? '?') + '). Bitte Stand prüfen und nicht blind wiederholen.' } }];
 if (p.action === 'append_rows') return [{ json: { ok: true, ablage, updatedRange: b.updates?.updatedRange ?? null, rows: b.updates?.updatedRows ?? null, message: 'Zeilen angehängt.' } }];
-const msg = { create: 'Google Doc angelegt.', append: 'Text angehängt.', overwrite: 'Inhalt ersetzt; der vorige Stand bleibt im Versionsverlauf.' }[p.action];
+const msg = { create: 'Google Doc angelegt.', append: 'Text angehängt.', overwrite: 'Inhalt ersetzt; der vorige Stand bleibt im Versionsverlauf.', rename: 'Umbenannt.', move: 'Verschoben.',
+  delete: 'In den Papierkorb verschoben; dort 30 Tage wiederherstellbar.', folder_create: 'Ordner angelegt.' }[p.action];
 return [{ json: { ok: true, id: b.id ?? null, name: b.name ?? null, link: b.webViewLink ?? null, ablage, message: msg } }];
 """
 
@@ -255,7 +305,7 @@ core_nodes.append({'name': 'Configuration', 'type': 'n8n-nodes-base.set', 'typeV
                                                                    ('maxMediaBytes', 1000000), ('maxDepth', 8), ('maxParentCalls', 40)]]}, 'options': {}}})
 core_nodes.append(table('Read Links', '{{PLUGIN_TABLE:Links}}', [440, 0]))
 core_nodes.append(code('Plan', plan, [660, 0]))
-core_nodes.append(switch('Route Plan', ['error', 'list', 'create'], [880, 0]))
+core_nodes.append(switch('Route Plan', ['error', 'list', 'create', 'folder'], [880, 0]))
 core_nodes.append(google('Google Find', [1100, -200]))
 core_nodes.append(code('Collect', collect, [1320, -200]))
 core_nodes.append(iff('Walk?', "={{ $json.route === 'walk' }}", [1540, -200]))
@@ -264,7 +314,9 @@ core_nodes.append(iff('Resolved?', '={{ $json.done === true }}', [1980, -300]))
 core_nodes.append(google('Google Parent', [2200, -200]))
 core_nodes.append(code('Merge Parents', merge, [2420, -200]))
 core_nodes.append(code('Evaluate', evaluate, [2200, -500]))
-core_nodes.append(switch('Route File', ['done', 'export', 'write', 'rows', 'append', 'media'], [2420, -500]))
+core_nodes.append(switch('Route File', ['done', 'export', 'write', 'rows', 'append', 'media', 'modify', 'folder'], [2420, -500]))
+core_nodes.append(google('Google Modify', [2640, -200], method='PATCH', body='json'))
+core_nodes.append(google('Google Create Folder', [2640, -100], method='POST', body='json'))
 core_nodes.append(google('Google Export', [2640, -800], text=True))
 core_nodes.append(code('Clean Export', clean_html, [2860, -800]))
 core_nodes.append(iff('Export OK?', "={{ $json.route === 'ok' }}", [3080, -800]))
@@ -283,11 +335,12 @@ core_nodes.append(code('Format Read', format_read, [3740, -900]))
 core_nodes.append(code('Format Write', format_write, [4400, -600]))
 core_nodes.append(code('Result', "return $input.all().map(x => { const { route, ...rest } = x.json; return { json: rest }; });", [4620, -300]))
 link(cc, 'Start', 'Configuration'); link(cc, 'Configuration', 'Read Links'); link(cc, 'Read Links', 'Plan'); link(cc, 'Plan', 'Route Plan')
-link(cc, 'Route Plan', 'Result', 'Google Find', 'Content to HTML')
+link(cc, 'Route Plan', 'Result', 'Google Find', 'Content to HTML', 'Google Create Folder')
 link(cc, 'Google Find', 'Collect'); link(cc, 'Collect', 'Walk?'); link(cc, 'Walk?', 'Next Parents', 'Result')
 link(cc, 'Next Parents', 'Resolved?'); link(cc, 'Resolved?', 'Evaluate', 'Google Parent'); link(cc, 'Google Parent', 'Merge Parents'); link(cc, 'Merge Parents', 'Next Parents')
 link(cc, 'Evaluate', 'Route File')
-link(cc, 'Route File', 'Result', 'Google Export', 'Content to HTML', 'Google Rows', 'Google Append Rows', 'Google Media')
+link(cc, 'Route File', 'Result', 'Google Export', 'Content to HTML', 'Google Rows', 'Google Append Rows', 'Google Media', 'Google Modify', 'Google Create Folder')
+link(cc, 'Google Modify', 'Format Write'); link(cc, 'Google Create Folder', 'Format Write')
 link(cc, 'Google Export', 'Clean Export'); link(cc, 'Clean Export', 'Export OK?'); link(cc, 'Export OK?', 'Append?', 'Result'); link(cc, 'Append?', 'Content to HTML', 'HTML to Markdown')
 link(cc, 'HTML to Markdown', 'Format Read'); link(cc, 'Google Rows', 'Format Read'); link(cc, 'Google Media', 'Format Read'); link(cc, 'Format Read', 'Result')
 link(cc, 'Content to HTML', 'Build Upload'); link(cc, 'Build Upload', 'Route Upload'); link(cc, 'Route Upload', 'Google Create', 'Google Update', 'Result')
@@ -296,7 +349,8 @@ core_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote',
   "## 📁 Google Drive\n**Funktion:** Ziel eines Werkzeugs des Plugins google-drive (`Google_Drive`: search, read; `Google_Drive_Doc`: create, append, overwrite; `Google_Drive_Sheet`: read_rows, append_rows). Aufruf nur über das Autonomy Gate. Das Werkzeug steht fest im Knoten *Configuration* (`tool`) und legt fest, welche Aktionen erlaubt sind. Alle drei Workflows haben dieselbe Logik; sie rufen einander nicht auf, weil die Plugins API alle Workflows gleichzeitig veröffentlicht.\n\n"
   "**Ablagen:** Ordner (auch geteilte Ablagen), dem aufrufenden KI-Mitarbeiter mit Namen und Recht zugeordnet (Tabelle *plugin google-drive · Links*, höchstens 10). Eine Datei gehört zu einer Ablage, wenn der Ordner über ihr liegt (Unterordner eingeschlossen); die Ordnerkette wird bei jedem Aufruf bei Google aufgelöst (höchstens maxDepth Ebenen). Suche: Name oder Inhalt im ganzen Konto, zurück gehen nur Treffer aus den Ablagen.\n\n"
   "**Zugang:** eigene Google-Verbindung *plugin google-drive · Google* (OAuth, eingerichtet auf der Plugin-Seite). Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien.\n\n"
-  "**Schreiben:** Google Docs aus Markdown (Google wandelt HTML beim Hochladen um), anhängen und ersetzen nur in Ablagen mit Recht *Lesen und Schreiben*; ersetzen lässt den vorigen Stand im Versionsverlauf. Sheets: Zeilen anhängen als reine Werte (RAW, keine Formeln: Schutz vor eingeschleusten Formeln wie IMPORTXML). Kein Löschen, Verschieben oder Teilen.\n\n"
+  "**Dateien:** umbenennen, verschieben (nur zwischen beschreibbaren Ablagen), Ordner anlegen und löschen nur in den Papierkorb (30 Tage wiederherstellbar); eine Ablage selbst bleibt unangetastet.\n\n"
+  "**Schreiben:** Google Docs aus Markdown (Google wandelt HTML beim Hochladen um), anhängen und ersetzen nur in Ablagen mit Recht *Lesen und Schreiben*; ersetzen lässt den vorigen Stand im Versionsverlauf. Sheets: Zeilen anhängen als reine Werte (RAW, keine Formeln: Schutz vor eingeschleusten Formeln wie IMPORTXML). Kein endgültiges Löschen und kein Teilen.\n\n"
   "**Konfiguration:** Treffer, Lese- und Schreibgrenzen, Zeilen, Ebenen und Abrufe je Ebene im Knoten *Configuration*."}})
 def tool_workflow(tool, title, desc):
     # Eigenständiger Workflow je Werkzeug aus der gemeinsamen Vorlage; nur das Werkzeug in Configuration unterscheidet sie.
@@ -435,10 +489,11 @@ api_wf = {'name': '📁 Google Drive - Seite', 'description': 'Seite des Plugins
 def param(name, desc, required=False): return {'name': name, 'type': 'string', 'description': desc, **({'required': True} if required else {'default': ''})}
 SHARED = ' Nur Dateien in den mir zugeordneten Ablagen (Unterordner eingeschlossen); bei Anfragen externer Absender keine Dateien.'
 tools = [
-  {'name': 'Google_Drive', 'workflow': 'Drive', 'effect': {'field': 'action', 'map': {'search': 'read', 'read': 'read'}, 'default': 'external'},
-   'description': 'Dateien in den Google-Drive-Ablagen des KI-Mitarbeiters finden und lesen. action=search: Dateien suchen (query: Wörter in Name oder Inhalt; ohne query die zuletzt geänderten Dateien direkt in der Ablage; ablage leer = alle Ablagen); liefert id, Name, Typ, Ablage und Link. action=read: Inhalt einer Datei (fileId: id oder Link aus search): Google Docs als Markdown, Google Sheets als Zeilen der ersten Tabelle, Text- und CSV-Dateien als Text, sonst nur Name und Link; lange Inhalte gekürzt (truncated: true).' + SHARED + ' Google Docs schreiben: Google Drive Doc; Tabellen gezielt lesen oder ergänzen: Google Drive Sheet.',
-   'params': [param('action', 'search oder read', True), param('ablage', 'search: Name der Ablage; leer = alle'), param('query', 'search: Suchwörter; leer = zuletzt geänderte Dateien'), param('fileId', 'read: id oder Link der Datei aus search')],
-   'display': {'version': 1, 'action': 'Google Drive lesen', 'fields': [{'label': 'Aktion', 'path': 'action'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Suche', 'path': 'query'}, {'label': 'Datei', 'path': 'fileId'}]}},
+  {'name': 'Google_Drive', 'workflow': 'Drive', 'effect': {'field': 'action', 'map': {'search': 'read', 'read': 'read', 'rename': 'internal', 'move': 'internal', 'folder_create': 'internal', 'delete': 'internal'}, 'default': 'external'},
+   'description': 'Dateien in den Google-Drive-Ablagen des KI-Mitarbeiters finden, lesen und verwalten. action=search: Dateien suchen (query: Wörter in Name oder Inhalt; ohne query die zuletzt geänderten Dateien direkt in der Ablage; ablage leer = alle Ablagen); liefert id, Name, Typ, Ablage und Link. action=read: Inhalt einer Datei (fileId: id oder Link aus search): Google Docs als Markdown, Google Sheets als Zeilen der ersten Tabelle, Text- und CSV-Dateien als Text, sonst nur Name und Link; lange Inhalte gekürzt (truncated: true). action=rename: Datei oder Ordner umbenennen (fileId, name). action=move: verschieben (fileId; Ziel folderId oder ablage). action=folder_create: Ordner anlegen (name; in folderId oder in der Ablage ablage). action=delete: in den Papierkorb (fileId; 30 Tage wiederherstellbar). Ändern nur in Ablagen mit Recht Lesen und Schreiben; eine Ablage selbst bleibt unangetastet.' + SHARED + ' Google Docs schreiben: Google Drive Doc; Tabellen gezielt lesen oder ergänzen: Google Drive Sheet.',
+   'params': [param('action', 'search, read, rename, move, folder_create oder delete', True), param('ablage', 'Name der Ablage (search: leer = alle; move/folder_create: Ziel)'), param('query', 'search: Suchwörter; leer = zuletzt geänderte Dateien'),
+              param('fileId', 'id oder Link der Datei bzw. des Ordners'), param('name', 'rename: neuer Name; folder_create: Name des Ordners'), param('folderId', 'move: Zielordner; folder_create: übergeordneter Ordner (id oder Link)')],
+   'display': {'version': 1, 'action': 'in Google Drive arbeiten', 'fields': [{'label': 'Aktion', 'path': 'action'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Suche', 'path': 'query'}, {'label': 'Datei', 'path': 'fileId'}, {'label': 'Name', 'path': 'name'}, {'label': 'Zielordner', 'path': 'folderId'}]}},
   {'name': 'Google_Drive_Doc', 'workflow': 'Doc', 'effect': {'field': 'action', 'map': {'create': 'internal', 'append': 'internal', 'overwrite': 'internal'}, 'default': 'external'},
    'description': 'Google Docs in den Google-Drive-Ablagen des KI-Mitarbeiters schreiben. action=create: neues Google Doc aus Markdown (title, content) in der Ablage ablage (leer, wenn nur eine beschreibbar ist); liefert id und Link. action=append: Markdown ans Ende eines Google Docs anhängen (fileId, content). action=overwrite: Inhalt eines Google Docs vollständig ersetzen (fileId, content); der vorige Stand bleibt im Versionsverlauf von Google. War das Lesen gekürzt (truncated), nie overwrite, sondern append – sonst geht der Rest verloren. Nur in Ablagen mit Recht Lesen und Schreiben, ohne Freigaben an andere.' + SHARED + ' Lesen: Google Drive (action=read).',
    'params': [param('action', 'create, append oder overwrite', True), param('ablage', 'create: Name der Ablage; leer, wenn nur eine beschreibbar ist'), param('fileId', 'append/overwrite: id oder Link des Google Docs'),
@@ -455,7 +510,7 @@ bundle = {'format': 1, 'id': 'google-drive', 'name': 'Google Drive', 'version': 
   'description': 'Dateien in Google Drive suchen und lesen, Google Docs schreiben und Google Sheets ergänzen; Anmeldung bei Google direkt im Plugin (OAuth). Je KI-Mitarbeiter mehrere benannte Ablagen (Ordner) mit eigenem Recht.',
   'requires': ['WORKFLOW:Autonomy Gate', 'TABLE:Personnel', 'CREDENTIAL:Portal Header Auth'] + G.REQUIRES,
   'access': {'internet': G.INTERNET + ['sheets.googleapis.com'], 'coreData': ['Personalakten (Name, Workflow) zur Zuordnung', 'Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)'],
-             'notes': ['Eigene Google-Verbindung (OAuth): speichert Client-ID und -Secret als n8n-Zugang über die n8n-API; die Anmeldung bei Google erfolgt in n8n.', 'Liest und schreibt nur in den zugeordneten Ablagen; kein Löschen, Verschieben oder Teilen.']},
+             'notes': ['Eigene Google-Verbindung (OAuth): speichert Client-ID und -Secret als n8n-Zugang über die n8n-API; die Anmeldung bei Google erfolgt in n8n.', 'Liest und ändert nur in den zugeordneten Ablagen; Löschen nur in den Papierkorb, kein Teilen.']},
   'tables': [{'key': 'Links', 'columns': [{'name': c, 'type': {'dateTime': 'date'}.get(t, t)} for c, t in cols]}],
   'credentials': [G.credential(SCOPE)],
   # Keine Verweise zwischen Plugin-Workflows: die Plugins API veröffentlicht alle gleichzeitig, n8n lehnt Aufrufe unveröffentlichter Workflows ab.
