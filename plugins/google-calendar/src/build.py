@@ -3,7 +3,7 @@ import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools'))
 import google_oauth as G
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '2.3.0'
+VERSION = '2.3.1'
 MAX_CALENDARS = 10  # je KI-Mitarbeiter
 # Eigene Google-Verbindung des Plugins (OAuth, Einrichtung auf der Plugin-Seite); das System Setup bleibt anbieterneutral.
 SCOPE = 'https://www.googleapis.com/auth/calendar'
@@ -322,7 +322,7 @@ api_wf = {'name': '📅 Google Calendar - Seite', 'description': 'Seite des Plug
 def param(name, desc, required=False): return {'name': name, 'type': 'string', 'description': desc, **({'required': True} if required else {'default': ''})}
 calendar_tool = {'name': 'Google_Calendar', 'workflow': 'Calendar',
   'effect': {'field': 'action', 'map': {'read': 'read', 'create': 'internal', 'update': 'internal', 'delete': 'internal'}, 'default': 'external'},
-  'description': 'Google Kalender des KI-Mitarbeiters. action=read: Termine bzw. belegte Zeiten eines Zeitraums (höchstens 31 Tage, ohne from/to die nächsten 7 Tage); ohne calendar alle zugeordneten Kalender. action=create: Termin eintragen, ohne Gäste und ohne Benachrichtigung; vorher mit read prüfen, dass der Zeitraum frei ist. action=update/delete: Termin ändern bzw. löschen, nur Termine mit id aus read (von AI-XForce angelegt); bei update nur die zu ändernden Felder angeben. calendar = Name eines zugeordneten Kalenders; ein unbekannter Name liefert die verfügbaren. Zeiten als ISO 8601 mit Uhrzeit. Bei Fragen zur Verfügbarkeit alle verfügbaren Kalender-Werkzeuge prüfen. Erfolg nur melden, wenn die Änderung ausgeführt oder eine Freigabe angelegt wurde. Beschreibung und Teilnehmer werden nie geliefert.',
+  'description': 'Liest, erstellt, ändert und löscht Termine in den zugeordneten Google Kalendern.\n\naction=read: Termine bzw. belegte Zeiten eines Zeitraums (höchstens 31 Tage, ohne from/to die nächsten 7 Tage); ohne calendar alle zugeordneten Kalender. action=create: Termin eintragen, ohne Gäste und ohne Benachrichtigung; vorher mit read prüfen, dass der Zeitraum frei ist. action=update/delete: Termin ändern bzw. löschen, nur Termine mit id aus read (von AI-XForce angelegt); bei update nur die zu ändernden Felder angeben. calendar = Name eines zugeordneten Kalenders; ein unbekannter Name liefert die verfügbaren. Zeiten als ISO 8601 mit Uhrzeit. Bei Fragen zur Verfügbarkeit alle verfügbaren Kalender-Werkzeuge prüfen. Erfolg nur melden, wenn die Änderung ausgeführt oder eine Freigabe angelegt wurde. Beschreibung und Teilnehmer werden nie geliefert.',
   'params': [param('action', 'read, create, update oder delete', True), param('calendar', 'Name des Kalenders; bei read leer = alle zugeordneten'), param('eventId', 'update/delete: id des Termins aus read'),
              param('from', 'read: Beginn des Zeitraums, ISO 8601 mit Uhrzeit, z. B. 2026-12-18T08:00:00+01:00; leer = jetzt'), param('to', 'read: Ende des Zeitraums; leer = 7 Tage nach Beginn'),
              param('title', 'create/update: Titel des Termins, kurz und eindeutig'), param('start', 'create/update: Beginn, ISO 8601 mit Uhrzeit'), param('end', 'create/update: Ende, ISO 8601 mit Uhrzeit'),
