@@ -46,7 +46,7 @@ In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* einzeln freigeben: 
 | `Google_Drive_Sheet` | `append_rows` | Intern | Zeilen unten anhängen (`rows` als JSON-Array von Zeilen), als reine Werte ohne Formeln (Schutz vor eingeschleusten Formeln) |
 | `Google_Drive_Sheet` | `create` | Intern | Neues Google Sheet in einer Ablage, optional mit ersten Zeilen (z. B. Kopfzeile); liefert id und Link |
 
-Jede Datei wird vor dem Zugriff geprüft: Sie muss in einer zugeordneten Ablage liegen (auch in Unterordnern), Schreiben nur mit Recht *Lesen und Schreiben*. Die Suche durchsucht das ganze Konto, zurück gehen nur Treffer aus den Ablagen; bei sehr vielen Treffern außerhalb genauer suchen. Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien.
+Jede Datei wird vor dem Zugriff geprüft: Ändern nur in einer zugeordneten Ablage (auch in Unterordnern) mit Recht *Lesen und Schreiben*. Lesen (`read`, `read_rows`, `tabs`) geht per id oder Link auch außerhalb der Ablagen, für alles, was das verbundene Google-Konto sieht, etwa Doc-Links aus einer Nachricht oder „Für mich freigegeben“; abschaltbar im Knoten *Configuration* (`readOutsideAblagen`). Die Suche durchsucht das ganze Konto, zurück gehen nur Treffer aus den Ablagen; bei sehr vielen Treffern außerhalb genauer suchen. Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien.
 
 ## Wenn etwas nicht klappt
 | Anzeige | Ursache | Lösung |
@@ -55,12 +55,12 @@ Jede Datei wird vor dem Zugriff geprüft: Sie muss in einer zugeordneten Ablage 
 | „Im verbundenen Google-Konto nicht sichtbar“ | Ordner nicht mit dem verbundenen Konto geteilt oder falscher Link | In Google Drive teilen, *Testen* |
 | „Kein Ordner“ | Link zeigt auf eine Datei | Link des Ordners einfügen |
 | „Nur Lesen – Google erlaubt kein Schreiben“ | Recht *Lesen und Schreiben*, das Konto ist am Ordner aber nur Betrachter | In Google Drive *Bearbeiter* geben, *Testen* |
-| Agent meldet „Diese Datei liegt in keiner meiner Ablagen“ | Datei außerhalb der zugeordneten Ordner | Datei verschieben oder Ablage zuordnen |
+| Agent meldet „Diese Datei liegt in keiner meiner Ablagen“ | Ändern einer Datei außerhalb der zugeordneten Ordner | Datei verschieben oder Ablage zuordnen |
 | Agent meldet „Mir ist keine Ablage … zugeordnet“ | Schritt 2 fehlt für diesen KI-Mitarbeiter | Ablage zuordnen |
 | Sheet: „Bereich prüfen“ | Tabellenname im Bereich falsch | Bereich wie `Tabelle1!A1:F50` angeben |
 
 ## Updates
-*Einstellungen → Plugins → Installiert → Aktualisieren*; Ablagen bleiben erhalten. 1.0.1 ersetzt 1.0.0, die sich nicht installieren ließ (Workflows verwiesen aufeinander und wurden gleichzeitig veröffentlicht). 1.0.2: Google Docs und Textdateien lesen funktioniert (1.0.1 sah den Inhalt nicht). 1.1: umbenennen, verschieben, Ordner anlegen, löschen (Papierkorb); in der Personalakte nichts neu freizugeben, die Aktionen gehören zu **Google Drive**. 1.2: Google Sheets anlegen und Tabellenblätter auflisten (Werkzeug **Google Drive Sheet**).
+*Einstellungen → Plugins → Installiert → Aktualisieren*; Ablagen bleiben erhalten. 1.0.1 ersetzt 1.0.0, die sich nicht installieren ließ (Workflows verwiesen aufeinander und wurden gleichzeitig veröffentlicht). 1.0.2: Google Docs und Textdateien lesen funktioniert (1.0.1 sah den Inhalt nicht). 1.1: umbenennen, verschieben, Ordner anlegen, löschen (Papierkorb); in der Personalakte nichts neu freizugeben, die Aktionen gehören zu **Google Drive**. 1.2: Google Sheets anlegen und Tabellenblätter auflisten (Werkzeug **Google Drive Sheet**). 1.3: Lesen per Link auch außerhalb der Ablagen.
 
 ## Daten und Betrieb ohne Portal
 - Zugang *plugin google-drive · Google* (n8n-Credential, Typ Google OAuth2 API, Bereich Drive).
