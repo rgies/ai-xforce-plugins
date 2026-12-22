@@ -18,7 +18,7 @@ Zwei Auswahlen: **Neu generieren** (nur aus der Beschreibung) und **Mit Ausgangs
 Gilt für alle Stilvorlagen: **Schrift Headline**, **Branding** (Text im Bild, z. B. die Domain; leer = kein Branding), **Schrift Branding** und **Textregeln**. Ein leeres Feld lässt seine Zeile im Prompt weg.
 
 ## Schritt 3 · Stilvorlagen
-Je Stilvorlage: **Name** (den nennt der Agent), **Format** (Seitenverhältnis oder „Agent wählt“), **Branding** (Ja, Nein, „Agent wählt“), **Stil** (steht im Prompt direkt nach dem Motiv; `{Format}` wird durch das Format ersetzt) und optional ein **festes Ausgangsbild** (https-Adresse) mit einer **Anweisung** dazu (z. B. „die Person unverändert erhalten“). Ein Ausgangsbild, das der Agent mitgibt, ersetzt das feste. Höchstens 30 Stilvorlagen.
+Je Stilvorlage: **Name** (danach und nach dem Stil wählt der Agent, daher den Verwendungszweck nennen, z. B. `social`, `blog`), **Format** (Seitenverhältnis oder „Agent wählt“), **Branding** (Ja, Nein, „Agent wählt“), **Stil** (steht im Prompt direkt nach dem Motiv; `{Format}` wird durch das Format ersetzt) und optional ein **festes Ausgangsbild** (https-Adresse) mit einer **Anweisung** dazu (z. B. „die Person unverändert erhalten“). Ein Ausgangsbild, das der Agent mitgibt, ersetzt das feste. Höchstens 30 Stilvorlagen.
 
 Die **Prompt-Vorschau** zeigt für die erste bzw. gerade bearbeitete Stilvorlage genau den Prompt, den das Bildmodell erhält.
 
@@ -26,7 +26,7 @@ Die **Prompt-Vorschau** zeigt für die erste bzw. gerade bearbeitete Stilvorlage
 In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* **Image Generate** freigeben. Wirkung intern (legt ein Smart File an).
 
 ## Was das Werkzeug tut
-`Image_Generate` mit `prompt` (Motiv), `style` (Stilvorlage, leer = die erste), optional `headline`, `image` (Smart File `asset:UUID` aus dem Auftrag als Ausgangsbild), `format` und `branding` (nur wenn die Stilvorlage sie dem Agenten überlässt).
+`Image_Generate` mit `prompt` (nur die Bildidee, ohne Titel), `style` (Stilvorlage; leer oder unbekannt = der Agent bekommt die Auswahl, ohne Bild und ohne Kosten; bei nur einer Stilvorlage gilt diese), optional `headline`, `image` (Smart File `asset:UUID` aus dem Auftrag als Ausgangsbild), `format` und `branding` (nur wenn die Stilvorlage sie dem Agenten überlässt).
 
 Der Prompt wird aus Bausteinen zusammengesetzt, getrennt durch eine Leerzeile; leere Bausteine entfallen:
 1. Motiv des Agenten
@@ -46,6 +46,7 @@ Das Bild entsteht über den Kern-Workflow *Model Image*, das Ergebnis wird über
 | „Modell prüfen“ / „nicht verfügbar“ | Der Anbieter des gewählten Modells ist nicht mehr eingerichtet | Anderes Modell wählen oder Schlüssel wieder eintragen |
 | „… keine Smart Files …“ | Lauf ohne Smart Files (z. B. zeitgesteuerter Auftrag) | Im Chat oder in einem Auftrag mit Smart Files nutzen |
 | „festes Ausgangsbild … ließ sich nicht laden“ | Adresse falsch, leitet weiter oder ist nicht öffentlich | Die endgültige https-Adresse des Bilds eintragen (Weiterleitungen folgt das Plugin nicht) |
+| „Die headline steht auch im prompt …“ | Der Titel käme doppelt ins Bild | Der Agent formuliert das Motiv ohne Titel und ruft erneut auf |
 | „Das Bildmodell hat kein Bild geliefert …“ | Ablehnung durch das Modell (z. B. Inhaltsrichtlinien) oder Anbieterfehler | Motiv umformulieren bzw. später erneut versuchen |
 
 ## Daten und Betrieb ohne Portal

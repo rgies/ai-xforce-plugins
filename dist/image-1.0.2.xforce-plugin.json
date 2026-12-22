@@ -1,0 +1,2234 @@
+{
+ "format": 1,
+ "id": "image",
+ "name": "Bildgenerator",
+ "version": "1.0.2",
+ "pluginApi": 5,
+ "description": "Bilder nach euren Stilvorlagen und eurer CI generieren, auf Wunsch auf Basis eines Ausgangsbilds. Nutzt die Bildmodelle der Anbieter aus dem System Setup (kein eigener Zugang); Ergebnis als Smart File. Werkzeug Image Generate.",
+ "requires": [
+  "WORKFLOW:Autonomy Gate",
+  "CREDENTIAL:Portal Header Auth",
+  "WORKFLOW:Plugin Files",
+  "WORKFLOW:Model Image"
+ ],
+ "access": {
+  "internet": [
+   "feste Ausgangsbilder von den in Stilvorlagen eingetragenen https-Adressen"
+  ],
+  "coreData": [
+   "Bildmodelle der im System Setup eingerichteten Anbieter (über Model Image, ohne eigenen Zugang)",
+   "Smart Files des Auftrags (Ausgangsbild holen, Ergebnis ablegen, über Plugin Files)",
+   "Geprüfter Laufkontext vom Autonomy Gate"
+  ],
+  "notes": [
+   "Jedes Bild verursacht Kosten beim Anbieter des gewählten Bildmodells.",
+   "Prompts und Bilder werden nicht in Läufen gespeichert."
+  ]
+ },
+ "tables": [
+  {
+   "key": "Settings",
+   "columns": [
+    {
+     "name": "modelNew",
+     "type": "string"
+    },
+    {
+     "name": "modelReference",
+     "type": "string"
+    },
+    {
+     "name": "titleFont",
+     "type": "string"
+    },
+    {
+     "name": "brand",
+     "type": "string"
+    },
+    {
+     "name": "brandFont",
+     "type": "string"
+    },
+    {
+     "name": "rules",
+     "type": "string"
+    },
+    {
+     "name": "editStyle",
+     "type": "string"
+    }
+   ]
+  },
+  {
+   "key": "Styles",
+   "columns": [
+    {
+     "name": "name",
+     "type": "string"
+    },
+    {
+     "name": "format",
+     "type": "string"
+    },
+    {
+     "name": "branding",
+     "type": "string"
+    },
+    {
+     "name": "style",
+     "type": "string"
+    },
+    {
+     "name": "image",
+     "type": "string"
+    },
+    {
+     "name": "imageNote",
+     "type": "string"
+    }
+   ]
+  }
+ ],
+ "workflows": [
+  {
+   "key": "Generate",
+   "workflow": {
+    "name": "🖼️ Image Generate",
+    "description": "Generiert ein Bild nach Stilvorlage und CI über den Kern-Workflow Model Image und legt es als Smart File ab (Plugin image).",
+    "nodes": [
+     {
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+       0,
+       0
+      ],
+      "parameters": {
+       "workflowInputs": {
+        "values": [
+         {
+          "name": "prompt"
+         },
+         {
+          "name": "style"
+         },
+         {
+          "name": "headline"
+         },
+         {
+          "name": "image"
+         },
+         {
+          "name": "format"
+         },
+         {
+          "name": "mcpContextHeader"
+         },
+         {
+          "name": "branding",
+          "type": "boolean"
+         },
+         {
+          "name": "xforce",
+          "type": "object"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "name": "Read Settings",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       220,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Settings}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Read Styles",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       440,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Styles}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       660,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Gemeinsam für Werkzeug und Plugin-Seite (in beide Code-Knoten eingefügt): Standardwerte, Lesen der Tabellen, Promptbau.\n// Der Promptbau entspricht Baustein für Baustein dem bewährten Aufbau (Motiv, Stil mit Formatzeile, Bildtext, Textregeln,\n// bei festem Ausgangsbild die Anweisung im Block <photo_preservation>); Bausteine ohne Inhalt entfallen.\nconst FORMATS = ['1:1', '4:5', '3:4', '2:3', '9:16', '16:9', '3:2', '4:3', '5:4', '3:1', '20:9', '21:9'];\nconst FORMAT_LINE = 'Vollflächiges Bild {Format}. Kein Rand, kein Rahmen, keine Balken.';\nconst DEFAULT_CI = {\n  titleFont: 'Inter Bold, ca. 40pt; direkt und transparent in das Foto integriert; deutliche visuelle Priorität; dezenter Schlagschatten',\n  brand: '',\n  brandFont: 'Arial Regular, ca. 8pt; unten zentriert; direkt und transparent in das Foto integriert; schlicht und neutral',\n  rules: 'Rendere ausschließlich die Textinhalte in Anführungszeichen nach „Headline:“ bzw. „Branding:“ als lesbaren Text. Alles nach „Schrift:“ ist ausschließlich Gestaltung und kein Textinhalt. Keine weiteren lesbaren Wörter oder Beschriftungen im Bild. Passe die Schriftfarbe jedes sichtbaren Textelements automatisch an den lokalen Bildausschnitt an: hell oder dunkel für hohen Kontrast und gute Lesbarkeit. Der Text steht direkt auf dem Foto. Keine Box, kein Banner und keine transparente oder deckende Fläche hinter dem Text; falls nötig nur ein dezenter Schlagschatten.',\n};\nconst DEFAULT_STYLES = [\n  { name: 'social', format: '4:5', branding: 'yes', style: FORMAT_LINE + '\\n\\nCineastische Inszenierung mit starker Lichtführung, Tiefe, Kontrast und klarer visueller Spannung. Hochwertig und glaubwürdig.' },\n  { name: 'blog', format: '16:9', branding: 'yes', style: FORMAT_LINE + '\\n\\nAnspruchsvoller Editorial-Look wie in einem hochwertigen Wirtschaftsmagazin. Klar komponiert, reduziert und glaubwürdig. Keine Stockfoto-Ästhetik.' },\n  { name: 'newsletter', format: '3:1', branding: 'no', style: FORMAT_LINE + '\\n\\nReduzierter Premium-Look mit ruhiger Komposition, klarer Lichtführung und wenigen starken Elementen. Modern und professionell.' },\n  { name: 'fotorealistisch', format: 'agent', branding: 'agent', style: FORMAT_LINE + '\\n\\nFotorealistische hochwertige Fotografie mit natürlicher Anatomie, realistischer Beleuchtung und professioneller Kamerawirkung. Keine Illustration.' },\n  { name: 'illustration', format: 'agent', branding: 'agent', style: FORMAT_LINE + '\\n\\nHochwertige moderne Editorial-Illustration mit klaren Formen und professioneller Komposition. Keine Comic- oder Clipart-Optik.' },\n].map(s => ({ image: '', imageNote: '', ...s }));\nconst str = (v, max) => typeof v === 'string' ? v.slice(0, max) : '';\n// Einstellungen und Stilvorlagen aus den Plugin-Tabellen; ohne Einstellungszeile (Seite nie geöffnet) gelten die Standardwerte.\nfunction loadSettings(rows) {\n  const r = rows.find(x => x && x.id !== undefined);\n  if (!r) return { saved: false, modelNew: 'system', modelReference: 'system', ...DEFAULT_CI };\n  return { saved: true, id: r.id, modelNew: str(r.modelNew, 128) || 'system', modelReference: str(r.modelReference, 128) || 'system',\n    titleFont: str(r.titleFont, 1000), brand: str(r.brand, 200), brandFont: str(r.brandFont, 1000), rules: str(r.rules, 4000), editStyle: str(r.editStyle, 60) };\n}\nfunction loadStyles(rows, saved) {\n  const list = rows.filter(x => x && x.id !== undefined && /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(x.name ?? '')))\n    .map(x => ({ id: x.id, name: x.name, format: FORMATS.includes(x.format) || x.format === 'agent' ? x.format : '16:9', branding: ['yes', 'no', 'agent'].includes(x.branding) ? x.branding : 'no',\n      style: str(x.style, 4000), image: str(x.image, 2000), imageNote: str(x.imageNote, 4000) }))\n    .sort((a, b) => a.name.localeCompare(b.name));\n  return list.length || saved ? list : DEFAULT_STYLES;\n}\n// Feste Ausgangsbilder: nur HTTPS mit öffentlichem Hostnamen (keine internen Dienste, keine Zugangsdaten in der Adresse).\nconst imageUrl = v => {\n  const m = String(v ?? '').trim().match(/^https:\\/\\/([A-Za-z0-9.-]+)(?::(443))?(\\/[^\\s]*)?$/);\n  if (!m || String(v).length > 2000) return null;\n  const host = m[1].toLowerCase();\n  if (!host.includes('.') || /^[\\d.]+$/.test(host) || /(^|\\.)(localhost|local|internal|intranet|lan|home|corp|arpa)$/.test(host)) return null;\n  return { url: 'https://' + host + (m[3] ?? '/'), host };\n};\n// call: prompt (Motiv), headline, format (bei Format „agent“), branded (bei Branding „agent“), fromAgent (Ausgangsbild vom Agenten).\nfunction buildPrompt(ci, v, call) {\n  const fmt = v.format === 'agent' ? (call.format || '16:9') : v.format;\n  const branded = v.branding === 'agent' ? call.branded === true : v.branding === 'yes';\n  const head = String(call.headline || '').trim(), brand = branded ? String(ci.brand || '').trim() : '';\n  const p = [String(call.prompt || '').trim(), String(v.style || '').replaceAll('{Format}', fmt).trim(),\n    head || brand ? 'Sichtbarer Bildtext und Typografie:' : '',\n    head ? 'Headline: \"' + head + '\" — Schrift: ' + String(ci.titleFont || '').trim() : '',\n    brand ? 'Branding: \"' + brand + '\" — Schrift: ' + String(ci.brandFont || '').trim() : '',\n    String(ci.rules || '').trim()].filter(Boolean).join('\\n\\n');\n  const note = String(v.imageNote || '').trim();\n  return !call.fromAgent && v.image && note ? p + '\\n<photo_preservation>\\n' + note + '\\n</photo_preservation>' : p;\n}\n\n// Image_Generate: Aufrufer und Herkunft liefert das Autonomy Gate in xforce; Bilder entstehen nur über den Kern-Workflow Model Image.\nconst i = $('Start').first().json, x = i.xforce;\nconst out = error => [{ json: { route: 'error', error } }];\nif (!x || typeof x !== 'object' || x.version !== 1) return out('Kein gültiger Laufkontext.');\nconst s = loadSettings($('Read Settings').all().map(r => r.json)), styles = loadStyles($('Read Styles').all().map(r => r.json), s.saved);\nconst prompt = typeof i.prompt === 'string' ? i.prompt : '';\nif (!prompt.trim()) return out('prompt fehlt: das Motiv beschreiben.');\nif (prompt.length > 4000) return out('prompt ist zu lang (höchstens 4000 Zeichen).');\nif (!styles.length) return out('Es ist keine Stilvorlage eingerichtet (Plugin-Seite Bildgenerator).');\nconst wanted = typeof i.style === 'string' ? i.style.trim().toLowerCase() : '';\n// Keine stille Vorgabe: ohne (gültige) Stilvorlage bekommt der Agent die Auswahl, ohne dass ein Bild entsteht.\nconst v = wanted ? styles.find(t => t.name === wanted) : styles.length === 1 ? styles[0] : null;\nif (!v) return [{ json: { route: 'error', error: (wanted ? 'Stilvorlage „' + wanted.slice(0, 40) + '“ unbekannt. ' : 'style fehlt. ') + 'Es wurde kein Bild generiert (keine Kosten). Die zum Verwendungszweck passende Stilvorlage aus styles wählen und erneut aufrufen.',\n  styles: styles.map(t => ({ name: t.name, format: t.format, branding: t.branding, fixedImage: !!t.image, style: t.style.replace(/^Vollflächiges Bild \\{Format\\}\\.[^\\n]*\\n*/, '').replace(/\\s+/g, ' ').slice(0, 160) })) } }];\nconst fmt = typeof i.format === 'string' ? i.format.trim() : '';\nif (v.format === 'agent' && fmt && !FORMATS.includes(fmt)) return out('format ungültig. Erlaubt: ' + FORMATS.join(', ') + '.');\nconst headline = typeof i.headline === 'string' ? i.headline.trim() : '';\nif (headline.length > 120) return out('headline ist zu lang (höchstens 120 Zeichen).');\n// Steht der Titel auch im Motiv, rendert das Bildmodell ihn doppelt (ab drei Wörtern geprüft, kürzere kommen im Motiv auch zufällig vor).\nconst flat = t => t.toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();\nif (flat(headline).split(' ').length >= 3 && (' ' + flat(prompt) + ' ').includes(' ' + flat(headline) + ' ')) return out('Die headline steht auch im prompt und käme doppelt ins Bild. Es wurde kein Bild generiert (keine Kosten). prompt ohne den Titel formulieren und erneut aufrufen.');\nconst image = typeof i.image === 'string' ? i.image.trim().replace(/^asset:/i, '').toLowerCase() : '';\nif (image && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(image)) return out('image muss eine Smart-File-Referenz asset:UUID aus diesem Auftrag sein.');\nconst fixed = !image && v.image ? imageUrl(v.image) : null;\nif (!image && v.image && !fixed) return out('Das feste Ausgangsbild der Stilvorlage „' + v.name + '“ hat keine gültige https-Adresse (Plugin-Seite).');\nconst text = buildPrompt(s, v, { prompt, headline, format: fmt, branded: i.branding === true, fromAgent: !!image });\nconst source = image ? 'agent' : fixed ? 'fixed' : 'none';\nreturn [{ json: { route: source, prompt: text, model: source === 'none' ? s.modelNew : s.modelReference, style: v.name, format: v.format === 'agent' ? (fmt || '16:9') : v.format,\n  assetId: image, url: fixed?.url ?? '', mcpContextHeader: typeof i.mcpContextHeader === 'string' ? i.mcpContextHeader : '' } }];"
+      }
+     },
+     {
+      "name": "Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+       880,
+       0
+      ],
+      "parameters": {
+       "rules": {
+        "values": [
+         {
+          "outputKey": "error",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "error",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "agent",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "agent",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "fixed",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "fixed",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "none",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "none",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Fetch Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1100,
+       -200
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Ausgangsbild aus dem Auftrag über Plugin Files (der Kern prüft Owner und Scope am Kontext-Header).\nconst p = $('Plan').first().json;\nreturn [{ json: { operation: 'fetch', mcpContextHeader: p.mcpContextHeader, assetId: p.assetId } }];"
+      }
+     },
+     {
+      "name": "Fetch Asset",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+       1320,
+       -200
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "source": "database",
+       "workflowId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{WORKFLOW:Plugin Files}}"
+       },
+       "mode": "once",
+       "options": {
+        "waitForSubWorkflow": true
+       }
+      }
+     },
+     {
+      "name": "Fetch Image",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       1320,
+       0
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "method": "GET",
+       "url": "={{ $json.url }}",
+       "sendHeaders": true,
+       "headerParameters": {
+        "parameters": [
+         {
+          "name": "User-Agent",
+          "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+         }
+        ]
+       },
+       "options": {
+        "timeout": 30000,
+        "redirect": {
+         "redirect": {
+          "followRedirects": false
+         }
+        },
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true,
+          "responseFormat": "file",
+          "outputPropertyName": "data"
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Prepare Model Call",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1540,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Auftrag an Model Image: Prompt unverändert, Modell aus den Einstellungen (system = Systemmodell Bild), Ausgangsbild als Binärdatei data.\nconst p = $('Plan').first().json, r = $input.first();\nconst fail = error => [{ json: { route: 'error', error } }];\nif (p.route === 'none') return [{ json: { operation: 'generate', model: p.model, prompt: p.prompt } }];\nconst d = r.binary?.data, mime = String(d?.mimeType ?? '').split(';')[0].trim().toLowerCase();\nif (p.route === 'agent' && (r.json.error || !d)) return fail('Das Ausgangsbild ist nicht verfügbar (' + String(r.json.error?.message ?? r.json.error ?? 'keine Datei').slice(0, 200) + ').');\nif (p.route === 'fixed' && (r.json.statusCode !== 200 || !d)) return fail('Das feste Ausgangsbild der Stilvorlage „' + p.style + '“ ließ sich nicht laden (HTTP ' + (r.json.statusCode ?? '?') + ').');\nif (!['image/png', 'image/jpeg', 'image/webp'].includes(mime)) return fail('Das Ausgangsbild muss PNG, JPEG oder WebP sein.');\nif (Number(d.bytes ?? 0) > 20 * 1048576) return fail('Das Ausgangsbild ist größer als 20 MiB.');\nd.mimeType = mime;\nreturn [{ json: { operation: 'generate', model: p.model, prompt: p.prompt }, binary: { data: d } }];"
+      }
+     },
+     {
+      "name": "Model Call?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       1760,
+       0
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.route !== 'error' }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Call Model Image",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+       1980,
+       -100
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "source": "database",
+       "workflowId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{WORKFLOW:Model Image}}"
+       },
+       "mode": "once",
+       "options": {
+        "waitForSubWorkflow": true
+       }
+      }
+     },
+     {
+      "name": "Prepare Store",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       2200,
+       -100
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Ergebnis von Model Image als Smart File ablegen (Dateiname aus der Stilvorlage).\nconst p = $('Plan').first().json, r = $input.first();\nif (r.json.error || !r.binary?.data) return [{ json: { route: 'error', error: 'Das Bildmodell hat kein Bild geliefert: ' + String(r.json.error?.message ?? r.json.error ?? 'ohne Angabe').slice(0, 300) } }];\nconst d = r.binary.data, ext = d.mimeType === 'image/jpeg' ? 'jpg' : 'png';\nd.fileName = 'bild-' + p.style + '.' + ext;\nreturn [{ json: { operation: 'store', mcpContextHeader: p.mcpContextHeader, model: r.json.model, provider: r.json.provider }, binary: { data: d } }];"
+      }
+     },
+     {
+      "name": "Store?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       2420,
+       -100
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.route !== 'error' }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Store Image",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+       2640,
+       -200
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "source": "database",
+       "workflowId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{WORKFLOW:Plugin Files}}"
+       },
+       "mode": "once",
+       "options": {
+        "waitForSubWorkflow": true
+       }
+      }
+     },
+     {
+      "name": "Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       2860,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Antwort an den Agenten: Smart-File-Referenz oder verständlicher Fehler (nie der Prompt).\nconst j = $input.first().json, p = $('Plan').isExecuted ? $('Plan').first().json : {};\nif (j.route === 'error') return [{ json: { ok: false, error: j.error, ...(Array.isArray(j.styles) ? { styles: j.styles } : {}) } }];\nif (j.error || !j.reference) {\n  const cause = String(j.error?.message ?? j.error ?? 'ohne Angabe').slice(0, 300);\n  return [{ json: { ok: false, error: 'Das Bild ließ sich nicht als Smart File ablegen' + (/keine Smart Files/.test(cause) ? ' (in diesem Lauf gibt es keine Smart Files, z. B. bei zeitgesteuerten Aufträgen).' : ' (' + cause + ').') } }];\n}\nconst m = $('Prepare Store').first().json;\nreturn [{ json: { ok: true, image: { reference: j.reference, fileName: j.fileName, mimeType: j.mimeType, sizeBytes: j.sizeBytes, expiresAt: j.expiresAt }, style: p.style, format: p.format, model: m.model,\n  message: 'Bild als Smart File erstellt (7 Tage). Referenz exakt weitergeben (im Chat wird das Bild angezeigt) und in der Antwort die Stilvorlage „' + p.style + '“ nennen.' } }];"
+      }
+     },
+     {
+      "name": "Documentation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+       0,
+       -640
+      ],
+      "parameters": {
+       "width": 900,
+       "height": 480,
+       "content": "## 🖼️ Image Generate\n**Funktion:** Ziel des Werkzeugs `Image_Generate` (Plugin image, Bildgenerator), Aufruf nur über das Autonomy Gate, Wirkung intern.\n\n**Stilvorlage:** ohne oder mit unbekanntem `style` kommt die Auswahl zurück, ohne Bild und ohne Kosten (bei nur einer Stilvorlage gilt diese). Steht die Headline auch im Motiv, wird abgelehnt, sonst käme sie doppelt ins Bild.\n\n**Prompt:** Motiv des Agenten, Stil der Stilvorlage (mit Formatzeile, `{Format}` = Seitenverhältnis), bei Headline oder Branding die Zeilen zum sichtbaren Bildtext mit den Schriften aus der CI, die Textregeln; bei festem Ausgangsbild der Stilvorlage deren Anweisung im Block `<photo_preservation>`. Leere Bausteine entfallen.\n\n**Bild:** über den Kern-Workflow *Model Image* (Bildmodelle der im System Setup eingerichteten Anbieter, kein eigener Zugang); mit Ausgangsbild das Modell „Mit Ausgangsbild“. Ausgangsbild: Smart File des Auftrags (über *Plugin Files*) oder festes Bild der Stilvorlage (nur HTTPS, keine Weiterleitungen).\n\n**Ergebnis:** Smart File über *Plugin Files*; ohne Smart Files im Lauf (z. B. zeitgesteuert) wird abgelehnt. Läufe werden nicht gespeichert (Prompts, Bilder)."
+      }
+     }
+    ],
+    "connections": {
+     "Start": {
+      "main": [
+       [
+        {
+         "node": "Read Settings",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Settings": {
+      "main": [
+       [
+        {
+         "node": "Read Styles",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Styles": {
+      "main": [
+       [
+        {
+         "node": "Plan",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Plan": {
+      "main": [
+       [
+        {
+         "node": "Route",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Fetch Request": {
+      "main": [
+       [
+        {
+         "node": "Fetch Asset",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Fetch Asset": {
+      "main": [
+       [
+        {
+         "node": "Prepare Model Call",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Fetch Image": {
+      "main": [
+       [
+        {
+         "node": "Prepare Model Call",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Call Model Image": {
+      "main": [
+       [
+        {
+         "node": "Prepare Store",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Store Image": {
+      "main": [
+       [
+        {
+         "node": "Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Route": {
+      "main": [
+       [
+        {
+         "node": "Result",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Fetch Request",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Fetch Image",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Prepare Model Call",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Model Call?": {
+      "main": [
+       [
+        {
+         "node": "Call Model Image",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Prepare Model Call": {
+      "main": [
+       [
+        {
+         "node": "Model Call?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Prepare Store": {
+      "main": [
+       [
+        {
+         "node": "Store?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Store?": {
+      "main": [
+       [
+        {
+         "node": "Store Image",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     }
+    },
+    "settings": {
+     "executionOrder": "v1",
+     "saveDataSuccessExecution": "none",
+     "saveDataErrorExecution": "none",
+     "saveManualExecutions": false,
+     "callerPolicy": "workflowsFromAList",
+     "callerIds": "{{WORKFLOW:Autonomy Gate}}"
+    }
+   }
+  },
+  {
+   "key": "Page",
+   "workflow": {
+    "name": "🖼️ Image Generate - Seite",
+    "description": "Seite des Plugins image (Bildgenerator): Bildmodelle, CI und Stilvorlagen pflegen, Prompt-Vorschau (Plugin-API).",
+    "nodes": [
+     {
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+       0,
+       0
+      ],
+      "credentials": {
+       "httpHeaderAuth": {
+        "id": "{{CREDENTIAL:Portal Header Auth}}",
+        "name": "AI-XForce Portal Auth account"
+       }
+      },
+      "parameters": {
+       "httpMethod": "POST",
+       "path": "ai-xforce/plugin/image",
+       "authentication": "headerAuth",
+       "responseMode": "responseNode",
+       "options": {}
+      }
+     },
+     {
+      "name": "Read Settings",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       220,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Settings}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Read Styles",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       440,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Styles}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "List Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       660,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "return [{ json: { operation: 'list' } }];"
+      }
+     },
+     {
+      "name": "List Models",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+       880,
+       0
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "source": "database",
+       "workflowId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{WORKFLOW:Model Image}}"
+       },
+       "mode": "once",
+       "options": {
+        "waitForSubWorkflow": true
+       }
+      }
+     },
+     {
+      "name": "Plan Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1100,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Gemeinsam für Werkzeug und Plugin-Seite (in beide Code-Knoten eingefügt): Standardwerte, Lesen der Tabellen, Promptbau.\n// Der Promptbau entspricht Baustein für Baustein dem bewährten Aufbau (Motiv, Stil mit Formatzeile, Bildtext, Textregeln,\n// bei festem Ausgangsbild die Anweisung im Block <photo_preservation>); Bausteine ohne Inhalt entfallen.\nconst FORMATS = ['1:1', '4:5', '3:4', '2:3', '9:16', '16:9', '3:2', '4:3', '5:4', '3:1', '20:9', '21:9'];\nconst FORMAT_LINE = 'Vollflächiges Bild {Format}. Kein Rand, kein Rahmen, keine Balken.';\nconst DEFAULT_CI = {\n  titleFont: 'Inter Bold, ca. 40pt; direkt und transparent in das Foto integriert; deutliche visuelle Priorität; dezenter Schlagschatten',\n  brand: '',\n  brandFont: 'Arial Regular, ca. 8pt; unten zentriert; direkt und transparent in das Foto integriert; schlicht und neutral',\n  rules: 'Rendere ausschließlich die Textinhalte in Anführungszeichen nach „Headline:“ bzw. „Branding:“ als lesbaren Text. Alles nach „Schrift:“ ist ausschließlich Gestaltung und kein Textinhalt. Keine weiteren lesbaren Wörter oder Beschriftungen im Bild. Passe die Schriftfarbe jedes sichtbaren Textelements automatisch an den lokalen Bildausschnitt an: hell oder dunkel für hohen Kontrast und gute Lesbarkeit. Der Text steht direkt auf dem Foto. Keine Box, kein Banner und keine transparente oder deckende Fläche hinter dem Text; falls nötig nur ein dezenter Schlagschatten.',\n};\nconst DEFAULT_STYLES = [\n  { name: 'social', format: '4:5', branding: 'yes', style: FORMAT_LINE + '\\n\\nCineastische Inszenierung mit starker Lichtführung, Tiefe, Kontrast und klarer visueller Spannung. Hochwertig und glaubwürdig.' },\n  { name: 'blog', format: '16:9', branding: 'yes', style: FORMAT_LINE + '\\n\\nAnspruchsvoller Editorial-Look wie in einem hochwertigen Wirtschaftsmagazin. Klar komponiert, reduziert und glaubwürdig. Keine Stockfoto-Ästhetik.' },\n  { name: 'newsletter', format: '3:1', branding: 'no', style: FORMAT_LINE + '\\n\\nReduzierter Premium-Look mit ruhiger Komposition, klarer Lichtführung und wenigen starken Elementen. Modern und professionell.' },\n  { name: 'fotorealistisch', format: 'agent', branding: 'agent', style: FORMAT_LINE + '\\n\\nFotorealistische hochwertige Fotografie mit natürlicher Anatomie, realistischer Beleuchtung und professioneller Kamerawirkung. Keine Illustration.' },\n  { name: 'illustration', format: 'agent', branding: 'agent', style: FORMAT_LINE + '\\n\\nHochwertige moderne Editorial-Illustration mit klaren Formen und professioneller Komposition. Keine Comic- oder Clipart-Optik.' },\n].map(s => ({ image: '', imageNote: '', ...s }));\nconst str = (v, max) => typeof v === 'string' ? v.slice(0, max) : '';\n// Einstellungen und Stilvorlagen aus den Plugin-Tabellen; ohne Einstellungszeile (Seite nie geöffnet) gelten die Standardwerte.\nfunction loadSettings(rows) {\n  const r = rows.find(x => x && x.id !== undefined);\n  if (!r) return { saved: false, modelNew: 'system', modelReference: 'system', ...DEFAULT_CI };\n  return { saved: true, id: r.id, modelNew: str(r.modelNew, 128) || 'system', modelReference: str(r.modelReference, 128) || 'system',\n    titleFont: str(r.titleFont, 1000), brand: str(r.brand, 200), brandFont: str(r.brandFont, 1000), rules: str(r.rules, 4000), editStyle: str(r.editStyle, 60) };\n}\nfunction loadStyles(rows, saved) {\n  const list = rows.filter(x => x && x.id !== undefined && /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(x.name ?? '')))\n    .map(x => ({ id: x.id, name: x.name, format: FORMATS.includes(x.format) || x.format === 'agent' ? x.format : '16:9', branding: ['yes', 'no', 'agent'].includes(x.branding) ? x.branding : 'no',\n      style: str(x.style, 4000), image: str(x.image, 2000), imageNote: str(x.imageNote, 4000) }))\n    .sort((a, b) => a.name.localeCompare(b.name));\n  return list.length || saved ? list : DEFAULT_STYLES;\n}\n// Feste Ausgangsbilder: nur HTTPS mit öffentlichem Hostnamen (keine internen Dienste, keine Zugangsdaten in der Adresse).\nconst imageUrl = v => {\n  const m = String(v ?? '').trim().match(/^https:\\/\\/([A-Za-z0-9.-]+)(?::(443))?(\\/[^\\s]*)?$/);\n  if (!m || String(v).length > 2000) return null;\n  const host = m[1].toLowerCase();\n  if (!host.includes('.') || /^[\\d.]+$/.test(host) || /(^|\\.)(localhost|local|internal|intranet|lan|home|corp|arpa)$/.test(host)) return null;\n  return { url: 'https://' + host + (m[3] ?? '/'), host };\n};\n// call: prompt (Motiv), headline, format (bei Format „agent“), branded (bei Branding „agent“), fromAgent (Ausgangsbild vom Agenten).\nfunction buildPrompt(ci, v, call) {\n  const fmt = v.format === 'agent' ? (call.format || '16:9') : v.format;\n  const branded = v.branding === 'agent' ? call.branded === true : v.branding === 'yes';\n  const head = String(call.headline || '').trim(), brand = branded ? String(ci.brand || '').trim() : '';\n  const p = [String(call.prompt || '').trim(), String(v.style || '').replaceAll('{Format}', fmt).trim(),\n    head || brand ? 'Sichtbarer Bildtext und Typografie:' : '',\n    head ? 'Headline: \"' + head + '\" — Schrift: ' + String(ci.titleFont || '').trim() : '',\n    brand ? 'Branding: \"' + brand + '\" — Schrift: ' + String(ci.brandFont || '').trim() : '',\n    String(ci.rules || '').trim()].filter(Boolean).join('\\n\\n');\n  const note = String(v.imageNote || '').trim();\n  return !call.fromAgent && v.image && note ? p + '\\n<photo_preservation>\\n' + note + '\\n</photo_preservation>' : p;\n}\n\n// Plugin-Seite: describe, models-save, ci-save, style-save, style-edit, style-remove. Aufruf nur über die Portal-Fassade (Header-Auth); Läufe werden nicht gespeichert.\nconst b = $('Webhook').first().json.body ?? {};\nconst s = loadSettings($('Read Settings').all().map(r => r.json)), styles = loadStyles($('Read Styles').all().map(r => r.json), true);\nconst err = (status, error) => [{ json: { route: 'respond', status, body: { version: 1, error } } }];\nconst ACTIONS = ['describe', 'models-save', 'ci-save', 'style-save', 'style-edit', 'style-remove'];\nif (!b || typeof b !== 'object' || !ACTIONS.includes(b.action)) return err(400, 'Ungültige Aktion.');\n// Erster Aufruf: Einstellungen und Standard-Stilvorlagen anlegen (danach nur noch, was hier gepflegt wird).\nif (!s.saved) return [{ json: { route: 'init', settings: { modelNew: 'system', modelReference: 'system', ...DEFAULT_CI }, styles: DEFAULT_STYLES, then: b.action === 'describe' ? null : 'Bitte erneut speichern: Die Einrichtung wurde eben angelegt.' } }];\nif (b.action === 'describe') return [{ json: { route: 'describe' } }];\nconst v = b.values && typeof b.values === 'object' ? b.values : {};\nconst val = (k, max) => typeof v[k] === 'string' ? v[k].replace(/\\r\\n/g, '\\n').slice(0, max) : '';\nconst list = $('List Models').first().json, models = Array.isArray(list.models) ? list.models : [];\nconst settingsRow = { modelNew: s.modelNew, modelReference: s.modelReference, titleFont: s.titleFont, brand: s.brand, brandFont: s.brandFont, rules: s.rules, editStyle: s.editStyle };\n// Das Portal lädt die Seite nach jeder Aktion neu über describe; die zum Ändern gewählte Stilvorlage steht deshalb in den Einstellungen (editStyle) und wird nach Speichern oder Entfernen geleert.\nconst clear = { id: s.id, row: { ...settingsRow, editStyle: '' } };\nif (b.action === 'models-save') {\n  const n = val('modelNew', 128), r = val('modelReference', 128);\n  const ok = (m, ref) => m === 'system' || models.some(x => x.modelId === m && (!ref || x.reference)) || m === (ref ? s.modelReference : s.modelNew);\n  if (!ok(n, false) || !ok(r, true)) return err(400, 'Bildmodell nicht verfügbar.');\n  return [{ json: { route: 'settings', id: s.id, row: { ...settingsRow, modelNew: n, modelReference: r }, message: 'Bildmodelle gespeichert.' } }];\n}\nif (b.action === 'ci-save') {\n  const row = { ...settingsRow, titleFont: val('titleFont', 1000).trim(), brand: val('brand', 200).trim(), brandFont: val('brandFont', 1000).trim(), rules: val('rules', 4000).trim() };\n  return [{ json: { route: 'settings', id: s.id, row, message: 'CI gespeichert.' } }];\n}\nif (b.action === 'style-save') {\n  const name = val('name', 60).trim().toLowerCase(), format = val('format', 10), branding = val('branding', 10), style = val('style', 4000).trim(), image = val('image', 2000).trim(), imageNote = val('imageNote', 4000).trim();\n  if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(name)) return err(400, 'Name ungültig: Kleinbuchstaben, Ziffern und Bindestrich, bis 40 Zeichen.');\n  if (!(FORMATS.includes(format) || format === 'agent') || !['yes', 'no', 'agent'].includes(branding)) return err(400, 'Format oder Branding ungültig.');\n  if (!style) return err(400, 'Stil fehlt.');\n  if (image && !imageUrl(image)) return err(400, 'Festes Ausgangsbild: nur eine https-Adresse mit öffentlichem Hostnamen.');\n  const existing = styles.find(t => t.name === name);\n  if (!existing && styles.length >= 30) return err(409, 'Höchstens 30 Stilvorlagen.');\n  return [{ json: { route: 'style', id: existing?.id ?? null, row: { name, format, branding, style, image, imageNote }, clear, message: 'Stilvorlage „' + name + '“ gespeichert.' } }];\n}\nconst row = styles.find(t => String(t.id) === String(b.rowId));\nif (!row) return err(404, 'Stilvorlage nicht gefunden.');\nif (b.action === 'style-edit') return [{ json: { route: 'settings', id: s.id, row: { ...settingsRow, editStyle: row.name }, message: 'Stilvorlage „' + row.name + '“ zum Ändern geladen.' } }];\nreturn [{ json: { route: 'remove', id: row.id, clear, message: 'Stilvorlage „' + row.name + '“ entfernt.' } }];"
+      }
+     },
+     {
+      "name": "Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+       1320,
+       0
+      ],
+      "parameters": {
+       "rules": {
+        "values": [
+         {
+          "outputKey": "describe",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "describe",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "init",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "init",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "settings",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "settings",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "style",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "style",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "remove",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "remove",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "respond",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "respond",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Insert Settings",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1540,
+       -300
+      ],
+      "parameters": {
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Settings}}"
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "modelNew": "={{ $('Plan Request').first().json.settings.modelNew }}",
+         "modelReference": "={{ $('Plan Request').first().json.settings.modelReference }}",
+         "titleFont": "={{ $('Plan Request').first().json.settings.titleFont }}",
+         "brand": "={{ $('Plan Request').first().json.settings.brand }}",
+         "brandFont": "={{ $('Plan Request').first().json.settings.brandFont }}",
+         "rules": "={{ $('Plan Request').first().json.settings.rules }}",
+         "editStyle": "={{ $('Plan Request').first().json.settings.editStyle }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "modelNew",
+          "displayName": "modelNew",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "modelReference",
+          "displayName": "modelReference",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "titleFont",
+          "displayName": "titleFont",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "brand",
+          "displayName": "brand",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "brandFont",
+          "displayName": "brandFont",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "rules",
+          "displayName": "rules",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "editStyle",
+          "displayName": "editStyle",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Default Styles",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1760,
+       -300
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Standard-Stilvorlagen beim ersten Öffnen (je Zeile ein Eintrag).\nreturn $('Plan Request').first().json.styles.map(s => ({ json: s }));"
+      }
+     },
+     {
+      "name": "Insert Default Styles",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1980,
+       -300
+      ],
+      "parameters": {
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Styles}}"
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "name": "={{ $json.name }}",
+         "format": "={{ $json.format }}",
+         "branding": "={{ $json.branding }}",
+         "style": "={{ $json.style }}",
+         "image": "={{ $json.image }}",
+         "imageNote": "={{ $json.imageNote }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "name",
+          "displayName": "name",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "format",
+          "displayName": "format",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "branding",
+          "displayName": "branding",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "style",
+          "displayName": "style",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "image",
+          "displayName": "image",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "imageNote",
+          "displayName": "imageNote",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Settings Saved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       1540,
+       -100
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.id !== undefined && $json.id !== null }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Update Settings",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1760,
+       -140
+      ],
+      "parameters": {
+       "operation": "update",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Settings}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $('Plan Request').first().json.id }}"
+         }
+        ]
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "modelNew": "={{ $('Plan Request').first().json.row.modelNew }}",
+         "modelReference": "={{ $('Plan Request').first().json.row.modelReference }}",
+         "titleFont": "={{ $('Plan Request').first().json.row.titleFont }}",
+         "brand": "={{ $('Plan Request').first().json.row.brand }}",
+         "brandFont": "={{ $('Plan Request').first().json.row.brandFont }}",
+         "rules": "={{ $('Plan Request').first().json.row.rules }}",
+         "editStyle": "={{ $('Plan Request').first().json.row.editStyle }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "modelNew",
+          "displayName": "modelNew",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "modelReference",
+          "displayName": "modelReference",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "titleFont",
+          "displayName": "titleFont",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "brand",
+          "displayName": "brand",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "brandFont",
+          "displayName": "brandFont",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "rules",
+          "displayName": "rules",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "editStyle",
+          "displayName": "editStyle",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Insert Settings Row",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1760,
+       -40
+      ],
+      "parameters": {
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Settings}}"
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "modelNew": "={{ $('Plan Request').first().json.row.modelNew }}",
+         "modelReference": "={{ $('Plan Request').first().json.row.modelReference }}",
+         "titleFont": "={{ $('Plan Request').first().json.row.titleFont }}",
+         "brand": "={{ $('Plan Request').first().json.row.brand }}",
+         "brandFont": "={{ $('Plan Request').first().json.row.brandFont }}",
+         "rules": "={{ $('Plan Request').first().json.row.rules }}",
+         "editStyle": "={{ $('Plan Request').first().json.row.editStyle }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "modelNew",
+          "displayName": "modelNew",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "modelReference",
+          "displayName": "modelReference",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "titleFont",
+          "displayName": "titleFont",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "brand",
+          "displayName": "brand",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "brandFont",
+          "displayName": "brandFont",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "rules",
+          "displayName": "rules",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "editStyle",
+          "displayName": "editStyle",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Style Exists?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       1540,
+       100
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.id !== null }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Update Style",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1760,
+       60
+      ],
+      "parameters": {
+       "operation": "update",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Styles}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $('Plan Request').first().json.id }}"
+         }
+        ]
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "name": "={{ $('Plan Request').first().json.row.name }}",
+         "format": "={{ $('Plan Request').first().json.row.format }}",
+         "branding": "={{ $('Plan Request').first().json.row.branding }}",
+         "style": "={{ $('Plan Request').first().json.row.style }}",
+         "image": "={{ $('Plan Request').first().json.row.image }}",
+         "imageNote": "={{ $('Plan Request').first().json.row.imageNote }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "name",
+          "displayName": "name",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "format",
+          "displayName": "format",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "branding",
+          "displayName": "branding",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "style",
+          "displayName": "style",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "image",
+          "displayName": "image",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "imageNote",
+          "displayName": "imageNote",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Insert Style",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1760,
+       160
+      ],
+      "parameters": {
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Styles}}"
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "name": "={{ $('Plan Request').first().json.row.name }}",
+         "format": "={{ $('Plan Request').first().json.row.format }}",
+         "branding": "={{ $('Plan Request').first().json.row.branding }}",
+         "style": "={{ $('Plan Request').first().json.row.style }}",
+         "image": "={{ $('Plan Request').first().json.row.image }}",
+         "imageNote": "={{ $('Plan Request').first().json.row.imageNote }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "name",
+          "displayName": "name",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "format",
+          "displayName": "format",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "branding",
+          "displayName": "branding",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "style",
+          "displayName": "style",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "image",
+          "displayName": "image",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "imageNote",
+          "displayName": "imageNote",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Remove Style",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1540,
+       300
+      ],
+      "alwaysOutputData": true,
+      "parameters": {
+       "operation": "deleteRows",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Styles}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $('Plan Request').first().json.id }}"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "name": "Clear Edit Style",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1980,
+       100
+      ],
+      "parameters": {
+       "operation": "update",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Settings}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $('Plan Request').first().json.clear.id }}"
+         }
+        ]
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "modelNew": "={{ $('Plan Request').first().json.clear.row.modelNew }}",
+         "modelReference": "={{ $('Plan Request').first().json.clear.row.modelReference }}",
+         "titleFont": "={{ $('Plan Request').first().json.clear.row.titleFont }}",
+         "brand": "={{ $('Plan Request').first().json.clear.row.brand }}",
+         "brandFont": "={{ $('Plan Request').first().json.clear.row.brandFont }}",
+         "rules": "={{ $('Plan Request').first().json.clear.row.rules }}",
+         "editStyle": "={{ $('Plan Request').first().json.clear.row.editStyle }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "modelNew",
+          "displayName": "modelNew",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "modelReference",
+          "displayName": "modelReference",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "titleFont",
+          "displayName": "titleFont",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "brand",
+          "displayName": "brand",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "brandFont",
+          "displayName": "brandFont",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "rules",
+          "displayName": "rules",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "editStyle",
+          "displayName": "editStyle",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+     },
+     {
+      "name": "Saved",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       2200,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "return [{ json: {} }];"
+      }
+     },
+     {
+      "name": "Read Settings After",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       2420,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Settings}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Read Styles After",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       2640,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Styles}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Describe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       2860,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Gemeinsam für Werkzeug und Plugin-Seite (in beide Code-Knoten eingefügt): Standardwerte, Lesen der Tabellen, Promptbau.\n// Der Promptbau entspricht Baustein für Baustein dem bewährten Aufbau (Motiv, Stil mit Formatzeile, Bildtext, Textregeln,\n// bei festem Ausgangsbild die Anweisung im Block <photo_preservation>); Bausteine ohne Inhalt entfallen.\nconst FORMATS = ['1:1', '4:5', '3:4', '2:3', '9:16', '16:9', '3:2', '4:3', '5:4', '3:1', '20:9', '21:9'];\nconst FORMAT_LINE = 'Vollflächiges Bild {Format}. Kein Rand, kein Rahmen, keine Balken.';\nconst DEFAULT_CI = {\n  titleFont: 'Inter Bold, ca. 40pt; direkt und transparent in das Foto integriert; deutliche visuelle Priorität; dezenter Schlagschatten',\n  brand: '',\n  brandFont: 'Arial Regular, ca. 8pt; unten zentriert; direkt und transparent in das Foto integriert; schlicht und neutral',\n  rules: 'Rendere ausschließlich die Textinhalte in Anführungszeichen nach „Headline:“ bzw. „Branding:“ als lesbaren Text. Alles nach „Schrift:“ ist ausschließlich Gestaltung und kein Textinhalt. Keine weiteren lesbaren Wörter oder Beschriftungen im Bild. Passe die Schriftfarbe jedes sichtbaren Textelements automatisch an den lokalen Bildausschnitt an: hell oder dunkel für hohen Kontrast und gute Lesbarkeit. Der Text steht direkt auf dem Foto. Keine Box, kein Banner und keine transparente oder deckende Fläche hinter dem Text; falls nötig nur ein dezenter Schlagschatten.',\n};\nconst DEFAULT_STYLES = [\n  { name: 'social', format: '4:5', branding: 'yes', style: FORMAT_LINE + '\\n\\nCineastische Inszenierung mit starker Lichtführung, Tiefe, Kontrast und klarer visueller Spannung. Hochwertig und glaubwürdig.' },\n  { name: 'blog', format: '16:9', branding: 'yes', style: FORMAT_LINE + '\\n\\nAnspruchsvoller Editorial-Look wie in einem hochwertigen Wirtschaftsmagazin. Klar komponiert, reduziert und glaubwürdig. Keine Stockfoto-Ästhetik.' },\n  { name: 'newsletter', format: '3:1', branding: 'no', style: FORMAT_LINE + '\\n\\nReduzierter Premium-Look mit ruhiger Komposition, klarer Lichtführung und wenigen starken Elementen. Modern und professionell.' },\n  { name: 'fotorealistisch', format: 'agent', branding: 'agent', style: FORMAT_LINE + '\\n\\nFotorealistische hochwertige Fotografie mit natürlicher Anatomie, realistischer Beleuchtung und professioneller Kamerawirkung. Keine Illustration.' },\n  { name: 'illustration', format: 'agent', branding: 'agent', style: FORMAT_LINE + '\\n\\nHochwertige moderne Editorial-Illustration mit klaren Formen und professioneller Komposition. Keine Comic- oder Clipart-Optik.' },\n].map(s => ({ image: '', imageNote: '', ...s }));\nconst str = (v, max) => typeof v === 'string' ? v.slice(0, max) : '';\n// Einstellungen und Stilvorlagen aus den Plugin-Tabellen; ohne Einstellungszeile (Seite nie geöffnet) gelten die Standardwerte.\nfunction loadSettings(rows) {\n  const r = rows.find(x => x && x.id !== undefined);\n  if (!r) return { saved: false, modelNew: 'system', modelReference: 'system', ...DEFAULT_CI };\n  return { saved: true, id: r.id, modelNew: str(r.modelNew, 128) || 'system', modelReference: str(r.modelReference, 128) || 'system',\n    titleFont: str(r.titleFont, 1000), brand: str(r.brand, 200), brandFont: str(r.brandFont, 1000), rules: str(r.rules, 4000), editStyle: str(r.editStyle, 60) };\n}\nfunction loadStyles(rows, saved) {\n  const list = rows.filter(x => x && x.id !== undefined && /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(x.name ?? '')))\n    .map(x => ({ id: x.id, name: x.name, format: FORMATS.includes(x.format) || x.format === 'agent' ? x.format : '16:9', branding: ['yes', 'no', 'agent'].includes(x.branding) ? x.branding : 'no',\n      style: str(x.style, 4000), image: str(x.image, 2000), imageNote: str(x.imageNote, 4000) }))\n    .sort((a, b) => a.name.localeCompare(b.name));\n  return list.length || saved ? list : DEFAULT_STYLES;\n}\n// Feste Ausgangsbilder: nur HTTPS mit öffentlichem Hostnamen (keine internen Dienste, keine Zugangsdaten in der Adresse).\nconst imageUrl = v => {\n  const m = String(v ?? '').trim().match(/^https:\\/\\/([A-Za-z0-9.-]+)(?::(443))?(\\/[^\\s]*)?$/);\n  if (!m || String(v).length > 2000) return null;\n  const host = m[1].toLowerCase();\n  if (!host.includes('.') || /^[\\d.]+$/.test(host) || /(^|\\.)(localhost|local|internal|intranet|lan|home|corp|arpa)$/.test(host)) return null;\n  return { url: 'https://' + host + (m[3] ?? '/'), host };\n};\n// call: prompt (Motiv), headline, format (bei Format „agent“), branded (bei Branding „agent“), fromAgent (Ausgangsbild vom Agenten).\nfunction buildPrompt(ci, v, call) {\n  const fmt = v.format === 'agent' ? (call.format || '16:9') : v.format;\n  const branded = v.branding === 'agent' ? call.branded === true : v.branding === 'yes';\n  const head = String(call.headline || '').trim(), brand = branded ? String(ci.brand || '').trim() : '';\n  const p = [String(call.prompt || '').trim(), String(v.style || '').replaceAll('{Format}', fmt).trim(),\n    head || brand ? 'Sichtbarer Bildtext und Typografie:' : '',\n    head ? 'Headline: \"' + head + '\" — Schrift: ' + String(ci.titleFont || '').trim() : '',\n    brand ? 'Branding: \"' + brand + '\" — Schrift: ' + String(ci.brandFont || '').trim() : '',\n    String(ci.rules || '').trim()].filter(Boolean).join('\\n\\n');\n  const note = String(v.imageNote || '').trim();\n  return !call.fromAgent && v.image && note ? p + '\\n<photo_preservation>\\n' + note + '\\n</photo_preservation>' : p;\n}\n\n// Seite aus Status, Formularen, Liste und Prompt-Vorschau; Inhalte aus den Plugin-Tabellen, Bildmodelle aus Model Image.\nconst s = loadSettings($('Read Settings After').all().map(r => r.json)), styles = loadStyles($('Read Styles After').all().map(r => r.json), true);\nconst plan = $('Plan Request').first().json, list = $('List Models').first().json;\nconst models = Array.isArray(list.models) ? list.models : [], providers = Array.isArray(list.providers) ? list.providers : [];\nconst PROVIDER = { openai: 'OpenAI', gemini: 'Google Gemini' };\nconst sys = list.systemModel?.modelId ? 'Systemmodell Bild (' + list.systemModel.modelId + (PROVIDER[list.systemModel.provider] ? ' · ' + PROVIDER[list.systemModel.provider] : '') + ')' : 'Systemmodell Bild';\nconst label = id => id === 'system' ? sys : id + (models.find(m => m.modelId === id) ? ' · ' + (PROVIDER[models.find(m => m.modelId === id).provider] ?? '') : ' (nicht verfügbar)');\nconst options = (ref, current) => {\n  const ids = ['system', ...models.filter(m => !ref || m.reference).map(m => m.modelId)];\n  if (!ids.includes(current)) ids.push(current);\n  return ids.map(id => ({ value: id, label: label(id).slice(0, 120) }));\n};\nconst unavailable = [s.modelNew, s.modelReference].filter(m => m !== 'system' && !models.some(x => x.modelId === m));\nconst anyModel = models.length > 0;\nconst DOC = 'https://github.com/rgies/ai-xforce-plugins/blob/main/plugins/image/README.md';\nconst BR = { yes: 'Ja', no: 'Nein', agent: 'Agent' };\nconst host = u => imageUrl(u)?.host ?? '';\nconst edit = s.editStyle ? styles.find(t => t.name === s.editStyle) ?? null : null;\nconst pv = edit ?? styles[0];\nconst sections = [\n  { type: 'status', id: 'overview', title: 'Bildgenerator',\n    text: 'Generiert Bilder nach euren Stilvorlagen und eurer CI, auf Wunsch auf Basis eines Ausgangsbilds. Genutzt werden die Bildmodelle der Anbieter aus System Setup › KI-Anbieter; das Plugin hat keinen eigenen Zugang. Ergebnisse sind Smart Files des Auftrags.',\n    links: [{ label: 'Anleitung', url: DOC }],\n    items: [\n      { label: 'Werkzeug', value: 'Image Generate (in der Personalakte freigeben)' },\n      { label: 'Neu generieren', value: label(s.modelNew), ...(unavailable.includes(s.modelNew) ? { tone: 'warn' } : {}) },\n      { label: 'Mit Ausgangsbild', value: label(s.modelReference), ...(unavailable.includes(s.modelReference) ? { tone: 'warn' } : {}) },\n      { label: 'Stilvorlagen', value: String(styles.length) },\n      ...providers.map(p => ({ label: PROVIDER[p.provider] ?? p.provider, value: p.status === 'ok' ? 'eingerichtet' : p.status === 'not-configured' ? 'nicht eingerichtet' : 'nicht erreichbar', tone: p.status === 'ok' ? 'ok' : 'neutral' })),\n      ...(list.error ? [{ label: 'Model Image', value: 'nicht erreichbar – Kern aktualisieren', tone: 'error' }] : [])] },\n  { type: 'form', id: 'models', title: 'Bildmodelle',\n    text: 'Generieren mit Ausgangsbild kostet je Bild meist mehr und ist deshalb getrennt wählbar; dort stehen nur Modelle, die ein Ausgangsbild annehmen. Mit „Systemmodell Bild“ folgt das Plugin einem Wechsel unter System Setup › KI-Modelle.',\n    fields: [{ name: 'modelNew', label: 'Neu generieren', type: 'select', required: true, options: options(false, s.modelNew), default: s.modelNew },\n             { name: 'modelReference', label: 'Mit Ausgangsbild generieren', type: 'select', required: true, options: options(true, s.modelReference), default: s.modelReference }],\n    submit: { label: 'Speichern', action: 'models-save' } },\n  { type: 'form', id: 'ci', title: 'CI',\n    text: 'Gilt für alle Stilvorlagen. Gibt der Agent eine Headline mit oder hat die Stilvorlage Branding, folgen nach dem Stil die Zeile „Sichtbarer Bildtext und Typografie:“, Headline, Branding und die Textregeln. Ein leeres Feld lässt seine Zeile weg.',\n    fields: [{ name: 'titleFont', label: 'Schrift Headline', type: 'text', default: s.titleFont },\n             { name: 'brand', label: 'Branding', type: 'text', placeholder: 'z. B. beispiel.de', default: s.brand, help: 'Text im Bild bei Stilvorlagen mit Branding; leer = kein Branding.' },\n             { name: 'brandFont', label: 'Schrift Branding', type: 'text', default: s.brandFont },\n             { name: 'rules', label: 'Textregeln', type: 'textarea', default: s.rules }],\n    submit: { label: 'Speichern', action: 'ci-save' } },\n  { type: 'rows', id: 'styles', title: 'Stilvorlagen',\n    text: 'Der Agent wählt die Stilvorlage nach Name und Stil passend zum Verwendungszweck (ohne Angabe bekommt er die Auswahl, ohne Kosten) und gibt das Motiv mit, optional Headline und ein Ausgangsbild aus dem Auftrag. „Agent“: Format bzw. Branding gibt der Agent beim Aufruf an. Ein Ausgangsbild des Agenten ersetzt das feste.',\n    columns: [{ key: 'name', label: 'Name' }, { key: 'format', label: 'Format' }, { key: 'branding', label: 'Branding' }, { key: 'image', label: 'Ausgangsbild' }, { key: 'style', label: 'Stil (ohne Formatzeile)' }],\n    rows: styles.filter(t => t.id !== undefined).map(t => ({ id: String(t.id), cells: { name: t.name, format: t.format === 'agent' ? 'Agent' : t.format, branding: BR[t.branding], image: t.image ? host(t.image) + ' · fest' : '–',\n      style: t.style.replace(/^Vollflächiges Bild \\{Format\\}\\.[^\\n]*\\n*/, '').replace(/\\s+/g, ' ').slice(0, 140) } })),\n    actions: [{ label: 'Bearbeiten', action: 'style-edit' }, { label: 'Entfernen', action: 'style-remove', danger: true }] },\n  { type: 'form', id: 'style', title: edit ? 'Stilvorlage „' + edit.name + '“ ändern' : 'Stilvorlage anlegen oder ändern',\n    text: (edit ? 'Ein anderer Name legt eine neue Stilvorlage an. ' : 'Gleicher Name ersetzt die Stilvorlage. ') + '{Format} im Stil wird durch das Format ersetzt.',\n    fields: [{ name: 'name', label: 'Name', type: 'text', required: true, placeholder: 'z. B. produkt', ...(edit ? { default: edit.name } : {}) },\n             { name: 'format', label: 'Format', type: 'select', required: true, default: edit?.format ?? '16:9', options: [...FORMATS.map(f => ({ value: f, label: f })), { value: 'agent', label: 'Agent wählt' }] },\n             { name: 'branding', label: 'Branding', type: 'select', required: true, default: edit?.branding ?? 'yes', options: [{ value: 'yes', label: 'Ja' }, { value: 'no', label: 'Nein' }, { value: 'agent', label: 'Agent wählt' }] },\n             { name: 'style', label: 'Stil', type: 'textarea', required: true, default: edit?.style ?? FORMAT_LINE + '\\n\\n', help: 'Steht im Prompt direkt nach dem Motiv.' },\n             { name: 'image', label: 'Festes Ausgangsbild (optional)', type: 'text', placeholder: 'https://…/bild.jpg', ...(edit?.image ? { default: edit.image } : {}), help: 'https-Adresse eines Bilds (PNG, JPEG, WebP). Ohne Ausgangsbild vom Agenten wird damit generiert.' },\n             { name: 'imageNote', label: 'Anweisung zum festen Ausgangsbild (optional)', type: 'textarea', ...(edit?.imageNote ? { default: edit.imageNote } : {}), help: 'Nur zusammen mit dem festen Ausgangsbild; steht am Ende im Block <photo_preservation>.' }],\n    submit: { label: 'Speichern', action: 'style-save' } },\n  ...(pv ? [{ type: 'text', id: 'preview', title: 'Prompt-Vorschau', monospace: true,\n    text: 'Stilvorlage „' + pv.name + '“ mit Beispielmotiv und Headline, genau so, wie das Bildmodell den Prompt erhält' + (pv.format === 'agent' ? ' (Format 16:9)' : '') + '.',\n    body: buildPrompt(s, pv, { prompt: 'Ein Team plant gemeinsam die Arbeit von morgen in einem hellen Projektraum.', headline: 'Die Zukunft der Arbeit', format: '16:9', branded: true }).slice(0, 8000) }] : []),\n];\nconst status = list.error || !anyModel ? { label: 'Kein Bildmodell', tone: 'warn' } : unavailable.length ? { label: 'Modell prüfen', tone: 'warn' } : !styles.length ? { label: 'Einrichtung offen', tone: 'warn' } : { label: 'Bereit', tone: 'ok' };\nconst msg = plan.message ?? plan.then ?? undefined;\nreturn [{ json: { status: 200, body: { version: 1, title: 'Bildgenerator', status, sections, ...(msg ? { message: msg } : {}) } } }];"
+      }
+     },
+     {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+       3080,
+       0
+      ],
+      "parameters": {
+       "respondWith": "json",
+       "responseBody": "={{ $json.body }}",
+       "options": {
+        "responseCode": "={{ $json.status }}",
+        "responseHeaders": {
+         "entries": [
+          {
+           "name": "Cache-Control",
+           "value": "no-store"
+          }
+         ]
+        }
+       }
+      }
+     },
+     {
+      "name": "Documentation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+       0,
+       -620
+      ],
+      "parameters": {
+       "width": 900,
+       "height": 360,
+       "content": "## 🖼️ Image Generate - Seite\n**Funktion:** Seite des Plugins image (Bildgenerator) im Portal (`POST /webhook/ai-xforce/plugin/image`, Header-Auth des Portals): `describe`, `models-save`, `ci-save`, `style-save`, `style-edit`, `style-remove`.\n\n**Daten:** *plugin image · Settings* (eine Zeile: Bildmodelle, CI, `editStyle` = zum Ändern gewählte Stilvorlage, weil das Portal die Seite nach jeder Aktion neu lädt) und *plugin image · Styles* (Stilvorlagen). Beim ersten Öffnen legt die Seite die Einstellungen und die Standard-Stilvorlagen an.\n\n**Bildmodelle:** Liste aus dem Kern-Workflow *Model Image* (Anbieter aus System Setup); `system` = Systemmodell Bild.\n\n**Ohne Portal:** Zeilen der beiden Tabellen bearbeiten. Läufe werden nicht gespeichert."
+      }
+     }
+    ],
+    "connections": {
+     "Webhook": {
+      "main": [
+       [
+        {
+         "node": "Read Settings",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Settings": {
+      "main": [
+       [
+        {
+         "node": "Read Styles",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Styles": {
+      "main": [
+       [
+        {
+         "node": "List Request",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "List Request": {
+      "main": [
+       [
+        {
+         "node": "List Models",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "List Models": {
+      "main": [
+       [
+        {
+         "node": "Plan Request",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Plan Request": {
+      "main": [
+       [
+        {
+         "node": "Route",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Insert Settings": {
+      "main": [
+       [
+        {
+         "node": "Default Styles",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Default Styles": {
+      "main": [
+       [
+        {
+         "node": "Insert Default Styles",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Insert Default Styles": {
+      "main": [
+       [
+        {
+         "node": "Saved",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Update Settings": {
+      "main": [
+       [
+        {
+         "node": "Saved",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Insert Settings Row": {
+      "main": [
+       [
+        {
+         "node": "Saved",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Update Style": {
+      "main": [
+       [
+        {
+         "node": "Clear Edit Style",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Insert Style": {
+      "main": [
+       [
+        {
+         "node": "Clear Edit Style",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Remove Style": {
+      "main": [
+       [
+        {
+         "node": "Clear Edit Style",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Clear Edit Style": {
+      "main": [
+       [
+        {
+         "node": "Saved",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Saved": {
+      "main": [
+       [
+        {
+         "node": "Read Settings After",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Settings After": {
+      "main": [
+       [
+        {
+         "node": "Read Styles After",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Styles After": {
+      "main": [
+       [
+        {
+         "node": "Describe",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Describe": {
+      "main": [
+       [
+        {
+         "node": "Respond",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Route": {
+      "main": [
+       [
+        {
+         "node": "Saved",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Insert Settings",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Settings Saved?",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Style Exists?",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Remove Style",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Respond",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Settings Saved?": {
+      "main": [
+       [
+        {
+         "node": "Update Settings",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Insert Settings Row",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Style Exists?": {
+      "main": [
+       [
+        {
+         "node": "Update Style",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Insert Style",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     }
+    },
+    "settings": {
+     "executionOrder": "v1",
+     "saveManualExecutions": false,
+     "saveDataSuccessExecution": "none",
+     "saveDataErrorExecution": "none",
+     "callerPolicy": "none"
+    }
+   }
+  }
+ ],
+ "tools": [
+  {
+   "name": "Image_Generate",
+   "workflow": "Generate",
+   "effect": "internal",
+   "description": "Generiert ein Bild nach Stilvorlage und CI, auf Wunsch mit Ausgangsbild – zusätzliche LLM Kosten.\n\nstyle = Name der Stilvorlage passend zum Verwendungszweck (z. B. LinkedIn-Post, Blogartikel). Namen nicht raten: Sind sie nicht bekannt, zuerst mit leerem style aufrufen; das liefert die Auswahl ohne Bild und ohne Kosten. prompt = nur die visuelle Bildidee (Motiv, Szene, Komposition, Metapher) in einem bis drei Sätzen; keine Titel, Hooks, Headlines, Textflächen, Stil-, Format-, Schrift- oder Branding-Angaben. headline = exakter sichtbarer Bildtitel, nur hier und nie im prompt; leer, wenn kein Text ins Bild soll. image = Smart File asset:UUID aus diesem Auftrag als Ausgangsbild (z. B. ein Foto aus dem Chat), sonst leer. format und branding nur, wenn die Stilvorlage sie dem Agenten überlässt. Ergebnis ist ein Smart File (Referenz asset:UUID); die Referenz exakt weitergeben und die verwendete Stilvorlage nennen. Jeder Aufruf kostet; nicht für Varianten auf Vorrat aufrufen.",
+   "params": [
+    {
+     "name": "prompt",
+     "type": "string",
+     "description": "Nur die visuelle Bildidee: Motiv, Szene, Komposition, Metapher. Keine Titel, Hooks, Headlines, Textflächen, Schrift-, Stil- oder Branding-Angaben",
+     "default": ""
+    },
+    {
+     "name": "style",
+     "type": "string",
+     "description": "Name der Stilvorlage passend zum Verwendungszweck; leer = Auswahl abrufen (kein Bild, keine Kosten)",
+     "default": ""
+    },
+    {
+     "name": "headline",
+     "type": "string",
+     "description": "Exakter sichtbarer Bildtitel, höchstens 120 Zeichen, ohne Untertitel; nicht im prompt wiederholen; leer = kein Text",
+     "default": ""
+    },
+    {
+     "name": "image",
+     "type": "string",
+     "description": "Ausgangsbild als Smart File asset:UUID aus diesem Auftrag; leer = keins",
+     "default": ""
+    },
+    {
+     "name": "format",
+     "type": "string",
+     "description": "Seitenverhältnis, z. B. 16:9; nur wenn die Stilvorlage es dem Agenten überlässt",
+     "default": ""
+    },
+    {
+     "name": "branding",
+     "type": "boolean",
+     "description": "Branding ins Bild; nur wenn die Stilvorlage es dem Agenten überlässt",
+     "default": false
+    }
+   ]
+  }
+ ],
+ "api": "Page"
+}
