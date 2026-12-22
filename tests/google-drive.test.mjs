@@ -41,7 +41,7 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 4);
-  assert.equal(p.version, "1.6.0");
+  assert.equal(p.version, "1.6.1");
   assert.ok(p.requires.includes("WORKFLOW:Plugin Files"), "Smart Files nur über den Kern");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
@@ -200,6 +200,19 @@ test("Lesen formatiert: Markdown gekürzt, Zeilen begrenzt", () => {
   for (const n of ["Google Export", "Google Media"]) assert.equal(node("Drive", n).parameters.options.response.response.outputPropertyName, "body", n);
   assert.equal(run("Drive", "Clean Export", [{ statusCode: 200, data: "<html><body><p>Hallo</p></body></html>" }], { Evaluate: [ev("export")] })[0].html, "<p>Hallo</p>");
   assert.equal(run("Drive", "Format Read", [{ statusCode: 200, data: "Notiz" }], { Evaluate: [ev("media")], Configuration: [cfg] })[0].content, "Notiz");
+});
+
+test("Lesen: fett und kursiv aus Googles Stilangaben bleiben erhalten, Überschriften ohne Zusatz", () => {
+  const html = (body) => run("Drive", "Clean Export", [{ statusCode: 200, body: "<html><body>" + body + "</body></html>" }], { Evaluate: [{ route: "export", file: { name: "Angebot" } }] })[0].html;
+  const span = (text, weight = 400, style = "normal") => `<span style="color:#000000;font-weight:${weight};font-family:&quot;Arial&quot;;font-style:${style}">${text}</span>`;
+  assert.equal(html(`<p style="margin:0">${span("Dieses Angebot gilt bis zum 31. Januar 2027.", 400, "italic")}</p>`), "<p><em>Dieses Angebot gilt bis zum 31. Januar 2027.</em></p>");
+  assert.equal(html(`<p>${span("kostet ")}${span("4.800 &euro;", 700)}${span(".")}</p>`), "<p>kostet <strong>4.800 &euro;</strong>.</p>");
+  assert.equal(html(`<p>${span("beides", 700, "italic")}</p>`), "<p><strong><em>beides</em></strong></p>");
+  assert.equal(html(`<p>${span("&nbsp;Von: ", 700)}${span("Katrin")}</p>`), "<p>&nbsp;<strong>Von:</strong> Katrin</p>", "Leerraum außerhalb");
+  assert.equal(html(`<p>${span("ein", 700)}${span("Wort", 700)}</p>`), "<p><strong>einWort</strong></p>", "benachbarte Abschnitte zusammen");
+  assert.equal(html(`<p>${span("&nbsp;", 700)}</p>`), "<p>&nbsp;</p>", "leer bleibt leer");
+  assert.equal(html(`<h2 style="font-weight:700">${span("Ablauf", 700)}</h2>`), "<h2>Ablauf</h2>");
+  assert.equal(html(`<p><span style="font-weight:700"><a class="c1" href="https://example.org">Link</a></span></p>`), '<p><strong><a href="https://example.org">Link</a></strong></p>');
 });
 
 test("Seite: Ablage per Ordner-Link, Recht aus Googles Ordnerrechten, ohne Verbindung keine Zuordnung", () => {
