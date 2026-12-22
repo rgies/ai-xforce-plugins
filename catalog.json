@@ -309,7 +309,7 @@
    "tier": "official",
    "pluginApi": 6,
    "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/whatsapp-1.0.0.xforce-plugin.json",
-   "sha256": "dd6ed44fa6c6ac5d7a4e1a5adedaf9fd2ef34296e59256e26f1938f877161ec3",
+   "sha256": "551d354b14fdd505f6ef7d5aae0ef276169494d81594e44d252385a02c552fec",
    "access": {
     "internet": [
      "graph.facebook.com",
@@ -327,7 +327,7 @@
     "notes": [
      "Nachrichten und Dateien laufen über Meta. Sprachnachrichten wandelt der Kern in Text um (Systemmodell Transkription).",
      "Der Webhook ist öffentlich und nimmt nur Anfragen mit gültiger Meta-Signatur an.",
-     "Zugangstoken und App-Geheimcode liegen nur in n8n-Zugängen; Läufe werden nicht gespeichert."
+     "Zugangstoken und App-Geheimcode liegen dauerhaft nur in n8n-Zugängen. Läufe werden nicht aufbewahrt; n8n löscht ihre Daten verzögert (Standard: etwa eine Stunde)."
     ]
    },
    "requires": [

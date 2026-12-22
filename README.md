@@ -30,7 +30,7 @@ Per Pull Request mit `plugins/<id>/plugin.json`, README des Plugins, Tests und d
    Auslöser (`triggers[]`, ab Vertrag 6): Art mit der Plugin-ID, höchstens fünf; der Workflow startet KI-Mitarbeiter nur über Plugin Ingress und speichert keine Läufe. Welcher KI-Mitarbeiter läuft, bestimmt der Kern, nie das Plugin.
 
 **Beim Review (Maintainer):**
-6. Öffentliche Endpunkte prüfen die Echtheit jeder Anfrage (z. B. Signatur über den Rohinhalt), bevor sie den Inhalt auswerten.
+6. Öffentliche Endpunkte prüfen die Echtheit jeder Anfrage (z. B. Signatur über den Rohinhalt), bevor sie den Inhalt auswerten, und verwerfen Anfragen ohne Signaturkopf oder mit Übergröße schon in der Webhook-Option *Only Run If* (sonst legt n8n je Anfrage einen Lauf mit dem ganzen Inhalt an). Reguläre Ausdrücke auf fremden Texten laufen linear.
    Code-Knoten und HTTP-Aufrufe vollständig gelesen: keine Daten an andere Ziele als die in `access` genannten, keine Geheimnisse in Tabellen, Antworten oder gespeicherten Läufen.
 7. Werkzeugbeschreibung erklärt Wirkung und Grenzen selbst (der Agent sieht nur sie); allgemein formuliert, ohne Annahmen über andere Plugins.
 8. Plugin-Daten in eigenen Tabellen und Zugängen, ohne Portal in n8n pflegbar; Identität und Herkunft nur aus `xforce`.

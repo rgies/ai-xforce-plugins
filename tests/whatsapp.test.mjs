@@ -112,7 +112,7 @@ test("Antwort: nur an angenommene Absender, feste Hinweise, Duplikate still", ()
   assert.deepEqual([d.reply, d.accepted], [true, true]);
   assert.deepEqual([e.reply, e.lastResult, e.accepted], [false, "not_assigned", false]);
   assert.deepEqual([f.reply, f.lastResult], [false, "no_output"]);
-  assert.deepEqual(plan({ status: "duplicate" }), []);
+  const dup = plan({ status: "duplicate" })[0]; assert.deepEqual([dup.reply, dup.accepted, dup.lastResult], [false, false, "duplicate"]);
   const chunksOut = run("Trigger", "Reply Chunks", [a]); assert.equal(chunksOut[0].json.url, `https://graph.facebook.com/v25.0/${PN}/messages`); assert.equal(chunksOut[0].json.body.to, "491701234567");
   const res = run("Trigger", "Reply Result", [{ statusCode: 200, body: {} }, { statusCode: 400, body: { error: { code: 131030 } } }, { statusCode: 200, body: {} }], { "Reply Chunks": [a, a, a] });
   assert.equal(res.length, 1); assert.equal(res[0].json.lastResult, "send_error:131030");
@@ -126,7 +126,10 @@ test("Format: Markdown nach WhatsApp, Aufteilen langer Texte", () => {
   assert.equal(toWhatsApp("snake_case und __init__.py und 2 * 3 * 4"), "snake_case und *init*.py und 2 * 3 * 4".replace("*init*.py", toWhatsApp("__init__.py")));
   const long = chunks(("Wort ".repeat(300) + "\n\n").repeat(5)); assert.ok(long.length >= 2 && long.every((x) => x.length <= 4000));
   assert.equal(chunks("x".repeat(50000)).length, 4); assert.match(chunks("x".repeat(50000))[3], /gekürzt/); assert.ok(chunks("x".repeat(50000)).every((x) => x.length <= 4000));
-  assert.deepEqual(chunks("  "), []);
+  assert.deepEqual(chunks("  "), []); assert.equal(toWhatsApp("## Titel ##\n---\nText"), "*Titel*\nText");
+  for (const s of ["-".repeat(20000) + "x", "| " + "- ".repeat(9999) + "x", "# " + " ".repeat(19000) + "x", "# a" + " ".repeat(19000) + "#x", "[".repeat(20000), "![".repeat(10000), "**a".repeat(6600), "__a ".repeat(5000), "|" + " |".repeat(9999), "```".repeat(6600), "\n".repeat(20000) + "x", "*".repeat(20000), "_".repeat(20000), "~".repeat(20000)]) {
+    const t = performance.now(); chunks(toWhatsApp(s)); const ms = performance.now() - t; assert.ok(ms < 1000, `${s.slice(0, 6)}…: ${Math.round(ms)} ms`);
+  }
   assert.equal(graphError({ statusCode: 200, body: {} }), null); assert.match(graphError({ statusCode: 401, body: { error: { code: 190 } } }).text, /abgelaufen/); assert.match(graphError({ error: "x" }).text, /nicht erreichbar/);
 });
 
@@ -143,6 +146,7 @@ test("Whatsapp_Send: nur eigene Empfänger, 24-Stunden-Fenster, extern gesperrt"
   assert.ok(!JSON.stringify([go({ recipient: "Anna" }), go({ recipient: "" })]).includes("+49170"), "Fehler nennen keine Nummern");
   const fmt = (rs) => run("Send", "Format Result", rs, { "Plan Send": [{ recipient: "Robert" }] })[0].json;
   assert.equal(fmt([{ statusCode: 200, body: {} }]).ok, true); assert.match(fmt([{ statusCode: 200, body: {} }, { statusCode: 400, body: { error: { code: 131047 } } }]).error, /Nur 1 von 2/);
+  assert.match(fmt([{ error: "timeout" }]).error, /unklar[\s\S]*Nicht erneut senden/);
 });
 
 const people = [{ id: 1, memberId: 3, name: "Eva", workflowId: "wf1", profile: '{"employeeType":"AI"}' }, { id: 2, memberId: 9, name: "Robert", workflowId: "", profile: '{"employeeType":"Human"}' }];
@@ -172,7 +176,16 @@ test("Seite: Beschreibung vor und nach der Einrichtung, ohne Geheimnisse", () =>
   const empty = show({}); assert.deepEqual(empty.sections.map((s) => s.id), ["connection", "connect"]); assert.equal(empty.status.label, "Einrichtung offen"); assert.equal(empty.sections[1].fields[1].required, true);
   const list = [{ statusCode: 200, body: { data: [{ id: PN, display_phone_number: "+1 555 675 5051", verified_name: "Test" }] } }];
   const full = show({ "Read Settings": [settings], "List Numbers": list, "Read Numbers": [{ id: 1, phoneNumberId: PN, lastMessageAt: "2026-12-22T10:00:00.000Z", lastResult: "send_error:131030" }], "Read Recipients": [{ id: 7, memberId: 3, name: "Robert", number: "+491701234567", phoneNumberId: PN, lastInboundAt: "" }] });
-  assert.equal(full.status.label, "Bereit"); assert.equal(full.sections.find((s) => s.id === "numbers").rows[0].status, "Antwort nicht zugestellt (131030)"); assert.equal(full.sections.find((s) => s.id === "recipients").rows[0].status, "Muss zuerst schreiben");
+  assert.equal(full.status.label, "Letzte Nachricht prüfen"); assert.equal(full.sections.find((s) => s.id === "numbers").rows[0].status, "Antwort nicht zugestellt (131030)"); assert.equal(full.sections.find((s) => s.id === "recipients").rows[0].status, "Muss zuerst schreiben");
   assert.deepEqual(full.sections.find((s) => s.id === "recipient").fields[0].options, [{ value: "3", label: "Eva" }]);
+  const state = (r) => show({ "Read Settings": [settings], "List Numbers": list, "Read Numbers": [{ id: 1, phoneNumberId: PN, ...r }] });
+  assert.equal(state({ lastResult: "answered", lastMessageAt: "2026-12-22T10:00:00.000Z" }).status.label, "Bereit");
+  assert.equal(state({ lastResult: "running", lastMessageAt: new Date().toISOString() }).sections.find((s) => s.id === "numbers").rows[0].status, "In Bearbeitung");
+  assert.match(state({ lastResult: "running", lastMessageAt: "2026-12-22T10:00:00.000Z" }).sections.find((s) => s.id === "numbers").rows[0].status, /neu schreiben/);
+  assert.ok(!full.sections.some((s) => s.id === "register"), "ohne offene Nummer kein Registrieren");
+  const open = show({ "Read Settings": [settings], "List Numbers": [{ statusCode: 200, body: { data: [{ id: PN, display_phone_number: "+49 170 1", status: "PENDING" }] } }] });
+  assert.equal(open.status.label, "Nummer registrieren"); assert.equal(open.sections.find((s) => s.id === "register").fields[0].default, PN);
+  const reg = page({ action: "number-register", values: { phoneNumberId: PN, pin: "123456" } })[0]; assert.deepEqual([reg.url, reg.body], [`https://graph.facebook.com/v25.0/${PN}/register`, { messaging_product: "whatsapp", pin: "123456" }]);
+  assert.equal(page({ action: "number-register", values: { phoneNumberId: PN, pin: "12345" } })[0].status, 400);
   const broken = show({ "Read Settings": [settings], "List Numbers": [{ statusCode: 401, body: { error: { code: 190, message: "geheim" } } }] }); assert.equal(broken.status.label, "Verbindung prüfen"); assert.ok(!JSON.stringify(broken).includes("geheim"));
 });
