@@ -8,9 +8,10 @@ Geprüfter Katalog der Plugins für [AI-XForce](https://github.com/rgies/ai-xfor
 | [Google Drive](plugins/google-drive/README.md) | Offiziell | `Google_Drive`, `Google_Drive_Doc`, `Google_Drive_Sheet` |
 | [ICS-Kalender](plugins/ics-calendar/README.md) | Offiziell | `Ics_Calendar` |
 | [Bildgenerator](plugins/image/README.md) | Offiziell | `Image_Generate` |
+| [WhatsApp](plugins/whatsapp/README.md) | Offiziell | `Whatsapp_Send`, Auslöser *WhatsApp-Nachrichten* |
 
 ## Aufbau
-- `plugins/<id>/plugin.json`: Quelle des Plugins (Paketformat 1, Plugin-Vertrag 2, siehe [Workforce-Integration](https://github.com/rgies/ai-xforce-community/blob/main/docs/workforce-integration.md#plugin-paket-format-1-plugin-vertrag-2)); optional `icon.png` (PNG, quadratisch, höchstens 128×128 Pixel und 12 KB).
+- `plugins/<id>/plugin.json`: Quelle des Plugins (Paketformat 1, Plugin-Vertrag 6, siehe [Workforce-Integration](https://github.com/rgies/ai-xforce-community/blob/main/docs/workforce-integration.md#plugin-paket-format-1-plugin-vertrag-6)); optional `icon.png` (PNG, quadratisch, höchstens 128×128 Pixel und 12 KB).
 - `plugins.json`: Autor, Lizenz und Stufe (`official` oder `community`) je Plugin; nur Maintainer ändern diese Datei.
 - `dist/` und `catalog.json`: erzeugt mit `node tools/build.mjs`. Die Prüfsumme gilt der kanonischen Form `JSON.stringify(JSON.parse(Paket))`. Ältere Versionen bleiben in `dist/` und stehen im Katalog unter `previous` (Reparatur und Rückfall); nie löschen.
 - `tests/`: Tests je Plugin, ohne n8n und ohne externe Dienste (`node --test tests/*.test.mjs`).
@@ -20,15 +21,17 @@ Geprüfter Katalog der Plugins für [AI-XForce](https://github.com/rgies/ai-xfor
 Per Pull Request mit `plugins/<id>/plugin.json`, README des Plugins, Tests und dem gebauten `dist/` bzw. `catalog.json`.
 
 **Automatisch (CI, `node tools/build.mjs --check`, gleiche Regeln wie die Plugins API):**
-1. Paketformat, Version `x.y.z`, Plugin-Vertrag höchstens 5; README vorhanden.
-2. Kernbezüge nur über `requires` und nur aus der öffentlichen Kernschnittstelle (Autonomy Gate, Personnel lesend, Portal-Header-Auth, n8n-API, die drei n8n-Adressen; ab Vertrag 4 Plugin Files, ab Vertrag 5 Model Image); keine fest eingetragenen n8n-IDs.
+1. Paketformat, Version `x.y.z`, Plugin-Vertrag höchstens 6; README vorhanden.
+2. Kernbezüge nur über `requires` und nur aus der öffentlichen Kernschnittstelle (Autonomy Gate, Personnel lesend, Portal-Header-Auth, n8n-API, die drei n8n-Adressen; ab Vertrag 4 Plugin Files, ab Vertrag 5 Model Image, ab Vertrag 6 Plugin Ingress und Model Transcribe); keine fest eingetragenen n8n-IDs.
    Modelle nur über Kern-Workflows (Vertrag 5, gilt für alle Verträge): keine Modell- oder KI-Knoten (Chat-Modelle, Embeddings, OpenAI, Gemini, Anthropic, Agent, Chains) und keine eigenen Zugänge zu Modellanbietern.
 3. Werkzeuge deklarativ (ab Vertrag 2), Name mit der Plugin-ID (`Google_Calendar` ↔ `google-calendar`), keine reservierten Parameter (`mcpContextHeader`, `xforce`, `mode`, `approvalId`, `tool`, `target`, `effect`, `args`, `display`), Wirkung `read`/`internal`/`external` oder je Parameterwert; der Ziel-Workflow ist nur vom Autonomy Gate aufrufbar.
 4. Werkzeugbeschreibung beginnt mit genau einem kurzen Satz (höchstens 120 Zeichen) für die Fähigkeitenansicht der Personalakte, dann Leerzeile, dann die Regeln für den Agenten (nur hier geprüft, die Plugins API prüft es nicht).
 5. Plugin-Seite genau unter `ai-xforce/plugin/<id>` mit der Header-Auth des Portals und ohne gespeicherte Läufe; öffentliche Endpunkte nur unter `…/public/` und in `access.public` genannt.
+   Auslöser (`triggers[]`, ab Vertrag 6): Art mit der Plugin-ID, höchstens fünf; der Workflow startet KI-Mitarbeiter nur über Plugin Ingress und speichert keine Läufe. Welcher KI-Mitarbeiter läuft, bestimmt der Kern, nie das Plugin.
 
 **Beim Review (Maintainer):**
-6. Code-Knoten und HTTP-Aufrufe vollständig gelesen: keine Daten an andere Ziele als die in `access` genannten, keine Geheimnisse in Tabellen, Antworten oder gespeicherten Läufen.
+6. Öffentliche Endpunkte prüfen die Echtheit jeder Anfrage (z. B. Signatur über den Rohinhalt), bevor sie den Inhalt auswerten, und verwerfen Anfragen ohne Signaturkopf oder mit Übergröße schon in der Webhook-Option *Only Run If* (sonst legt n8n je Anfrage einen Lauf mit dem ganzen Inhalt an). Reguläre Ausdrücke auf fremden Texten laufen linear.
+   Code-Knoten und HTTP-Aufrufe vollständig gelesen: keine Daten an andere Ziele als die in `access` genannten, keine Geheimnisse in Tabellen, Antworten oder gespeicherten Läufen.
 7. Werkzeugbeschreibung erklärt Wirkung und Grenzen selbst (der Agent sieht nur sie); allgemein formuliert, ohne Annahmen über andere Plugins.
 8. Plugin-Daten in eigenen Tabellen und Zugängen, ohne Portal in n8n pflegbar; Identität und Herkunft nur aus `xforce`.
    Plugin-Workflows rufen einander nicht auf (die Plugins API veröffentlicht sie gleichzeitig).

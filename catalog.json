@@ -298,6 +298,52 @@
      "sha256": "5765a76a306855c6a8bb53a585f369bef1370c1f84e5d174d6d0d914a7c5d8c3"
     }
    ]
+  },
+  {
+   "id": "whatsapp",
+   "name": "WhatsApp",
+   "version": "1.0.0",
+   "description": "KI-Mitarbeiter per WhatsApp erreichen: Text, Sprachnachrichten, Bilder und PDF; die Antwort kommt automatisch zurück. Werkzeug Whatsapp Send für Benachrichtigungen an eingetragene Empfänger. Über die WhatsApp Cloud API mit eigener Meta-App.",
+   "author": "AI-XForce",
+   "license": "Apache-2.0",
+   "tier": "official",
+   "pluginApi": 6,
+   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/whatsapp-1.0.0.xforce-plugin.json",
+   "sha256": "551d354b14fdd505f6ef7d5aae0ef276169494d81594e44d252385a02c552fec",
+   "access": {
+    "internet": [
+     "graph.facebook.com",
+     "Mediendateien von Meta (fbsbx.com, facebook.com, fbcdn.net, whatsapp.net)"
+    ],
+    "public": [
+     "ai-xforce/plugin/whatsapp/public/webhook"
+    ],
+    "coreData": [
+     "Startet KI-Mitarbeiter mit eingehenden Nachrichten (nur interne Absender der Whitelist)",
+     "Personalakten (Name, Workflow) für die Empfängerliste",
+     "Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)",
+     "Schreibt per n8n-API in die eigenen Zugänge des Plugins"
+    ],
+    "notes": [
+     "Nachrichten und Dateien laufen über Meta. Sprachnachrichten wandelt der Kern in Text um (Systemmodell Transkription).",
+     "Der Webhook ist öffentlich und nimmt nur Anfragen mit gültiger Meta-Signatur an.",
+     "Zugangstoken und App-Geheimcode liegen dauerhaft nur in n8n-Zugängen. Läufe werden nicht aufbewahrt; n8n löscht ihre Daten verzögert (Standard: etwa eine Stunde)."
+    ]
+   },
+   "requires": [
+    "WORKFLOW:Autonomy Gate",
+    "WORKFLOW:Plugin Ingress",
+    "TABLE:Personnel",
+    "CREDENTIAL:Portal Header Auth",
+    "CREDENTIAL:n8n API",
+    "CONFIG:n8n API Base URL",
+    "CONFIG:Public n8n URL"
+   ],
+   "tools": [
+    "Whatsapp_Send"
+   ],
+   "icon": "data:image/png;base64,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",
+   "previous": []
   }
  ]
 }
