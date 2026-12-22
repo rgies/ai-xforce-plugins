@@ -3,7 +3,7 @@ import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools'))
 import google_oauth as G
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '1.6.0'
+VERSION = '1.6.1'
 MAX_ABLAGEN = 10  # je KI-Mitarbeiter
 # Eigene Google-Verbindung des Plugins (OAuth, Einrichtung auf der Plugin-Seite); das System Setup bleibt anbieterneutral.
 SCOPE = 'https://www.googleapis.com/auth/drive'
@@ -316,7 +316,17 @@ clean_html = r"""
 const r = $input.first().json, e = $('Evaluate').first().json, text = r.body ?? r.data;
 if (r.statusCode !== 200 || typeof text !== 'string') return [{ json: { route: 'failed', ok: false, error: 'Das Google Doc „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];
 const body = (text.match(/<body\b[^>]*>([\s\S]*)<\/body>/i) ?? [null, text])[1];
-const html = body.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, '').replace(/\s(style|class|id)="[^"]*"/gi, '');
+// Google schreibt fett und kursiv nur als Stil am span: vor dem Entfernen der Stile in <strong>/<em> umsetzen (Leerraum außen, sonst ungültiges Markdown).
+// Überschriften sind von sich aus fett.
+const marked = body.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, '')
+  .replace(/<(h[1-6])\b[\s\S]*?<\/\1>/gi, h => h.replace(/font-weight:[^;"]*/gi, ''))
+  .replace(/<span\b([^>]*)>((?:(?!<\/?span\b)[\s\S])*)<\/span>/gi, (m, attrs, inner) => {
+    const bold = /font-weight:\s*(?:[6-9]00|bold)/i.test(attrs), italic = /font-style:\s*italic/i.test(attrs);
+    if ((!bold && !italic) || !inner.replace(/<[^>]*>|&nbsp;|\s/g, '')) return inner;
+    const lead = inner.match(/^(?:&nbsp;|\s)*/)[0], rest = inner.slice(lead.length), text = rest.replace(/(?:&nbsp;|\s)+$/, '');
+    return lead + (bold ? '<strong>' : '') + (italic ? '<em>' : '') + text + (italic ? '</em>' : '') + (bold ? '</strong>' : '') + rest.slice(text.length);
+  }).replace(/<\/em><\/strong><strong><em>|<\/strong><strong>|<\/em><em>/g, '');
+const html = marked.replace(/\s(style|class|id)="[^"]*"/gi, '');
 return [{ json: { route: 'ok', html, existing: text } }];
 """
 format_read = r"""
@@ -735,7 +745,7 @@ tools = [
               param('assetId', 'save: Smart File als asset:UUID'), param('format', 'fetch: pdf, docx oder xlsx; leer = passend zum Dateityp')],
    'display': {'version': 1, 'action': 'in Google Drive arbeiten', 'fields': [{'label': 'Aktion', 'path': 'action'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Suche', 'path': 'query'}, {'label': 'Datei', 'path': 'fileId'}, {'label': 'Name', 'path': 'name'}, {'label': 'Zielordner', 'path': 'folderId'}, {'label': 'Smart File', 'path': 'assetId'}, {'label': 'Format', 'path': 'format'}]}},
   {'name': 'Google_Drive_Doc', 'workflow': 'Doc', 'effect': {'field': 'action', 'map': {'read': 'read', 'create': 'internal', 'append': 'internal', 'overwrite': 'internal'}, 'default': 'read'},
-   'description': 'Liest Google Docs und schreibt sie in den Google-Drive-Ablagen.\n\naction=read: Google Doc als Markdown lesen (fileId: id oder Link). action=create: neues Google Doc aus Markdown (title, content) in der Ablage ablage (leer, wenn nur eine beschreibbar ist); liefert id und Link. action=append: Markdown ans Ende eines Google Docs anhängen (fileId, content). action=overwrite: Inhalt eines Google Docs vollständig ersetzen (fileId, content); der vorige Stand bleibt im Versionsverlauf von Google. War das Lesen gekürzt (truncated), nie overwrite, sondern append – sonst geht der Rest verloren. Nur in Ablagen mit Recht Lesen und Schreiben, ohne Freigaben an andere.' + SHARED,
+   'description': 'Liest Google Docs und schreibt sie in den Google-Drive-Ablagen.\n\naction=read: Google Doc als Markdown lesen (fileId: id oder Link). action=create: neues Google Doc aus Markdown (title, content) in der Ablage ablage (leer, wenn nur eine beschreibbar ist); liefert id und Link. action=append: Markdown ans Ende eines Google Docs anhängen (fileId, content). action=overwrite: Inhalt eines Google Docs vollständig ersetzen (fileId, content); der vorige Stand bleibt im Versionsverlauf von Google. Fett und kursiv aus read übernehmen; Farben, Schriften und Bilder gehen beim Ersetzen verloren. War das Lesen gekürzt (truncated), nie overwrite, sondern append – sonst geht der Rest verloren. Nur in Ablagen mit Recht Lesen und Schreiben, ohne Freigaben an andere.' + SHARED,
    'params': [param('action', 'read, create, append oder overwrite', True), param('ablage', 'create: Name der Ablage; leer, wenn nur eine beschreibbar ist'), param('fileId', 'read/append/overwrite: id oder Link des Google Docs'),
               param('title', 'create: Titel des Dokuments'), param('content', 'Inhalt als Markdown (Überschriften, Listen, Tabellen, Links)')],
    'display': {'version': 1, 'action': 'ein Google Doc schreiben', 'fields': [{'label': 'Aktion', 'path': 'action'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Dokument', 'path': 'fileId'}, {'label': 'Titel', 'path': 'title'}, {'label': 'Inhalt', 'path': 'content'}]}},
