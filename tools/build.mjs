@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
 const BASE = "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/";
-const PLUGIN_API = 5; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
+const PLUGIN_API = 6; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
 const meta = JSON.parse(readFileSync(join(root, "plugins.json"), "utf8"));
 const fail = (m) => { console.error("FEHLER: " + m); process.exit(1); };
 const ID = /^[a-z][a-z0-9-]{1,39}$/, VER = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/, TOOL = /^[A-Z][A-Za-z0-9]*(_[A-Z][A-Za-z0-9]*)*$/, KEY = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
@@ -17,6 +17,8 @@ const PUBLIC = ["WORKFLOW:Autonomy Gate", "TABLE:Personnel", "CREDENTIAL:Portal 
 const LEGACY = ["CREDENTIAL:Portal PostgreSQL"]; // nur Plugin-Vertrag 1
 const FILES = ["WORKFLOW:Plugin Files"]; // ab Plugin-Vertrag 4: Smart Files des Auftrags
 const MODELS = ["WORKFLOW:Model Image"]; // ab Plugin-Vertrag 5: Bilder über die Anbieter des System Setup
+const INGRESS = ["WORKFLOW:Plugin Ingress", "WORKFLOW:Model Transcribe"]; // ab Plugin-Vertrag 6: eigene Auslöser, Sprache zu Text
+const CHANNELS = ["email", "internalchat", "portalchat", "portalchatrestricted", "portalhumanchat", "teamdelegation", "teamplan", "mcp"]; // Kanäle des Kerns
 // Plugin-Vertrag 5 (alle Verträge): Modelle nur über Kern-Workflows, keine Modell-Knoten und keine eigenen Zugänge zu Modellanbietern.
 const MODEL_NODE = /^@n8n\/n8n-nodes-langchain\.(lmChat|lmOpenAi|lmCohere|embeddings|openAi$|googleGemini|anthropic|mistralAi|ollama|perplexity|xAiGrok|deepSeek|groq|agent|chainLlm|chainSummarization|chainRetrievalQa|informationExtractor|textClassifier|sentimentAnalysis)/;
 const MODEL_CRED = /^(openAi|azureOpenAi|googlePalm|anthropic|mistralCloud|groq|ollama|xAi|deepSeek|openRouter|cohere|perplexity|huggingFace)Api$/;
@@ -36,12 +38,13 @@ export function validate(p, id) {
   const tables = p.tables ?? [], creds = p.credentials ?? [], wfs = p.workflows ?? [], tools = p.tools ?? [], requires = p.requires ?? [];
   for (const [list, what] of [[tables, "Tabellen"], [creds, "Zugänge"], [wfs, "Workflows"]]) need(list.every((x) => KEY.test(x?.key)) && new Set(list.map((x) => x.key)).size === list.length, what + ": Schlüssel ungültig oder doppelt");
   need(tables.every((t) => t.columns?.every((c) => /^[A-Za-z][A-Za-z0-9_]{0,59}$/.test(c.name) && ["string", "number", "boolean", "date"].includes(c.type))), "Tabellenspalten ungültig");
+  need(!tables.some((t) => t.columns?.some((c) => ["id", "createdat", "updatedat", "dryrunstate"].includes(String(c.name).toLowerCase()))), "Tabellenspalten id, createdAt, updatedAt und dryRunState reserviert n8n selbst");
   // Kernbezüge nur aus der öffentlichen Kernschnittstelle und nur über requires.
   const text = JSON.stringify({ wfs, tools });
   const used = [...new Set([...text.matchAll(/\{\{(TABLE|WORKFLOW|CREDENTIAL|CONFIG):([^{}]+)\}\}/g)].map((x) => x[1] + ":" + x[2]))];
   const undeclared = used.filter((k) => !requires.includes(k));
   need(!undeclared.length, "Kernbezug nicht in requires: " + undeclared.join(", "));
-  const allowed = [...PUBLIC, ...(p.pluginApi < 2 ? LEGACY : []), ...(p.pluginApi >= 4 ? FILES : []), ...(p.pluginApi >= 5 ? MODELS : [])];
+  const allowed = [...PUBLIC, ...(p.pluginApi < 2 ? LEGACY : []), ...(p.pluginApi >= 4 ? FILES : []), ...(p.pluginApi >= 5 ? MODELS : []), ...(p.pluginApi >= 6 ? INGRESS : [])];
   const notPublic = requires.filter((k) => !allowed.includes(k));
   need(!notPublic.length, "kein öffentlicher Kernbaustein: " + notPublic.join(", "));
   const own = [...text.matchAll(/\{\{PLUGIN_(TABLE|WORKFLOW|CREDENTIAL):([^{}]+)\}\}/g)].filter((x) => !{ TABLE: tables, WORKFLOW: wfs, CREDENTIAL: creds }[x[1]].some((y) => y.key === x[2]));
@@ -93,6 +96,21 @@ export function validate(p, id) {
     need(wf && wf.workflow.settings?.callerPolicy === "workflowsFromAList" && wf.workflow.settings?.callerIds === "{{WORKFLOW:Autonomy Gate}}", `Werkzeug ${t.name}: Ziel-Workflow nur vom Autonomy Gate aufrufbar (callerPolicy)`);
   }
   need(new Set(tools.map((t) => t.name)).size === tools.length, "Werkzeugnamen doppelt");
+  // Auslöser (ab Vertrag 6): Art im Namensraum des Plugins, Start nur über Plugin Ingress; den KI-Mitarbeiter bestimmt die Zeile in Agent Triggers.
+  const triggers = p.triggers ?? [];
+  if (!Array.isArray(triggers) || triggers.length > 5) need(false, "Auslöser ungültig (höchstens 5)");
+  else if (triggers.length) {
+    need(p.pluginApi >= 6, "Auslöser erst ab Plugin-Vertrag 6");
+    need(requires.includes("WORKFLOW:Plugin Ingress"), "Auslöser brauchen WORKFLOW:Plugin Ingress in requires");
+    need(new Set(triggers.map((t) => t?.type)).size === triggers.length, "Auslöser doppelt");
+    for (const t of triggers) {
+      need(typeof t?.type === "string" && /^[a-z][a-z0-9-]{1,30}$/.test(t.type) && !CHANNELS.includes(t.type) && (t.type === id || t.type.startsWith(id + "-")), `Auslöser ${t?.type}: Art muss zur Plugin-ID passen`);
+      need(typeof t?.label === "string" && t.label.trim() && t.label.length <= 60 && !/^\s*=/.test(t.label), `Auslöser ${t?.type}: Anzeigename`);
+      const w = wfs.find((x) => x.key === t?.workflow)?.workflow;
+      need(w && JSON.stringify(w).includes("{{WORKFLOW:Plugin Ingress}}"), `Auslöser ${t?.type}: Workflow fehlt oder startet nicht über Plugin Ingress`);
+      need(w?.settings?.saveDataSuccessExecution === "none" && w?.settings?.saveDataErrorExecution === "none", `Auslöser ${t?.type}: Workflow speichert Läufe`);
+    }
+  }
   return err;
 }
 
