@@ -111,7 +111,10 @@ test("Seite: erster Aufruf legt Einstellungen und Standard-Stilvorlagen an, Akti
   assert.equal(page({ action: "style-save", values: { name: "x y", format: "4:5", branding: "no", style: "S" } }).status, 400);
   assert.equal(page({ action: "style-save", values: { name: "x", format: "4:5", branding: "no", style: "S", image: "http://a.de/x.png" } }).status, 400);
   assert.equal(page({ action: "style-save", values: { name: "x", format: "4:5", branding: "no", style: "S" } }, [settings], Array.from({ length: 30 }, (_, i) => ({ ...styles[0], id: i + 10, name: "s" + i }))).status, 409);
-  assert.deepEqual(page({ action: "style-edit", rowId: "2" }), { route: "describe", edit: "portrait" });
+  const ed = page({ action: "style-edit", rowId: "2" });
+  assert.equal(ed.route, "settings"); assert.equal(ed.row.editStyle, "portrait"); assert.equal(ed.row.brand, "beispiel.de");
+  assert.deepEqual(up.clear, { id: 1, row: { ...ed.row, editStyle: "" } });
+  assert.equal(page({ action: "style-remove", rowId: "3" }).clear.row.editStyle, "");
   assert.equal(page({ action: "style-remove", rowId: "3" }).id, 3);
   assert.equal(page({ action: "style-remove", rowId: "99" }).status, 404);
 });
@@ -130,7 +133,12 @@ test("Seite: Abschnitte, vorbelegte Felder und Prompt-Vorschau", () => {
   assert.equal(b.sections[2].fields.find((f) => f.name === "rules").type, "textarea");
   assert.equal(b.sections[3].rows.find((r) => r.id === "2").cells.image, "bilder.beispiel.de · fest");
   assert.ok(b.sections[5].body.startsWith("Ein Team plant") && b.sections[5].monospace === true);
-  const e = describe({ route: "describe", edit: "portrait" });
+  assert.equal(b.sections[4].title, "Stilvorlage anlegen oder ändern");
+  // Das Portal lädt nach jeder Aktion neu über describe: die Auswahl zum Ändern kommt aus den Einstellungen, nicht aus der Aktion.
+  const e = describe({ route: "describe" }, [{ ...settings, editStyle: "portrait" }]);
+  assert.equal(e.sections[4].title, "Stilvorlage „portrait“ ändern");
+  assert.equal(e.sections[4].fields.find((f) => f.name === "name").default, "portrait");
+  assert.equal(describe({ route: "describe" }, [{ ...settings, editStyle: "weg" }]).sections[4].title, "Stilvorlage anlegen oder ändern", "entfernte Vorlage");
   assert.equal(e.sections[4].fields.find((f) => f.name === "image").default, "https://bilder.beispiel.de/person.jpg");
   assert.match(e.sections[5].body, /<photo_preservation>\nPerson unverändert erhalten\.\n<\/photo_preservation>$/);
   assert.equal(describe({ route: "describe" }, [{ ...settings, modelReference: "system" }], []).status.label, "Einrichtung offen");

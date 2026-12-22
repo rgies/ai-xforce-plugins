@@ -22,7 +22,7 @@ function loadSettings(rows) {
   const r = rows.find(x => x && x.id !== undefined);
   if (!r) return { saved: false, modelNew: 'system', modelReference: 'system', ...DEFAULT_CI };
   return { saved: true, id: r.id, modelNew: str(r.modelNew, 128) || 'system', modelReference: str(r.modelReference, 128) || 'system',
-    titleFont: str(r.titleFont, 1000), brand: str(r.brand, 200), brandFont: str(r.brandFont, 1000), rules: str(r.rules, 4000) };
+    titleFont: str(r.titleFont, 1000), brand: str(r.brand, 200), brandFont: str(r.brandFont, 1000), rules: str(r.rules, 4000), editStyle: str(r.editStyle, 60) };
 }
 function loadStyles(rows, saved) {
   const list = rows.filter(x => x && x.id !== undefined && /^[a-z0-9][a-z0-9-]{0,39}$/.test(String(x.name ?? '')))

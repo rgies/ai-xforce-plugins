@@ -252,14 +252,14 @@
   {
    "id": "image",
    "name": "Bildgenerator",
-   "version": "1.0.0",
+   "version": "1.0.1",
    "description": "Bilder nach euren Stilvorlagen und eurer CI generieren, auf Wunsch auf Basis eines Ausgangsbilds. Nutzt die Bildmodelle der Anbieter aus dem System Setup (kein eigener Zugang); Ergebnis als Smart File. Werkzeug Image Generate.",
    "author": "AI-XForce",
    "license": "Apache-2.0",
    "tier": "official",
    "pluginApi": 5,
-   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/image-1.0.0.xforce-plugin.json",
-   "sha256": "5765a76a306855c6a8bb53a585f369bef1370c1f84e5d174d6d0d914a7c5d8c3",
+   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/image-1.0.1.xforce-plugin.json",
+   "sha256": "c8de8207e0a3a3eb895aa4e441e6dc49391e74bcba9c5ff95030d1b3de5ec113",
    "access": {
     "internet": [
      "feste Ausgangsbilder von den in Stilvorlagen eingetragenen https-Adressen"
@@ -283,7 +283,14 @@
    "tools": [
     "Image_Generate"
    ],
-   "previous": []
+   "previous": [
+    {
+     "version": "1.0.0",
+     "pluginApi": 5,
+     "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/image-1.0.0.xforce-plugin.json",
+     "sha256": "5765a76a306855c6a8bb53a585f369bef1370c1f84e5d174d6d0d914a7c5d8c3"
+    }
+   ]
   }
  ]
 }

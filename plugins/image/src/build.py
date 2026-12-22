@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 SHARED = open(os.path.join(HERE, 'shared.js'), encoding='utf-8').read()
 PORTAL = {'httpHeaderAuth': {'id': '{{CREDENTIAL:Portal Header Auth}}', 'name': 'AI-XForce Portal Auth account'}}
 MAX_STYLES = 30
@@ -25,7 +25,7 @@ def link(c, a, *outs): c[a] = {'main': [[{'node': b, 'type': 'main', 'index': 0}
 def cols(names, src):
     return {'mappingMode': 'defineBelow', 'value': {c: '={{ ' + src + '.' + c + ' }}' for c in names}, 'matchingColumns': [],
             'schema': [{'id': c, 'displayName': c, 'required': False, 'defaultMatch': False, 'display': True, 'type': 'string', 'canBeUsedToMatch': True} for c in names]}
-SETTINGS = ['modelNew', 'modelReference', 'titleFont', 'brand', 'brandFont', 'rules']
+SETTINGS = ['modelNew', 'modelReference', 'titleFont', 'brand', 'brandFont', 'rules', 'editStyle']
 STYLES = ['name', 'format', 'branding', 'style', 'image', 'imageNote']
 def insert(name, ref, names, src, p): return {'name': name, 'type': 'n8n-nodes-base.dataTable', 'typeVersion': 1.1, 'position': p, 'parameters': {'dataTableId': {'__rl': True, 'mode': 'id', 'value': ref}, 'columns': cols(names, src), 'options': {}}}
 def update(name, ref, names, src, idexpr, p): return {'name': name, 'type': 'n8n-nodes-base.dataTable', 'typeVersion': 1.1, 'position': p,
@@ -145,7 +145,9 @@ if (b.action === 'describe') return [{ json: { route: 'describe' } }];
 const v = b.values && typeof b.values === 'object' ? b.values : {};
 const val = (k, max) => typeof v[k] === 'string' ? v[k].replace(/\r\n/g, '\n').slice(0, max) : '';
 const list = $('List Models').first().json, models = Array.isArray(list.models) ? list.models : [];
-const settingsRow = { modelNew: s.modelNew, modelReference: s.modelReference, titleFont: s.titleFont, brand: s.brand, brandFont: s.brandFont, rules: s.rules };
+const settingsRow = { modelNew: s.modelNew, modelReference: s.modelReference, titleFont: s.titleFont, brand: s.brand, brandFont: s.brandFont, rules: s.rules, editStyle: s.editStyle };
+// Das Portal lädt die Seite nach jeder Aktion neu über describe; die zum Ändern gewählte Stilvorlage steht deshalb in den Einstellungen (editStyle) und wird nach Speichern oder Entfernen geleert.
+const clear = { id: s.id, row: { ...settingsRow, editStyle: '' } };
 if (b.action === 'models-save') {
   const n = val('modelNew', 128), r = val('modelReference', 128);
   const ok = (m, ref) => m === 'system' || models.some(x => x.modelId === m && (!ref || x.reference)) || m === (ref ? s.modelReference : s.modelNew);
@@ -164,12 +166,12 @@ if (b.action === 'style-save') {
   if (image && !imageUrl(image)) return err(400, 'Festes Ausgangsbild: nur eine https-Adresse mit öffentlichem Hostnamen.');
   const existing = styles.find(t => t.name === name);
   if (!existing && styles.length >= """ + str(MAX_STYLES) + r""") return err(409, 'Höchstens """ + str(MAX_STYLES) + r""" Stilvorlagen.');
-  return [{ json: { route: 'style', id: existing?.id ?? null, row: { name, format, branding, style, image, imageNote }, message: 'Stilvorlage „' + name + '“ gespeichert.' } }];
+  return [{ json: { route: 'style', id: existing?.id ?? null, row: { name, format, branding, style, image, imageNote }, clear, message: 'Stilvorlage „' + name + '“ gespeichert.' } }];
 }
 const row = styles.find(t => String(t.id) === String(b.rowId));
 if (!row) return err(404, 'Stilvorlage nicht gefunden.');
-if (b.action === 'style-edit') return [{ json: { route: 'describe', edit: row.name } }];
-return [{ json: { route: 'remove', id: row.id, message: 'Stilvorlage „' + row.name + '“ entfernt.' } }];
+if (b.action === 'style-edit') return [{ json: { route: 'settings', id: s.id, row: { ...settingsRow, editStyle: row.name }, message: 'Stilvorlage „' + row.name + '“ zum Ändern geladen.' } }];
+return [{ json: { route: 'remove', id: row.id, clear, message: 'Stilvorlage „' + row.name + '“ entfernt.' } }];
 """
 init_styles = r"""
 // Standard-Stilvorlagen beim ersten Öffnen (je Zeile ein Eintrag).
@@ -193,7 +195,7 @@ const anyModel = models.length > 0;
 const DOC = 'https://github.com/rgies/ai-xforce-plugins/blob/main/plugins/image/README.md';
 const BR = { yes: 'Ja', no: 'Nein', agent: 'Agent' };
 const host = u => imageUrl(u)?.host ?? '';
-const edit = plan.edit ? styles.find(t => t.name === plan.edit) : null;
+const edit = s.editStyle ? styles.find(t => t.name === s.editStyle) ?? null : null;
 const pv = edit ?? styles[0];
 const sections = [
   { type: 'status', id: 'overview', title: 'Bildgenerator',
@@ -225,7 +227,7 @@ const sections = [
       style: t.style.replace(/^Vollflächiges Bild \{Format\}\.[^\n]*\n*/, '').replace(/\s+/g, ' ').slice(0, 140) } })),
     actions: [{ label: 'Bearbeiten', action: 'style-edit' }, { label: 'Entfernen', action: 'style-remove', danger: true }] },
   { type: 'form', id: 'style', title: edit ? 'Stilvorlage „' + edit.name + '“ ändern' : 'Stilvorlage anlegen oder ändern',
-    text: 'Gleicher Name ersetzt die Stilvorlage. {Format} im Stil wird durch das Format ersetzt.',
+    text: (edit ? 'Ein anderer Name legt eine neue Stilvorlage an. ' : 'Gleicher Name ersetzt die Stilvorlage. ') + '{Format} im Stil wird durch das Format ersetzt.',
     fields: [{ name: 'name', label: 'Name', type: 'text', required: true, placeholder: 'z. B. produkt', ...(edit ? { default: edit.name } : {}) },
              { name: 'format', label: 'Format', type: 'select', required: true, default: edit?.format ?? '16:9', options: [...FORMATS.map(f => ({ value: f, label: f })), { value: 'agent', label: 'Agent wählt' }] },
              { name: 'branding', label: 'Branding', type: 'select', required: true, default: edit?.branding ?? 'yes', options: [{ value: 'yes', label: 'Ja' }, { value: 'no', label: 'Nein' }, { value: 'agent', label: 'Agent wählt' }] },
@@ -261,6 +263,7 @@ an.append(update('Update Style', '{{PLUGIN_TABLE:Styles}}', STYLES, "$('Plan Req
 an.append(insert('Insert Style', '{{PLUGIN_TABLE:Styles}}', STYLES, "$('Plan Request').first().json.row", [1760, 160]))
 an.append({'name': 'Remove Style', 'type': 'n8n-nodes-base.dataTable', 'typeVersion': 1.1, 'position': [1540, 300], 'alwaysOutputData': True,
     'parameters': {'operation': 'deleteRows', 'dataTableId': {'__rl': True, 'mode': 'id', 'value': '{{PLUGIN_TABLE:Styles}}'}, 'filters': {'conditions': [{'keyName': 'id', 'condition': 'eq', 'keyValue': "={{ $('Plan Request').first().json.id }}"}]}}})
+an.append({**update('Clear Edit Style', '{{PLUGIN_TABLE:Settings}}', SETTINGS, "$('Plan Request').first().json.clear.row", "={{ $('Plan Request').first().json.clear.id }}", [1980, 100]), 'executeOnce': True, 'alwaysOutputData': True})
 an.append(code('Saved', 'return [{ json: {} }];', [2200, 0]))
 read_after = table('Read Settings After', '{{PLUGIN_TABLE:Settings}}', [2420, 0])
 an.append(read_after)
@@ -270,14 +273,14 @@ an.append({'name': 'Respond', 'type': 'n8n-nodes-base.respondToWebhook', 'typeVe
     'parameters': {'respondWith': 'json', 'responseBody': '={{ $json.body }}', 'options': {'responseCode': '={{ $json.status }}', 'responseHeaders': {'entries': [{'name': 'Cache-Control', 'value': 'no-store'}]}}}})
 for a, b in [('Webhook', 'Read Settings'), ('Read Settings', 'Read Styles'), ('Read Styles', 'List Request'), ('List Request', 'List Models'), ('List Models', 'Plan Request'), ('Plan Request', 'Route'),
              ('Insert Settings', 'Default Styles'), ('Default Styles', 'Insert Default Styles'), ('Insert Default Styles', 'Saved'),
-             ('Update Settings', 'Saved'), ('Insert Settings Row', 'Saved'), ('Update Style', 'Saved'), ('Insert Style', 'Saved'), ('Remove Style', 'Saved'),
+             ('Update Settings', 'Saved'), ('Insert Settings Row', 'Saved'), ('Update Style', 'Clear Edit Style'), ('Insert Style', 'Clear Edit Style'), ('Remove Style', 'Clear Edit Style'), ('Clear Edit Style', 'Saved'),
              ('Saved', 'Read Settings After'), ('Read Settings After', 'Read Styles After'), ('Read Styles After', 'Describe'), ('Describe', 'Respond')]: link(ac, a, b)
 link(ac, 'Route', 'Saved', 'Insert Settings', 'Settings Saved?', 'Style Exists?', 'Remove Style', 'Respond')
 link(ac, 'Settings Saved?', 'Update Settings', 'Insert Settings Row')
 link(ac, 'Style Exists?', 'Update Style', 'Insert Style')
 an.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -620], 'parameters': {'width': 900, 'height': 360, 'content':
   "## 🖼️ Image Generate - Seite\n**Funktion:** Seite des Plugins image (Bildgenerator) im Portal (`POST /webhook/ai-xforce/plugin/image`, Header-Auth des Portals): `describe`, `models-save`, `ci-save`, `style-save`, `style-edit`, `style-remove`.\n\n"
-  "**Daten:** *plugin image · Settings* (eine Zeile: Bildmodelle, CI) und *plugin image · Styles* (Stilvorlagen). Beim ersten Öffnen legt die Seite die Einstellungen und die Standard-Stilvorlagen an.\n\n"
+  "**Daten:** *plugin image · Settings* (eine Zeile: Bildmodelle, CI, `editStyle` = zum Ändern gewählte Stilvorlage, weil das Portal die Seite nach jeder Aktion neu lädt) und *plugin image · Styles* (Stilvorlagen). Beim ersten Öffnen legt die Seite die Einstellungen und die Standard-Stilvorlagen an.\n\n"
   "**Bildmodelle:** Liste aus dem Kern-Workflow *Model Image* (Anbieter aus System Setup); `system` = Systemmodell Bild.\n\n"
   "**Ohne Portal:** Zeilen der beiden Tabellen bearbeiten. Läufe werden nicht gespeichert."}})
 api_wf = {'name': '🖼️ Image Generate - Seite', 'description': 'Seite des Plugins image (Bildgenerator): Bildmodelle, CI und Stilvorlagen pflegen, Prompt-Vorschau (Plugin-API).', 'nodes': an, 'connections': ac,
