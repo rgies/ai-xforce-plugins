@@ -3,7 +3,7 @@ import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools'))
 import google_oauth as G
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '1.6.1'
+VERSION = '1.7.0'
 MAX_ABLAGEN = 10  # je KI-Mitarbeiter
 # Eigene Google-Verbindung des Plugins (OAuth, Einrichtung auf der Plugin-Seite); das System Setup bleibt anbieterneutral.
 SCOPE = 'https://www.googleapis.com/auth/drive'
@@ -15,8 +15,8 @@ UPLOAD = 'https://www.googleapis.com/upload/drive/v3'
 SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets'
 DOCS = 'https://docs.googleapis.com/v1/documents'
 # Welche Aktionen zu welchem Werkzeug gehören: das Werkzeug ist in der Personalakte einzeln freigegeben, sein Workflow führt nur dessen Aktionen aus.
-ACTIONS = {'Google_Drive': ['search', 'read', 'rename', 'move', 'folder_create', 'delete', 'fetch', 'save', 'read_outside', 'fetch_outside'], 'Google_Drive_Doc': ['read', 'create', 'append', 'overwrite'], 'Google_Drive_Sheet': ['read_rows', 'append_rows', 'create', 'tabs']}
-INPUTS = ['action', 'ablage', 'query', 'fileId', 'title', 'content', 'range', 'rows', 'name', 'folderId', 'assetId', 'format']
+ACTIONS = {'Google_Drive': ['search', 'read', 'rename', 'move', 'folder_create', 'delete', 'fetch', 'save', 'read_outside', 'fetch_outside'], 'Google_Drive_Doc': ['read', 'create', 'append', 'replace', 'overwrite'], 'Google_Drive_Sheet': ['read_rows', 'append_rows', 'create', 'tabs']}
+INPUTS = ['action', 'ablage', 'query', 'fileId', 'title', 'content', 'range', 'rows', 'name', 'folderId', 'assetId', 'format', 'replacements']
 
 def code(name, js, p): return {'name': name, 'type': 'n8n-nodes-base.code', 'typeVersion': 2, 'position': p, 'parameters': {'mode': 'runOnceForAllItems', 'jsCode': js.strip()}}
 def table(name, ref, p): return {'name': name, 'type': 'n8n-nodes-base.dataTable', 'typeVersion': 1.1, 'position': p, 'alwaysOutputData': True, 'executeOnce': True,
@@ -169,6 +169,21 @@ if (action === 'append' || action === 'overwrite') {
   if (!content.trim() || content.length > cfg.maxWriteChars) return out('Inhalt fehlt oder ist zu lang (höchstens ' + cfg.maxWriteChars + ' Zeichen Markdown).');
   more.content = content;
 }
+if (action === 'replace') {
+  // Textstellen gezielt ändern: read liefert Markdown, das Doc enthält reinen Text; Maskierungen wie „31\\.“ deshalb auflösen.
+  let list = i.replacements;
+  if (typeof list === 'string') { try { list = JSON.parse(list.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch { list = null; } }
+  if (list && !Array.isArray(list) && typeof list === 'object') list = [list];
+  if (!Array.isArray(list) || !list.length || list.length > cfg.maxReplacements || !list.every(x => x && typeof x.old === 'string' && x.old.trim() && typeof x.new === 'string'))
+    return out('replacements als JSON-Array angeben, z. B. [{"old":"alter Text","new":"neuer Text","count":1}] (höchstens ' + cfg.maxReplacements + ' Änderungen; old nicht leer).');
+  const unmask = t => t.replace(/\\([\\`*_{}\[\]()#+\-.!|>~])/g, '$1').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '');
+  const clean = list.map(x => ({ old: unmask(x.old), new: unmask(x.new), count: x.count === undefined || x.count === null || x.count === '' ? 1 : Number(x.count) }));
+  if (clean.some(x => !Number.isInteger(x.count) || x.count < 1)) return out('count ist die erwartete Zahl der Stellen (ganze Zahl ab 1).');
+  if (clean.some(x => /[\n\t]/.test(x.old.trim()))) return out('old darf nur Text aus einem Absatz oder einer Tabellenzelle enthalten; mehrere Absätze als einzelne Änderungen angeben.');
+  if (clean.some(x => /\*\*[^*\n]+\*\*|^#{1,6} /m.test(x.new) && !/\*\*|^#/.test(x.old))) return out('new ist reiner Text ohne Markdown-Zeichen; die Formatierung der ersetzten Stelle bleibt.');
+  if (clean.reduce((n, x) => n + x.old.length + x.new.length, 0) > cfg.maxWriteChars) return out('Die Änderungen sind zu lang (zusammen höchstens ' + cfg.maxWriteChars + ' Zeichen).');
+  more.replacements = clean.map(x => ({ ...x, old: x.old.replace(/^\n+|\n+$/g, '') }));
+}
 if (action === 'read_rows' || action === 'append_rows') {
   const range = text(i.range, 120);
   if (range && !/^[^\[\]{}]{1,120}$/.test(range)) return out('Bereich ungültig, z. B. Tabelle1!A1:F50.');
@@ -249,7 +264,7 @@ if (!a.length && readOnly && p.outside !== true) return out('„' + (c?.name ?? 
 if (!a.length && !readOnly) return out(['folder_create', 'save'].includes(p.action) ? 'Dieser Ordner liegt in keiner meiner Ablagen.' : 'Diese Datei liegt in keiner meiner Ablagen.');
 const right = a.some(l => l.allow === 'write') ? 'write' : 'read';
 const file = { id: c.id, name: c.name, type: kind(c.mimeType), ablage: a.length ? (a.find(l => l.allow === 'write') ?? a[0]).name : null, link: c.link };
-const write = ['append', 'overwrite', 'append_rows', 'rename', 'move', 'delete', 'folder_create', 'save'].includes(p.action);
+const write = ['append', 'replace', 'overwrite', 'append_rows', 'rename', 'move', 'delete', 'folder_create', 'save'].includes(p.action);
 if (write && right !== 'write') return out('In der Ablage „' + a[0].name + '“ darf ich nur lesen.');
 const FILES = '""" + DRIVE + r"""/files/' + encodeURIComponent(c.id) + '?supportsAllDrives=true&fields=id,name,webViewLink';
 if (['rename', 'move', 'delete'].includes(p.action) && byFolder.has(c.id)) return out('Eine Ablage selbst kann ich nicht umbenennen, verschieben oder löschen.');
@@ -277,7 +292,7 @@ if (p.action === 'move') {
   return [{ json: { route: 'modify', file: { ...file, ablage: toAblage }, url: FILES + '&addParents=' + encodeURIComponent(to) + '&removeParents=' + encodeURIComponent(c.parents.join(',')), body: {} } }];
 }
 const isDoc = c.mimeType === '""" + DOC_MIME + r"""', isSheet = c.mimeType === '""" + SHEET_MIME + r"""';
-if ((p.action === 'append' || p.action === 'overwrite') && !isDoc) return out('„' + c.name + '“ ist kein Google Doc.');
+if (['append', 'replace', 'overwrite'].includes(p.action) && !isDoc) return out('„' + c.name + '“ ist kein Google Doc.');
 if (['read_rows', 'append_rows', 'tabs'].includes(p.action) && !isSheet) return out('„' + c.name + '“ ist kein Google Sheet.');
 const id = encodeURIComponent(c.id);
 if (p.action === 'fetch') {
@@ -302,6 +317,8 @@ const range = p.range || (p.action === 'append_rows' ? 'A1' : 'A1:Z' + cfg.maxRo
 if (p.action === 'read' && isDoc) return [{ json: { route: 'export', file, url: '""" + DRIVE + r"""/files/' + id + '/export?mimeType=text%2Fhtml' } }];
 // Anhängen über die Docs-API (Einfügen am Ende): Bestand, Kommentare und Formatierung bleiben; Revision schützt vor gleichzeitigen Änderungen.
 if (p.action === 'append') return [{ json: { route: 'docappend', file, url: '""" + DOCS + r"""/' + id + '?fields=' + encodeURIComponent('revisionId,body(content(endIndex))') } }];
+// Textstellen ändern über die Docs-API: Text aller Tabs samt Tabellen, Kopf-, Fußzeilen und Fußnoten zum Zählen der Stellen.
+if (p.action === 'replace') return [{ json: { route: 'docreplace', file, url: '""" + DOCS + r"""/' + id + '?includeTabsContent=true&fields=' + encodeURIComponent('revisionId,tabs') } }];
 if (p.action === 'overwrite') return [{ json: { route: 'write', file } }];
 // Tabellenblätter eines Sheets (Name, Zeilen, Spalten), damit read_rows/append_rows das richtige Blatt treffen.
 if (p.action === 'tabs') return [{ json: { route: 'rows', tabs: true, file, url: '""" + SHEETS + r"""/' + id + '?fields=' + encodeURIComponent('sheets.properties(title,index,gridProperties(rowCount,columnCount))') } }];
@@ -499,6 +516,40 @@ for (const x of placed) for (const u of x.runs) {
 }
 return [{ json: { route: 'ok', url: '""" + DOCS + r"""/' + encodeURIComponent(e.file.id) + ':batchUpdate', body: { requests: req, writeControl: { requiredRevisionId: b.revisionId } } } }];
 """
+plan_doc_replace = r"""
+// Textstellen gezielt ersetzen (Docs-API replaceAllText): Formatierung, Bilder und Kommentare daneben bleiben. Erst zählen, dann alles oder nichts.
+const p = $('Plan').first().json, e = $('Evaluate').first().json, r = $input.first().json, b = r.body ?? {};
+const fail = error => [{ json: { route: 'failed', ok: false, error } }];
+const msg = String(b.error?.message ?? '') + JSON.stringify(b.error?.details ?? '');
+if (r.statusCode === 403 && /has not been used|is disabled|SERVICE_DISABLED/i.test(msg)) return fail('Die Google Docs API ist im Google-Cloud-Projekt nicht aktiviert (Plugin-Seite, Schritt 1: Docs API aktivieren).');
+if (r.statusCode !== 200 || typeof b.revisionId !== 'string') return fail('Das Google Doc „' + e.file.name + '“ ließ sich nicht öffnen (HTTP ' + (r.statusCode ?? '?') + ').');
+// Alle Absätze einsammeln; Bilder, Chips und Fußnotenzeichen trennen den Text (\uFFFC). Inhaltsverzeichnisse erzeugt Google selbst.
+let paras = [];
+const walk = v => {
+  if (Array.isArray(v)) { v.forEach(walk); return; }
+  if (!v || typeof v !== 'object') return;
+  if (Array.isArray(v.paragraph?.elements)) { paras.push(v.paragraph.elements.map(x => typeof x.textRun?.content === 'string' ? x.textRun.content : '\uFFFC').join('')); return; }
+  for (const [k, x] of Object.entries(v)) if (k !== 'tableOfContents') walk(x);
+};
+walk(b.tabs);
+// Geschützte Leerzeichen im Doc gelten wie normale; ersetzt wird jeweils die tatsächliche Schreibweise.
+const esc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const requests = [], errors = [];
+p.replacements.forEach((x, k) => {
+  const re = new RegExp(esc(x.old).replace(/[ \u00a0\u202f]/g, '[ \\u00a0\\u202f]'), 'g');
+  const found = paras.flatMap(t => t.match(re) ?? []), short = '„' + (x.old.length > 80 ? x.old.slice(0, 80) + '…' : x.old) + '“';
+  if (found.length !== x.count) {
+    errors.push('Änderung ' + (k + 1) + ': ' + short + (found.length ? ' kommt ' + found.length + '-mal vor, erwartet ' + x.count + '. Längeren, eindeutigen Text nehmen oder count anpassen, wenn alle Stellen gemeint sind.' : ' steht nicht im Dokument. Reinen Text ohne Markdown-Zeichen aus einem Absatz oder einer Tabellenzelle nehmen.'));
+    return;
+  }
+  for (const v of new Set(found)) {
+    requests.push({ replaceAllText: { containsText: { text: v, matchCase: true }, replaceText: x.new } });
+    paras = paras.map(t => t.split(v).join(x.new));
+  }
+});
+if (errors.length) return fail('Nichts geändert. ' + errors.join(' '));
+return [{ json: { route: 'ok', expected: p.replacements.reduce((n, x) => n + x.count, 0), url: '""" + DOCS + r"""/' + encodeURIComponent(e.file.id) + ':batchUpdate', body: { requests, writeControl: { requiredRevisionId: b.revisionId } } } }];
+"""
 format_write = r"""
 const p = $('Plan').first().json, r = $input.first().json, b = r.body ?? {};
 if (p.action === 'create' && p.tool === 'Google_Drive_Sheet') {
@@ -511,12 +562,18 @@ if (p.action === 'create' && p.tool === 'Google_Drive_Sheet') {
 }
 const ablage = p.action === 'save' ? $('Plan Fetch').first().json.ablage : $('Evaluate').isExecuted ? $('Evaluate').first().json.file?.ablage ?? p.ablage : p.ablage;
 if (r.statusCode === 403) return [{ json: { ok: false, error: 'Google erlaubt dem verbundenen Konto hier kein Schreiben (Ablage „' + ablage + '“).' } }];
-if (p.action === 'append' && r.statusCode === 400 && /revision/i.test(String(b.error?.message ?? ''))) return [{ json: { ok: false, error: 'Das Google Doc wurde gerade von jemand anderem geändert. Bitte erneut lesen und dann anhängen.' } }];
+if (['append', 'replace'].includes(p.action) && r.statusCode === 400 && /revision/i.test(String(b.error?.message ?? ''))) return [{ json: { ok: false, error: 'Das Google Doc wurde gerade von jemand anderem geändert. Bitte erneut lesen und dann ' + (p.action === 'append' ? 'anhängen.' : 'ändern.') } }];
 if (r.statusCode !== 200) return [{ json: { ok: false, error: 'Google Drive hat nicht bestätigt (HTTP ' + (r.statusCode ?? '?') + '). Bitte Stand prüfen und nicht blind wiederholen.' } }];
 if (p.action === 'append') {
   // Docs-API: Antwort ohne Name und Link; die kommen aus der Prüfung.
   const f = $('Evaluate').first().json.file;
   return [{ json: { ok: true, id: f.id, name: f.name, link: f.link, ablage, message: 'Text angehängt; Bestand, Kommentare und Formatierung bleiben.' } }];
+}
+if (p.action === 'replace') {
+  const f = $('Evaluate').first().json.file, expected = $('Plan Doc Replace').first().json.expected;
+  const changed = (Array.isArray(b.replies) ? b.replies : []).reduce((n, x) => n + Number(x?.replaceAllText?.occurrencesChanged ?? 0), 0);
+  if (changed !== expected) return [{ json: { ok: false, id: f.id, link: f.link, error: 'Google hat ' + changed + ' von ' + expected + ' Stellen geändert. Bitte das Dokument lesen und den Stand prüfen, nicht blind wiederholen.' } }];
+  return [{ json: { ok: true, id: f.id, name: f.name, link: f.link, ablage, changed, message: 'Textstellen geändert; alles andere samt Formatierung, Bildern und Kommentaren ist unverändert.' } }];
 }
 if (p.action === 'append_rows') return [{ json: { ok: true, ablage, updatedRange: b.updates?.updatedRange ?? null, rows: b.updates?.updatedRows ?? null, message: 'Zeilen angehängt.' } }];
 const msg = { save: 'In Google Drive gespeichert.', create: 'Google Doc angelegt.', append: 'Text angehängt.', overwrite: 'Inhalt ersetzt; der vorige Stand bleibt im Versionsverlauf.', rename: 'Umbenannt.', move: 'Verschoben.',
@@ -530,7 +587,7 @@ core_nodes.append({'name': 'Start', 'type': 'n8n-nodes-base.executeWorkflowTrigg
 core_nodes.append({'name': 'Configuration', 'type': 'n8n-nodes-base.set', 'typeVersion': 3.4, 'position': [220, 0], 'parameters': {'assignments': {'assignments': [
     {'id': 'tool', 'name': 'tool', 'type': 'string', 'value': ''},
     ] + [
-    {'id': k, 'name': k, 'type': 'number', 'value': v} for k, v in [('searchPageSize', 50), ('maxSearchResults', 20), ('maxReadChars', 60000), ('maxWriteChars', 50000), ('maxRows', 200),
+    {'id': k, 'name': k, 'type': 'number', 'value': v} for k, v in [('searchPageSize', 50), ('maxSearchResults', 20), ('maxReadChars', 60000), ('maxWriteChars', 50000), ('maxReplacements', 30), ('maxRows', 200),
                                                                    ('maxMediaBytes', 1000000), ('maxFileBytes', 20971520), ('maxDepth', 8), ('maxParentCalls', 40)]]}, 'options': {}}})
 core_nodes.append(table('Read Links', '{{PLUGIN_TABLE:Links}}', [440, 0]))
 core_nodes.append(code('Plan', plan, [660, 0]))
@@ -543,7 +600,7 @@ core_nodes.append(iff('Resolved?', '={{ $json.done === true }}', [1980, -300]))
 core_nodes.append(google('Google Parent', [2200, -200]))
 core_nodes.append(code('Merge Parents', merge, [2420, -200]))
 core_nodes.append(code('Evaluate', evaluate, [2200, -500]))
-core_nodes.append(switch('Route File', ['done', 'export', 'write', 'rows', 'append', 'media', 'modify', 'folder', 'download', 'store', 'docappend'], [2420, -500]))
+core_nodes.append(switch('Route File', ['done', 'export', 'write', 'rows', 'append', 'media', 'modify', 'folder', 'download', 'store', 'docappend', 'docreplace'], [2420, -500]))
 core_nodes.append(google('Google Modify', [2640, -200], method='PATCH', body='json'))
 core_nodes.append(google('Google Create File', [2640, -100], method='POST', body='json'))
 core_nodes.append(iff('Initial Rows?', "={{ $('Plan').first().json.tool === 'Google_Drive_Sheet' && ($('Plan').first().json.rows ?? []).length > 0 && $json.statusCode === 200 }}", [2860, -100]))
@@ -566,6 +623,8 @@ core_nodes.append(code('Format Write', format_write, [4400, -600]))
 core_nodes.append(google('Google Download', [2640, 100], file=True))
 core_nodes.append(google('Google Doc Get', [2640, 500]))
 core_nodes.append(code('Plan Doc Append', plan_doc_append, [2860, 500]))
+core_nodes.append(google('Google Doc Text', [2640, 700]))
+core_nodes.append(code('Plan Doc Replace', plan_doc_replace, [2860, 700]))
 core_nodes.append(iff('Doc Append OK?', "={{ $json.route === 'ok' }}", [3080, 500]))
 core_nodes.append(google('Google Doc Batch', [3300, 500], method='POST', body='json'))
 core_nodes.append(code('Plan Store', plan_store, [2860, 100]))
@@ -583,7 +642,8 @@ link(cc, 'Route Plan', 'Result', 'Google Find', 'Content to HTML', 'Google Creat
 link(cc, 'Google Find', 'Collect'); link(cc, 'Collect', 'Walk?'); link(cc, 'Walk?', 'Next Parents', 'Result')
 link(cc, 'Next Parents', 'Resolved?'); link(cc, 'Resolved?', 'Evaluate', 'Google Parent'); link(cc, 'Google Parent', 'Merge Parents'); link(cc, 'Merge Parents', 'Next Parents')
 link(cc, 'Evaluate', 'Route File')
-link(cc, 'Route File', 'Result', 'Google Export', 'Content to HTML', 'Google Rows', 'Google Append Rows', 'Google Media', 'Google Modify', 'Google Create File', 'Google Download', 'Plan Fetch', 'Google Doc Get')
+link(cc, 'Route File', 'Result', 'Google Export', 'Content to HTML', 'Google Rows', 'Google Append Rows', 'Google Media', 'Google Modify', 'Google Create File', 'Google Download', 'Plan Fetch', 'Google Doc Get', 'Google Doc Text')
+link(cc, 'Google Doc Text', 'Plan Doc Replace'); link(cc, 'Plan Doc Replace', 'Doc Append OK?')
 link(cc, 'Google Doc Get', 'Plan Doc Append'); link(cc, 'Plan Doc Append', 'Doc Append OK?'); link(cc, 'Doc Append OK?', 'Google Doc Batch', 'Result'); link(cc, 'Google Doc Batch', 'Format Write')
 link(cc, 'Google Download', 'Plan Store'); link(cc, 'Plan Store', 'Download OK?'); link(cc, 'Download OK?', 'Store Smart File', 'Result'); link(cc, 'Store Smart File', 'Format File'); link(cc, 'Format File', 'Result')
 link(cc, 'Plan Fetch', 'Fetch Smart File'); link(cc, 'Fetch Smart File', 'Build File Upload'); link(cc, 'Build File Upload', 'Upload Ready?'); link(cc, 'Upload Ready?', 'Google Upload File', 'Result'); link(cc, 'Google Upload File', 'Format Write')
@@ -593,13 +653,13 @@ link(cc, 'HTML to Markdown', 'Format Read'); link(cc, 'Google Rows', 'Format Rea
 link(cc, 'Content to HTML', 'Build Upload'); link(cc, 'Build Upload', 'Route Upload'); link(cc, 'Route Upload', 'Google Create', 'Google Update', 'Result')
 link(cc, 'Google Create', 'Format Write'); link(cc, 'Google Update', 'Format Write'); link(cc, 'Google Append Rows', 'Format Write'); link(cc, 'Format Write', 'Result')
 core_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -560], 'parameters': {'width': 900, 'height': 460, 'content':
-  "## 📁 Google Drive\n**Funktion:** Ziel eines Werkzeugs des Plugins google-drive (`Google_Drive`: search, read, rename, move, folder_create, delete, fetch, save, read_outside, fetch_outside; `Google_Drive_Doc`: read, create, append, overwrite; `Google_Drive_Sheet`: tabs, read_rows, append_rows, create). Aufruf nur über das Autonomy Gate. Das Werkzeug steht fest im Knoten *Configuration* (`tool`) und legt fest, welche Aktionen erlaubt sind. Alle drei Workflows haben dieselbe Logik; sie rufen einander nicht auf, weil die Plugins API alle Workflows gleichzeitig veröffentlicht.\n\n"
+  "## 📁 Google Drive\n**Funktion:** Ziel eines Werkzeugs des Plugins google-drive (`Google_Drive`: search, read, rename, move, folder_create, delete, fetch, save, read_outside, fetch_outside; `Google_Drive_Doc`: read, create, append, replace, overwrite; `Google_Drive_Sheet`: tabs, read_rows, append_rows, create). Aufruf nur über das Autonomy Gate. Das Werkzeug steht fest im Knoten *Configuration* (`tool`) und legt fest, welche Aktionen erlaubt sind. Alle drei Workflows haben dieselbe Logik; sie rufen einander nicht auf, weil die Plugins API alle Workflows gleichzeitig veröffentlicht.\n\n"
   "**Außerhalb der Ablagen:** nur lesen, nur mit read_outside bzw. fetch_outside (gleiche Logik wie read/fetch). Diese Aktionen wertet das Autonomy Gate als Wirkung nach außen: auf Stufe 1–2 gesperrt, 3–4 mit Freigabe, 5 frei. read/fetch auf eine Datei außerhalb antworten mit diesem Hinweis. Suchen und Ändern nur in Ablagen.\n\n"
   "**Ablagen:** Ordner (auch geteilte Ablagen), dem aufrufenden KI-Mitarbeiter mit Namen und Recht zugeordnet (Tabelle *plugin google-drive · Links*, höchstens 10). Eine Datei gehört zu einer Ablage, wenn der Ordner über ihr liegt (Unterordner eingeschlossen); die Ordnerkette wird bei jedem Aufruf bei Google aufgelöst (höchstens maxDepth Ebenen). Suche: Name oder Inhalt im ganzen Konto, zurück gehen nur Treffer aus den Ablagen.\n\n"
   "**Zugang:** eigene Google-Verbindung *plugin google-drive · Google* (OAuth, eingerichtet auf der Plugin-Seite). Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien.\n\n"
   "**Smart Files (Plugin-Vertrag 4):** fetch stellt eine Drive-Datei als Smart File bereit (Google Docs als DOCX oder PDF, Sheets als XLSX oder PDF, Slides als PDF; sonst PDF, Bilder, Text, CSV, Word, Excel bis maxFileBytes), z. B. als E-Mail-Anhang. save legt ein Smart File (asset:UUID, etwa einen Chat-Anhang oder ein Ergebnis von Office_File_Create) unverändert in einer beschreibbaren Ablage ab. Beides über den Kern-Workflow *Plugin Files*, der Owner und Scope aus dem Laufkontext prüft; ohne Smart Files im Lauf (z. B. zeitgesteuerte Aufträge) wird abgelehnt.\n\n"
   "**Dateien:** umbenennen, verschieben (nur zwischen beschreibbaren Ablagen), Ordner anlegen und löschen nur in den Papierkorb (30 Tage wiederherstellbar); eine Ablage selbst bleibt unangetastet.\n\n"
-  "**Schreiben:** Google Docs aus Markdown (Google wandelt HTML beim Hochladen um), anhängen und ersetzen nur in Ablagen mit Recht *Lesen und Schreiben*. Anhängen über die Docs-API am Ende (Bestand, Kommentare und Formatierung bleiben; Revision verhindert das Überschreiben gleichzeitiger Änderungen; Tabellen als Textzeilen). Ersetzen lädt neu hoch, der vorige Stand bleibt im Versionsverlauf. Sheets: Zeilen anhängen als reine Werte (RAW, keine Formeln: Schutz vor eingeschleusten Formeln wie IMPORTXML). Kein endgültiges Löschen und kein Teilen.\n\n"
+  "**Schreiben:** Google Docs aus Markdown (Google wandelt HTML beim Hochladen um), anhängen und ersetzen nur in Ablagen mit Recht *Lesen und Schreiben*. Anhängen über die Docs-API am Ende (Bestand, Kommentare und Formatierung bleiben; Revision verhindert das Überschreiben gleichzeitiger Änderungen; Tabellen als Textzeilen). replace ändert einzelne Textstellen über die Docs-API: erst zählen, dann alle Änderungen oder keine; alles andere bleibt. overwrite lädt neu hoch, der vorige Stand bleibt im Versionsverlauf. Sheets: Zeilen anhängen als reine Werte (RAW, keine Formeln: Schutz vor eingeschleusten Formeln wie IMPORTXML). Kein endgültiges Löschen und kein Teilen.\n\n"
   "**Konfiguration:** Treffer, Lese- und Schreibgrenzen, Zeilen, Ebenen und Abrufe je Ebene im Knoten *Configuration*."}})
 def tool_workflow(tool, title, desc):
     # Eigenständiger Workflow je Werkzeug aus der gemeinsamen Vorlage; nur das Werkzeug in Configuration unterscheidet sie.
@@ -744,11 +804,12 @@ tools = [
               param('fileId', 'id oder Link der Datei bzw. des Ordners'), param('name', 'rename: neuer Name; folder_create: Name des Ordners; save: Dateiname (optional)'), param('folderId', 'move/save: Zielordner; folder_create: übergeordneter Ordner (id oder Link)'),
               param('assetId', 'save: Smart File als asset:UUID'), param('format', 'fetch: pdf, docx oder xlsx; leer = passend zum Dateityp')],
    'display': {'version': 1, 'action': 'in Google Drive arbeiten', 'fields': [{'label': 'Aktion', 'path': 'action'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Suche', 'path': 'query'}, {'label': 'Datei', 'path': 'fileId'}, {'label': 'Name', 'path': 'name'}, {'label': 'Zielordner', 'path': 'folderId'}, {'label': 'Smart File', 'path': 'assetId'}, {'label': 'Format', 'path': 'format'}]}},
-  {'name': 'Google_Drive_Doc', 'workflow': 'Doc', 'effect': {'field': 'action', 'map': {'read': 'read', 'create': 'internal', 'append': 'internal', 'overwrite': 'internal'}, 'default': 'read'},
-   'description': 'Liest Google Docs und schreibt sie in den Google-Drive-Ablagen.\n\naction=read: Google Doc als Markdown lesen (fileId: id oder Link). action=create: neues Google Doc aus Markdown (title, content) in der Ablage ablage (leer, wenn nur eine beschreibbar ist); liefert id und Link. action=append: Markdown ans Ende eines Google Docs anhängen (fileId, content). action=overwrite: Inhalt eines Google Docs vollständig ersetzen (fileId, content); der vorige Stand bleibt im Versionsverlauf von Google. Fett und kursiv aus read übernehmen; Farben, Schriften und Bilder gehen beim Ersetzen verloren. War das Lesen gekürzt (truncated), nie overwrite, sondern append – sonst geht der Rest verloren. Nur in Ablagen mit Recht Lesen und Schreiben, ohne Freigaben an andere.' + SHARED,
-   'params': [param('action', 'read, create, append oder overwrite', True), param('ablage', 'create: Name der Ablage; leer, wenn nur eine beschreibbar ist'), param('fileId', 'read/append/overwrite: id oder Link des Google Docs'),
-              param('title', 'create: Titel des Dokuments'), param('content', 'Inhalt als Markdown (Überschriften, Listen, Tabellen, Links)')],
-   'display': {'version': 1, 'action': 'ein Google Doc schreiben', 'fields': [{'label': 'Aktion', 'path': 'action'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Dokument', 'path': 'fileId'}, {'label': 'Titel', 'path': 'title'}, {'label': 'Inhalt', 'path': 'content'}]}},
+  {'name': 'Google_Drive_Doc', 'workflow': 'Doc', 'effect': {'field': 'action', 'map': {'read': 'read', 'create': 'internal', 'append': 'internal', 'replace': 'internal', 'overwrite': 'internal'}, 'default': 'read'},
+   'description': 'Liest Google Docs und schreibt sie in den Google-Drive-Ablagen.\n\naction=read: Google Doc als Markdown lesen (fileId: id oder Link). action=create: neues Google Doc aus Markdown (title, content) in der Ablage ablage (leer, wenn nur eine beschreibbar ist); liefert id und Link. action=append: Markdown ans Ende eines Google Docs anhängen (fileId, content). action=replace: einzelne Textstellen ändern, auch in Tabellen (fileId, replacements); alles andere samt Formatierung, Bildern und Kommentaren bleibt. Für jede Änderung an einem bestehenden Doc nehmen, vorher read; passt eine Stelle nicht, wird nichts geändert. action=overwrite: nur für eine komplette Neufassung (fileId, content); Farben, Schriften und Bilder gehen verloren, der vorige Stand bleibt im Versionsverlauf von Google. War das Lesen gekürzt (truncated), nie overwrite, sondern append oder replace – sonst geht der Rest verloren. Nur in Ablagen mit Recht Lesen und Schreiben, ohne Freigaben an andere.' + SHARED,
+   'params': [param('action', 'read, create, append, replace oder overwrite', True), param('ablage', 'create: Name der Ablage; leer, wenn nur eine beschreibbar ist'), param('fileId', 'read/append/replace/overwrite: id oder Link des Google Docs'),
+              param('title', 'create: Titel des Dokuments'), param('content', 'create/append/overwrite: Inhalt als Markdown (Überschriften, Listen, Tabellen, Links)'),
+              param('replacements', 'replace: JSON-Array [{"old":"900 €","new":"1.000 €","count":1}]; old genau wie im Doc, reiner Text ohne Markdown-Zeichen, aus einem Absatz oder einer Tabellenzelle; count = Zahl der Stellen, an denen old vorkommt (Standard 1)')],
+   'display': {'version': 1, 'action': 'ein Google Doc schreiben', 'fields': [{'label': 'Aktion', 'path': 'action'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Dokument', 'path': 'fileId'}, {'label': 'Titel', 'path': 'title'}, {'label': 'Inhalt', 'path': 'content'}, {'label': 'Änderungen', 'path': 'replacements'}]}},
   {'name': 'Google_Drive_Sheet', 'workflow': 'Sheet', 'effect': {'field': 'action', 'map': {'read_rows': 'read', 'tabs': 'read', 'append_rows': 'internal', 'create': 'internal'}, 'default': 'read'},
    'description': 'Liest, ergänzt und erstellt Google Sheets in den Google-Drive-Ablagen.\n\naction=tabs: Tabellenblätter eines Sheets auflisten (fileId; Name, Zeilen, Spalten). action=read_rows: Zellen lesen (fileId; range optional, z. B. Tabelle1!A1:F50; ohne range die erste Tabelle ab A1, höchstens 200 Zeilen). action=append_rows: Zeilen unten anhängen (fileId; rows als JSON-Array von Zeilen, z. B. [["2026-12-20","Beleg",12.5]]; range optional für ein bestimmtes Blatt, z. B. Tabelle1). action=create: neues Google Sheet anlegen (title; ablage, leer wenn nur eine beschreibbar ist; rows optional als erste Zeilen, z. B. die Kopfzeile); liefert id und Link. Werte werden als reine Werte übernommen, keine Formeln. Schreiben nur in Ablagen mit Recht Lesen und Schreiben.' + SHARED,
    'params': [param('action', 'tabs, read_rows, append_rows oder create', True), param('fileId', 'id oder Link des Google Sheets (nicht bei create)'), param('range', 'Bereich, z. B. Tabelle1!A1:F50; leer = erste Tabelle'),

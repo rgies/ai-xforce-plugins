@@ -41,12 +41,12 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 4);
-  assert.equal(p.version, "1.6.1");
+  assert.equal(p.version, "1.7.0");
   assert.ok(p.requires.includes("WORKFLOW:Plugin Files"), "Smart Files nur über den Kern");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
   assert.deepEqual(p.tools.map((t) => [t.name, t.workflow]), [["Google_Drive", "Drive"], ["Google_Drive_Doc", "Doc"], ["Google_Drive_Sheet", "Sheet"]]);
-  assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read", rename: "internal", move: "internal", folder_create: "internal", delete: "internal", fetch: "read", save: "internal", read_outside: "external", fetch_outside: "external" }, { read: "read", create: "internal", append: "internal", overwrite: "internal" }, { read_rows: "read", tabs: "read", append_rows: "internal", create: "internal" }]);
+  assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read", rename: "internal", move: "internal", folder_create: "internal", delete: "internal", fetch: "read", save: "internal", read_outside: "external", fetch_outside: "external" }, { read: "read", create: "internal", append: "internal", replace: "internal", overwrite: "internal" }, { read_rows: "read", tabs: "read", append_rows: "internal", create: "internal" }]);
   for (const t of p.tools) {
     const w = wf(t.workflow);
     assert.equal(w.settings.callerIds, "{{WORKFLOW:Autonomy Gate}}");
@@ -417,4 +417,53 @@ test("Docs anhängen: Docs-API am Ende, Struktur aus Markdown, Revision geschüt
   assert.match(run("Drive", "Plan Doc Append", [{ statusCode: 404, body: {} }], { Plan: [app], Evaluate: [ev] })[0].error, /HTTP 404/);
   assert.match(run("Drive", "Plan Doc Append", [get], { Plan: [{ ...app, content: "\n\n---\n" }], Evaluate: [ev] })[0].error, /leer/);
   assert.ok(p.access.internet.includes("docs.googleapis.com"));
+});
+
+test("Docs ändern: nur die genannten Stellen, erst zählen, alles oder nichts, Revision geschützt", () => {
+  const doc = (action = "replace", extra = {}) => plan({ tool: "Google_Drive_Doc", action, fileId: FILE, ...extra });
+  const rep = (list) => doc("replace", { replacements: typeof list === "string" ? list : JSON.stringify(list) });
+  const file = [f("Angebot", DOC, ["FOLDER_BELEGE_0000000001"], { id: FILE })];
+  const P = (...runs) => ({ paragraph: { elements: runs.map((r) => (r === null ? { inlineObjectElement: {} } : { textRun: { content: r } })) } });
+  const cell = (t) => ({ content: [P(t + "\n")] });
+  const row = (...c) => ({ tableCells: c.map(cell) });
+  const body = { revisionId: "REV7", tabs: [{ documentTab: { body: { content: [
+    { tableOfContents: { content: [P("Preis\n")] } }, P("kostet insgesamt ", "5.1", "00 €", ".\n"), P("gilt bis zum 31. Januar 2027.\n"), P("Bild", null, "text\n"), P("Preis\n"),
+    { table: { tableRows: [row("Vorbereitung", "900 €"), row("Tage à 1.700 €", "3.400 €"), row("Gesamtpreis", "5.100\u00a0€")] } }] }, footers: { a: { content: [P("Stand 2026\n")] } } },
+    childTabs: [{ documentTab: { body: { content: [P("Anhang\n")] } } }] }] };
+  const ev = walk(rep([{ old: "900 €", new: "1.000 €" }]), file);
+  assert.equal(ev.route, "docreplace");
+  assert.match(ev.url, new RegExp("documents/" + FILE + "\\?includeTabsContent=true&fields=revisionId%2Ctabs$"));
+  const go = (list, res = { statusCode: 200, body }) => { const pl = rep(list); assert.equal(pl.route, "list", pl.error); return run("Doc", "Plan Doc Replace", [res], { Plan: [pl], Evaluate: [ev] })[0]; };
+  const ok = go([{ old: "900 €", new: "1.000 €" }, { old: "5.100 €", new: "5.200 €", count: 2 }]);
+  assert.equal(ok.route, "ok", ok.error);
+  assert.match(ok.url, new RegExp("documents/" + FILE + ":batchUpdate$"));
+  assert.deepEqual(ok.body.writeControl, { requiredRevisionId: "REV7" });
+  assert.equal(ok.expected, 3);
+  assert.deepEqual(ok.body.requests.map((x) => [x.replaceAllText.containsText.text, x.replaceAllText.replaceText, x.replaceAllText.containsText.matchCase]),
+    [["900 €", "1.000 €", true], ["5.100 €", "5.200 €", true], ["5.100\u00a0€", "5.200 €", true]], "über Textabschnitte hinweg, geschütztes Leerzeichen gefunden");
+  assert.equal(go([{ old: "31\\. Januar", new: "28. Februar" }]).body.requests[0].replaceAllText.containsText.text, "31. Januar", "Maskierung aus read aufgelöst");
+  assert.equal(go([{ old: "Preis", new: "Kosten" }]).route, "ok", "Inhaltsverzeichnis zählt nicht");
+  assert.equal(go([{ old: "Anhang", new: "Anlage" }, { old: "Stand 2026", new: "Stand 2027" }]).route, "ok", "weitere Tabs und Fußzeilen");
+  assert.equal(go([{ old: "$&(", new: "x" }]).ok, false, "Sonderzeichen sind Text");
+  // Alles oder nichts.
+  const no = go([{ old: "900 €", new: "1.000 €" }, { old: "5.100 €", new: "5.200 €" }]);
+  assert.equal(no.route, "failed"); assert.match(no.error, /^Nichts geändert\. Änderung 2: „5\.100 €“ kommt 2-mal vor, erwartet 1/);
+  assert.match(go([{ old: "gibt es nicht", new: "x" }]).error, /steht nicht im Dokument/);
+  assert.match(go([{ old: "Bildtext", new: "x" }]).error, /steht nicht/, "nicht über Bilder hinweg");
+  assert.match(go([{ old: "Bild", new: "x" }], { statusCode: 403, body: { error: { message: "Google Docs API has not been used in project 1 before or it is disabled." } } }).error, /Docs API.*aktivieren/);
+  // Eingaben und Rechte.
+  for (const bad of ["", "[]", "kein JSON", [{ old: "", new: "x" }], [{ old: "a" }]]) assert.match(rep(bad).error, /JSON-Array/);
+  assert.match(rep([{ old: "a", new: "b", count: 0 }]).error, /count/);
+  assert.match(rep([{ old: "a\nb", new: "c" }]).error, /aus einem Absatz/);
+  assert.match(rep([{ old: "a", new: "**b**" }]).error, /ohne Markdown-Zeichen/);
+  assert.match(walk(rep([{ old: "a", new: "b" }]), [f("Angebot", DOC, ["FOLDER_MARKETING_00000001"], { id: FILE })]).error, /darf ich nur lesen/);
+  assert.match(walk(rep([{ old: "a", new: "b" }]), [f("Tabelle", SHEET, ["FOLDER_BELEGE_0000000001"], { id: FILE })]).error, /kein Google Doc/);
+  // Ergebnis: Google bestätigt die Zahl der geänderten Stellen.
+  const res = (r) => run("Doc", "Format Write", [r], { Plan: [rep([{ old: "a", new: "b" }])], Evaluate: [ev], "Plan Doc Replace": [ok] })[0];
+  assert.deepEqual([res({ statusCode: 200, body: { replies: [1, 1, 1].map((n) => ({ replaceAllText: { occurrencesChanged: n } })) } })].map((x) => [x.ok, x.changed, x.id]), [[true, 3, FILE]]);
+  assert.match(res({ statusCode: 200, body: { replies: [{ replaceAllText: {} }] } }).error, /0 von 3 Stellen/);
+  assert.match(res({ statusCode: 400, body: { error: { message: "The required revision ID does not match." } } }).error, /gerade von jemand anderem geändert.*ändern/);
+  const w = wf("Doc");
+  assert.deepEqual(w.connections["Plan Doc Replace"].main[0][0].node, "Doc Append OK?");
+  assert.equal(w.connections["Route File"].main.length, w.nodes.find((n) => n.name === "Route File").parameters.rules.values.length, "jede Route verbunden");
 });
