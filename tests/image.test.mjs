@@ -54,8 +54,16 @@ test("Promptbau: Bausteine in fester Reihenfolge, leere entfallen, Format und Br
 });
 
 test("Werkzeug: Stilvorlage, Ausgangsbild, Modellwahl, verständliche Fehler", () => {
-  const a = plan({ prompt: "Ein Team.", style: "", headline: "" });
-  assert.deepEqual([a.route, a.style, a.model, a.format], ["none", "frei", "system", "16:9"], "ohne Angabe die erste (alphabetisch)");
+  const none = plan({ prompt: "Ein Team.", style: "", headline: "" });
+  assert.equal(none.route, "error", "ohne Stilvorlage kein Bild, sondern die Auswahl");
+  assert.match(none.error, /style fehlt[\s\S]*keine Kosten/);
+  assert.deepEqual(none.styles[1], { name: "portrait", format: "4:5", branding: "yes", fixedImage: true, style: "Porträt." });
+  assert.deepEqual(run("Generate", "Result", [{ json: none }], { Plan: [none] })[0].json, { ok: false, error: none.error, styles: none.styles }, "Auswahl erreicht den Agenten");
+  assert.equal(plan({ prompt: "Ein Team." }, [settings], [styles[0]]).style, "social", "einzige Stilvorlage gilt ohne Angabe");
+  const a = plan({ prompt: "Ein Team.", style: "frei" });
+  assert.deepEqual([a.route, a.style, a.model, a.format], ["none", "frei", "system", "16:9"]);
+  assert.match(plan({ prompt: "Fünf Personen. Titel oben: „Die Marketing-Crew von morgen“", style: "social", headline: "Die Marketing Crew von morgen" }).error, /doppelt ins Bild/);
+  assert.equal(plan({ prompt: "Ein Team plant die Zukunft.", style: "social", headline: "Zukunft" }).route, "none", "kurze Headline darf im Motiv vorkommen");
   const b = plan({ prompt: "Ein Team.", style: "Portrait" });
   assert.deepEqual([b.route, b.model, b.url], ["fixed", "gemini-nano-banana-2.1", "https://bilder.beispiel.de/person.jpg"]);
   const c = plan({ prompt: "Ein Team.", style: "portrait", image: "asset:0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0" });
@@ -63,9 +71,10 @@ test("Werkzeug: Stilvorlage, Ausgangsbild, Modellwahl, verständliche Fehler", (
   assert.ok(!c.prompt.includes("photo_preservation"));
   assert.equal(plan({ prompt: "x", style: "frei", format: "1:1", branding: true }).format, "1:1");
   assert.match(plan({ prompt: " " }).error, /prompt fehlt/);
-  assert.match(plan({ prompt: "x", style: "gibtsnicht" }).error, /Verfügbar: frei, portrait, social/);
+  const unknown = plan({ prompt: "x", style: "gibtsnicht" });
+  assert.match(unknown.error, /unbekannt/); assert.deepEqual(unknown.styles.map((t) => t.name), ["frei", "portrait", "social"]);
   assert.match(plan({ prompt: "x", style: "frei", format: "7:3" }).error, /format ungültig/);
-  assert.match(plan({ prompt: "x", image: "https://x.de/a.png" }).error, /asset:UUID/);
+  assert.match(plan({ prompt: "x", style: "frei", image: "https://x.de/a.png" }).error, /asset:UUID/);
   assert.match(plan({ prompt: "x", style: "intern" }, [settings], [{ ...styles[1], name: "intern", image: "https://intranet/a.png" }]).error, /keine gültige https-Adresse/);
   assert.match(plan({ prompt: "x" }, [settings], []).error, /keine Stilvorlage/);
   const d = plan({ prompt: "x", style: "blog" }, [], []);

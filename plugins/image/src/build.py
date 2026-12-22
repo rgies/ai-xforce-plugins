@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.0.1'
+VERSION = '1.0.2'
 SHARED = open(os.path.join(HERE, 'shared.js'), encoding='utf-8').read()
 PORTAL = {'httpHeaderAuth': {'id': '{{CREDENTIAL:Portal Header Auth}}', 'name': 'AI-XForce Portal Auth account'}}
 MAX_STYLES = 30
@@ -43,12 +43,17 @@ if (!prompt.trim()) return out('prompt fehlt: das Motiv beschreiben.');
 if (prompt.length > 4000) return out('prompt ist zu lang (höchstens 4000 Zeichen).');
 if (!styles.length) return out('Es ist keine Stilvorlage eingerichtet (Plugin-Seite Bildgenerator).');
 const wanted = typeof i.style === 'string' ? i.style.trim().toLowerCase() : '';
-const v = wanted ? styles.find(t => t.name === wanted) : styles[0];
-if (!v) return out('Stilvorlage „' + wanted.slice(0, 40) + '“ unbekannt. Verfügbar: ' + styles.map(t => t.name).join(', ') + '.');
+// Keine stille Vorgabe: ohne (gültige) Stilvorlage bekommt der Agent die Auswahl, ohne dass ein Bild entsteht.
+const v = wanted ? styles.find(t => t.name === wanted) : styles.length === 1 ? styles[0] : null;
+if (!v) return [{ json: { route: 'error', error: (wanted ? 'Stilvorlage „' + wanted.slice(0, 40) + '“ unbekannt. ' : 'style fehlt. ') + 'Es wurde kein Bild generiert (keine Kosten). Die zum Verwendungszweck passende Stilvorlage aus styles wählen und erneut aufrufen.',
+  styles: styles.map(t => ({ name: t.name, format: t.format, branding: t.branding, fixedImage: !!t.image, style: t.style.replace(/^Vollflächiges Bild \{Format\}\.[^\n]*\n*/, '').replace(/\s+/g, ' ').slice(0, 160) })) } }];
 const fmt = typeof i.format === 'string' ? i.format.trim() : '';
 if (v.format === 'agent' && fmt && !FORMATS.includes(fmt)) return out('format ungültig. Erlaubt: ' + FORMATS.join(', ') + '.');
 const headline = typeof i.headline === 'string' ? i.headline.trim() : '';
 if (headline.length > 120) return out('headline ist zu lang (höchstens 120 Zeichen).');
+// Steht der Titel auch im Motiv, rendert das Bildmodell ihn doppelt (ab drei Wörtern geprüft, kürzere kommen im Motiv auch zufällig vor).
+const flat = t => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+if (flat(headline).split(' ').length >= 3 && (' ' + flat(prompt) + ' ').includes(' ' + flat(headline) + ' ')) return out('Die headline steht auch im prompt und käme doppelt ins Bild. Es wurde kein Bild generiert (keine Kosten). prompt ohne den Titel formulieren und erneut aufrufen.');
 const image = typeof i.image === 'string' ? i.image.trim().replace(/^asset:/i, '').toLowerCase() : '';
 if (image && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(image)) return out('image muss eine Smart-File-Referenz asset:UUID aus diesem Auftrag sein.');
 const fixed = !image && v.image ? imageUrl(v.image) : null;
@@ -87,14 +92,14 @@ return [{ json: { operation: 'store', mcpContextHeader: p.mcpContextHeader, mode
 result_tool = r"""
 // Antwort an den Agenten: Smart-File-Referenz oder verständlicher Fehler (nie der Prompt).
 const j = $input.first().json, p = $('Plan').isExecuted ? $('Plan').first().json : {};
-if (j.route === 'error') return [{ json: { ok: false, error: j.error } }];
+if (j.route === 'error') return [{ json: { ok: false, error: j.error, ...(Array.isArray(j.styles) ? { styles: j.styles } : {}) } }];
 if (j.error || !j.reference) {
   const cause = String(j.error?.message ?? j.error ?? 'ohne Angabe').slice(0, 300);
   return [{ json: { ok: false, error: 'Das Bild ließ sich nicht als Smart File ablegen' + (/keine Smart Files/.test(cause) ? ' (in diesem Lauf gibt es keine Smart Files, z. B. bei zeitgesteuerten Aufträgen).' : ' (' + cause + ').') } }];
 }
 const m = $('Prepare Store').first().json;
 return [{ json: { ok: true, image: { reference: j.reference, fileName: j.fileName, mimeType: j.mimeType, sizeBytes: j.sizeBytes, expiresAt: j.expiresAt }, style: p.style, format: p.format, model: m.model,
-  message: 'Bild als Smart File erstellt (7 Tage). Referenz exakt weitergeben (im Chat wird das Bild angezeigt).' } }];
+  message: 'Bild als Smart File erstellt (7 Tage). Referenz exakt weitergeben (im Chat wird das Bild angezeigt) und in der Antwort die Stilvorlage „' + p.style + '“ nennen.' } }];
 """
 tn, tc = [], {}
 tn.append({'name': 'Start', 'type': 'n8n-nodes-base.executeWorkflowTrigger', 'typeVersion': 1.1, 'position': [0, 0],
@@ -107,7 +112,8 @@ tn.append(code('Fetch Request', fetch_asset, [1100, -200]))
 tn.append(core('Fetch Asset', '{{WORKFLOW:Plugin Files}}', [1320, -200]))
 tn.append({'name': 'Fetch Image', 'type': 'n8n-nodes-base.httpRequest', 'typeVersion': 4.4, 'position': [1320, 0], 'onError': 'continueRegularOutput',
     # Festes Ausgangsbild: nur die geprüfte HTTPS-Adresse, keine Weiterleitungen (sonst könnte sie auf interne Dienste umlenken).
-    'parameters': {'method': 'GET', 'url': '={{ $json.url }}', 'options': {'timeout': 30000, 'redirect': {'redirect': {'followRedirects': False}},
+    # Browser-Kennung: manche Webserver weisen Abrufe ohne sie ab.
+    'parameters': {'method': 'GET', 'url': '={{ $json.url }}', 'sendHeaders': True, 'headerParameters': {'parameters': [{'name': 'User-Agent', 'value': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'}]}, 'options': {'timeout': 30000, 'redirect': {'redirect': {'followRedirects': False}},
                    'response': {'response': {'fullResponse': True, 'neverError': True, 'responseFormat': 'file', 'outputPropertyName': 'data'}}}}})
 tn.append(code('Prepare Model Call', prepare_model, [1540, 0]))
 tn.append(iff('Model Call?', "={{ $json.route !== 'error' }}", [1760, 0]))
@@ -123,8 +129,9 @@ link(tc, 'Model Call?', 'Call Model Image', 'Result')
 link(tc, 'Prepare Model Call', 'Model Call?')
 link(tc, 'Prepare Store', 'Store?')
 link(tc, 'Store?', 'Store Image', 'Result')
-tn.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -560], 'parameters': {'width': 900, 'height': 400, 'content':
+tn.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -640], 'parameters': {'width': 900, 'height': 480, 'content':
   "## 🖼️ Image Generate\n**Funktion:** Ziel des Werkzeugs `Image_Generate` (Plugin image, Bildgenerator), Aufruf nur über das Autonomy Gate, Wirkung intern.\n\n"
+  "**Stilvorlage:** ohne oder mit unbekanntem `style` kommt die Auswahl zurück, ohne Bild und ohne Kosten (bei nur einer Stilvorlage gilt diese). Steht die Headline auch im Motiv, wird abgelehnt, sonst käme sie doppelt ins Bild.\n\n"
   "**Prompt:** Motiv des Agenten, Stil der Stilvorlage (mit Formatzeile, `{Format}` = Seitenverhältnis), bei Headline oder Branding die Zeilen zum sichtbaren Bildtext mit den Schriften aus der CI, die Textregeln; bei festem Ausgangsbild der Stilvorlage deren Anweisung im Block `<photo_preservation>`. Leere Bausteine entfallen.\n\n"
   "**Bild:** über den Kern-Workflow *Model Image* (Bildmodelle der im System Setup eingerichteten Anbieter, kein eigener Zugang); mit Ausgangsbild das Modell „Mit Ausgangsbild“. Ausgangsbild: Smart File des Auftrags (über *Plugin Files*) oder festes Bild der Stilvorlage (nur HTTPS, keine Weiterleitungen).\n\n"
   "**Ergebnis:** Smart File über *Plugin Files*; ohne Smart Files im Lauf (z. B. zeitgesteuert) wird abgelehnt. Läufe werden nicht gespeichert (Prompts, Bilder)."}})
@@ -221,7 +228,7 @@ const sections = [
              { name: 'rules', label: 'Textregeln', type: 'textarea', default: s.rules }],
     submit: { label: 'Speichern', action: 'ci-save' } },
   { type: 'rows', id: 'styles', title: 'Stilvorlagen',
-    text: 'Der Agent wählt eine Stilvorlage (ohne Angabe die erste) und gibt das Motiv mit, optional Headline und ein Ausgangsbild aus dem Auftrag. „Agent“: Format bzw. Branding gibt der Agent beim Aufruf an. Ein Ausgangsbild des Agenten ersetzt das feste.',
+    text: 'Der Agent wählt die Stilvorlage nach Name und Stil passend zum Verwendungszweck (ohne Angabe bekommt er die Auswahl, ohne Kosten) und gibt das Motiv mit, optional Headline und ein Ausgangsbild aus dem Auftrag. „Agent“: Format bzw. Branding gibt der Agent beim Aufruf an. Ein Ausgangsbild des Agenten ersetzt das feste.',
     columns: [{ key: 'name', label: 'Name' }, { key: 'format', label: 'Format' }, { key: 'branding', label: 'Branding' }, { key: 'image', label: 'Ausgangsbild' }, { key: 'style', label: 'Stil (ohne Formatzeile)' }],
     rows: styles.filter(t => t.id !== undefined).map(t => ({ id: String(t.id), cells: { name: t.name, format: t.format === 'agent' ? 'Agent' : t.format, branding: BR[t.branding], image: t.image ? host(t.image) + ' · fest' : '–',
       style: t.style.replace(/^Vollflächiges Bild \{Format\}\.[^\n]*\n*/, '').replace(/\s+/g, ' ').slice(0, 140) } })),
@@ -290,11 +297,12 @@ api_wf = {'name': '🖼️ Image Generate - Seite', 'description': 'Seite des Pl
 def param(name, desc, t='string', default=''): return {'name': name, 'type': t, 'description': desc, 'default': default}
 tool = {'name': 'Image_Generate', 'workflow': 'Generate', 'effect': 'internal',
   'description': 'Generiert ein Bild nach Stilvorlage und CI, auf Wunsch mit Ausgangsbild – zusätzliche LLM Kosten.\n\n'
-    'prompt = Motiv in einem bis drei Sätzen (was zu sehen ist), ohne Stil-, Format- oder Schriftangaben: die kommen aus der Stilvorlage und der CI. style = Name einer Stilvorlage; ein unbekannter Name liefert die verfügbaren, leer = die erste. '
-    'headline nur, wenn Text im Bild stehen soll (kurz). image = Smart File asset:UUID aus diesem Auftrag als Ausgangsbild (z. B. ein Foto aus dem Chat), sonst leer. format und branding nur, wenn die Stilvorlage sie dem Agenten überlässt. '
-    'Ergebnis ist ein Smart File (Referenz asset:UUID); die Referenz exakt weitergeben. Jeder Aufruf kostet; nicht für Varianten auf Vorrat aufrufen.',
-  'params': [param('prompt', 'Motiv: was auf dem Bild zu sehen ist, ohne Stilangaben'), param('style', 'Name der Stilvorlage; leer = die erste'),
-             param('headline', 'Kurzer Text im Bild (Headline); leer = kein Text'), param('image', 'Ausgangsbild als Smart File asset:UUID aus diesem Auftrag; leer = keins'),
+    'style = Name der Stilvorlage passend zum Verwendungszweck (z. B. LinkedIn-Post, Blogartikel). Namen nicht raten: Sind sie nicht bekannt, zuerst mit leerem style aufrufen; das liefert die Auswahl ohne Bild und ohne Kosten. '
+    'prompt = nur die visuelle Bildidee (Motiv, Szene, Komposition, Metapher) in einem bis drei Sätzen; keine Titel, Hooks, Headlines, Textflächen, Stil-, Format-, Schrift- oder Branding-Angaben. '
+    'headline = exakter sichtbarer Bildtitel, nur hier und nie im prompt; leer, wenn kein Text ins Bild soll. image = Smart File asset:UUID aus diesem Auftrag als Ausgangsbild (z. B. ein Foto aus dem Chat), sonst leer. format und branding nur, wenn die Stilvorlage sie dem Agenten überlässt. '
+    'Ergebnis ist ein Smart File (Referenz asset:UUID); die Referenz exakt weitergeben und die verwendete Stilvorlage nennen. Jeder Aufruf kostet; nicht für Varianten auf Vorrat aufrufen.',
+  'params': [param('prompt', 'Nur die visuelle Bildidee: Motiv, Szene, Komposition, Metapher. Keine Titel, Hooks, Headlines, Textflächen, Schrift-, Stil- oder Branding-Angaben'), param('style', 'Name der Stilvorlage passend zum Verwendungszweck; leer = Auswahl abrufen (kein Bild, keine Kosten)'),
+             param('headline', 'Exakter sichtbarer Bildtitel, höchstens 120 Zeichen, ohne Untertitel; nicht im prompt wiederholen; leer = kein Text'), param('image', 'Ausgangsbild als Smart File asset:UUID aus diesem Auftrag; leer = keins'),
              param('format', 'Seitenverhältnis, z. B. 16:9; nur wenn die Stilvorlage es dem Agenten überlässt'), param('branding', 'Branding ins Bild; nur wenn die Stilvorlage es dem Agenten überlässt', 'boolean', False)]}
 
 bundle = {'format': 1, 'id': 'image', 'name': 'Bildgenerator', 'version': VERSION, 'pluginApi': 5,
