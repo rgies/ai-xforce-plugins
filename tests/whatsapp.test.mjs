@@ -185,6 +185,9 @@ test("Seite: Beschreibung vor und nach der Einrichtung, ohne Geheimnisse", () =>
   assert.ok(!full.sections.some((s) => s.id === "register"), "ohne offene Nummer kein Registrieren");
   const open = show({ "Read Settings": [settings], "List Numbers": [{ statusCode: 200, body: { data: [{ id: PN, display_phone_number: "+49 170 1", status: "PENDING" }] } }] });
   assert.equal(open.status.label, "Nummer registrieren"); assert.equal(open.sections.find((s) => s.id === "register").fields[0].default, PN);
+  const waba = (n, r = []) => show({ "Read Settings": [settings], "Read Numbers": r, "List Numbers": [{ statusCode: 200, body: { data: [{ id: PN, display_phone_number: "+1 555-675-5051", status: "PENDING", ...n }] } }] });
+  const testNumber = waba({ verified_name: "Test Number" }); assert.equal(testNumber.status.label, "Wartet auf erste Nachricht"); assert.ok(!testNumber.sections.some((s) => s.id === "register"), "Metas Testnummer braucht keine Registrierung"); assert.equal(testNumber.sections.find((s) => s.id === "numbers").rows[0].status, "Noch keine Nachricht");
+  assert.ok(!waba({ verified_name: "Firma" }, [{ id: 1, phoneNumberId: PN, lastResult: "answered", lastMessageAt: "2026-12-22T10:00:00.000Z" }]).sections.some((s) => s.id === "register"));
   const reg = page({ action: "number-register", values: { phoneNumberId: PN, pin: "123456" } })[0]; assert.deepEqual([reg.url, reg.body], [`https://graph.facebook.com/v25.0/${PN}/register`, { messaging_product: "whatsapp", pin: "123456" }]);
   assert.equal(page({ action: "number-register", values: { phoneNumberId: PN, pin: "12345" } })[0].status, 400);
   const broken = show({ "Read Settings": [settings], "List Numbers": [{ statusCode: 401, body: { error: { code: 190, message: "geheim" } } }] }); assert.equal(broken.status.label, "Verbindung prüfen"); assert.ok(!JSON.stringify(broken).includes("geheim"));

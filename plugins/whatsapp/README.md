@@ -16,17 +16,17 @@ Mitarbeiter schreiben einem KI-Mitarbeiter per WhatsApp, die Antwort kommt autom
 ## Schritt 1 · Meta-App anlegen
 1. [Meta-Apps](https://developers.facebook.com/apps/) → *App erstellen* → Anwendungsfall *Über WhatsApp mit Kunden verbinden*. Der App-Name darf nicht „WhatsApp“ enthalten.
 2. In der App: *App-Einstellungen → Allgemeines* → **App-Geheimcode** anzeigen und kopieren.
-3. *WhatsApp → API-Einrichtung* (je nach Oberfläche „Ausprobieren“): **ID des WhatsApp-Business-Kontos** kopieren. Mit der Testnummer hier auch die eigenen Handynummern als Empfänger eintragen.
-4. **Zugangstoken:** in den Unternehmenseinstellungen einen Systembenutzer anlegen, ihm die App und das WhatsApp-Konto zuweisen und ein Token ohne Ablauf mit `whatsapp_business_messaging` und `whatsapp_business_management` erzeugen. Das Token der Seite *API-Einrichtung* läuft nach kurzer Zeit ab und taugt nur für einen ersten Versuch.
+3. *Anwendungsfälle → Auf WhatsApp verbinden → Anpassen → Schritt 1: Ausprobieren*: **ID des WhatsApp-Business-Kontos** kopieren. Meta nennt sie inzwischen auch „ID des Messaging-Kontos“. Mit der Testnummer hier auch die eigenen Handynummern als Empfänger eintragen.
+4. **Zugangstoken:** in den Unternehmenseinstellungen einen Systemnutzer anlegen, ihm die App und das WhatsApp-Konto zuweisen und ein Token ohne Ablauf mit `whatsapp_business_messaging` und `whatsapp_business_management` erzeugen. Das Token der Seite *Ausprobieren* läuft nach kurzer Zeit ab und taugt nur für einen ersten Versuch.
 5. **Eigene Nummer** (mit der Testnummer überspringen): im [WhatsApp Manager](https://business.facebook.com/wa/manage/phone-numbers/) hinzufügen und per SMS oder Anruf bestätigen. Freigeschaltet wird sie danach auf der Plugin-Seite, siehe Schritt 2.
 
 ## Schritt 2 · Plugin installieren und verbinden
 *Einstellungen → Plugins → Verfügbar → WhatsApp → Installieren*, Zugriffe bestätigen, dann *Installiert → Setup*. Konto-ID, Zugangstoken und App-Geheimcode eintragen, **Verbinden**. Das Plugin speichert beide Geheimnisse in eigenen n8n-Zugängen, verbindet das Konto mit der App und zeigt die Nummern an.
 
-Steht eine Nummer auf „Nicht registriert“, erscheint das Formular **Nummer bei Meta registrieren**: sechsstellige PIN eintragen und registrieren. Hat die Nummer schon eine PIN, genau diese verwenden, sonst eine neue wählen und sicher notieren. Meta erlaubt zehn Versuche in 72 Stunden.
+Metas Testnummer braucht keine Registrierung. Steht eine eigene Nummer auf „Nicht registriert“, erscheint das Formular **Nummer bei Meta registrieren**: sechsstellige PIN eintragen und registrieren. Hat die Nummer schon eine PIN, genau diese verwenden, sonst eine neue wählen und sicher notieren. Meta erlaubt zehn Versuche in 72 Stunden.
 
 ## Schritt 3 · Webhook bei Meta eintragen
-In der Meta-App *WhatsApp → Produktionseinrichtung → Webhooks*: **Callback-URL** und **Verifizierungstoken** von der Plugin-Seite einfügen, *Bestätigen und speichern*, danach das Feld **messages** abonnieren.
+In der Meta-App *Anwendungsfälle → Auf WhatsApp verbinden → Anpassen → Schritt 2: Produktionseinrichtung*: **Callback-URL** und **Verifizierungstoken** von der Plugin-Seite einfügen, *Bestätigen und speichern*, danach das Feld **messages** abonnieren.
 
 - Eine Meta-App hat genau eine Webhook-Adresse. Läuft die App schon mit einem anderen System, ersetzt dieser Schritt dessen Eintrag.
 - Echte Nachrichten stellt Meta erst zu, wenn die App **veröffentlicht** ist: im Meta-Dashboard links *Veröffentlichen*. Meta verlangt dafür die Adresse einer Datenschutzerklärung unter *App-Einstellungen → Allgemeines*. Vorher kommen nur Testereignisse aus dem Meta-Dashboard an.
@@ -47,7 +47,7 @@ Je Absender führt der KI-Mitarbeiter einen fortlaufenden Dialog. Bilder und PDF
 ## Werkzeug Whatsapp Send
 Für Benachrichtigungen von sich aus, zum Beispiel „Der Bericht ist fertig“. Für normale Antworten ist es nicht nötig.
 
-1. Auf der Plugin-Seite unter *Benachrichtigungen* Personen eintragen: KI-Mitarbeiter, Absendernummer, Name, WhatsApp-Nummer (höchstens zehn je KI-Mitarbeiter).
+1. Auf der Plugin-Seite unter *Optional · Benachrichtigungen von sich aus* Personen eintragen: KI-Mitarbeiter, Absendernummer, Name, WhatsApp-Nummer (höchstens zehn je KI-Mitarbeiter).
 2. In der Personalakte unter *Fähigkeiten* **Whatsapp Send** freigeben. Die Wirkung ist *intern*: Auf den Autonomiestufen 2 und 3 braucht jede Nachricht eine Freigabe, auf Stufe 1 ist sie gesperrt. Wird spät freigegeben, kann das 24-Stunden-Fenster schon zu sein.
 
 Der KI-Mitarbeiter kennt nur die Namen, nicht die Nummern. **WhatsApp erlaubt freie Nachrichten nur binnen 24 Stunden, nachdem die Person dieser Nummer zuletzt geschrieben hat.** Danach lehnt das Werkzeug mit einer klaren Meldung ab. Kostenpflichtige Vorlagen von Meta nutzt das Plugin bewusst nicht. Das Fenster öffnet sich nur durch Nachrichten, die der Kern angenommen hat; wer nicht in der Whitelist steht, ist also auch nicht erreichbar.
@@ -55,8 +55,8 @@ Der KI-Mitarbeiter kennt nur die Namen, nicht die Nummern. **WhatsApp erlaubt fr
 ## Wenn etwas nicht klappt
 | Anzeige | Ursache | Lösung |
 |---|---|---|
-| „Verbindung prüfen“, „Zugangstoken ungültig oder abgelaufen“ | Token der Seite *API-Einrichtung* oder widerrufen | Dauerhaftes Token eines Systembenutzers eintragen |
-| „dem Zugangstoken fehlen Rechte“ | Rechte oder Zuweisung des Systembenutzers fehlen | Beide Rechte vergeben, App und WhatsApp-Konto zuweisen |
+| „Verbindung prüfen“, „Zugangstoken ungültig oder abgelaufen“ | Token der Seite *Ausprobieren* oder widerrufen | Dauerhaftes Token eines Systemnutzers eintragen |
+| „dem Zugangstoken fehlen Rechte“ | Rechte oder Zuweisung des Systemnutzers fehlen | Beide Rechte vergeben, App und WhatsApp-Konto zuweisen |
 | „Nicht registriert“ | Eigene Nummer noch nicht für die Cloud API freigeschaltet | Formular *Nummer bei Meta registrieren* |
 | „PIN falsch“ | Die Nummer hat schon eine andere PIN | Vorhandene PIN verwenden oder im WhatsApp Manager ändern |
 | Meta: „URL konnte nicht validiert werden“ | Verifizierungstoken falsch oder n8n nicht erreichbar | Beide Werte neu von der Plugin-Seite kopieren |
@@ -65,7 +65,7 @@ Der KI-Mitarbeiter kennt nur die Namen, nicht die Nummern. **WhatsApp erlaubt fr
 | „Keine Rückmeldung, bitte neu schreiben“ | n8n wurde während des Laufs neu gestartet | Nachricht noch einmal schreiben |
 | „Zustellung unklar“ | Meta hat beim Senden nicht rechtzeitig geantwortet | In WhatsApp nachsehen, ob die Antwort da ist |
 | „Absender nicht in der Whitelist“ | Nummer fehlt oder andere Schreibweise | Schritt 4.2, mit Landesvorwahl und ohne Leerzeichen |
-| „Antwort nicht zugestellt (131030)“ | Testnummer: Empfänger bei Meta nicht eingetragen | Nummer unter *API-Einrichtung* hinzufügen |
+| „Antwort nicht zugestellt (131030)“ | Testnummer: Empfänger bei Meta nicht eingetragen | Nummer unter *Ausprobieren* hinzufügen |
 | „Antwort nicht zugestellt (131047)“ | Antwort kam später als 24 Stunden nach der Nachricht | Erneut schreiben |
 
 ## Daten und Betrieb ohne Portal
