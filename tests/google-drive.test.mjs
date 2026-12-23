@@ -41,7 +41,7 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 4);
-  assert.equal(p.version, "1.7.0");
+  assert.equal(p.version, "1.8.0");
   assert.ok(p.requires.includes("WORKFLOW:Plugin Files"), "Smart Files nur über den Kern");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
@@ -107,10 +107,10 @@ test("Lesen und Schreiben: Recht der Ablage, Dateityp passend zum Werkzeug", () 
   const doc = (parents) => [f("Konzept", DOC, parents, { id: FILE })];
   const read = walk(plan({ tool: "Google_Drive", action: "read", fileId: "https://docs.google.com/document/d/" + FILE + "/edit" }), doc(["FOLDER_MARKETING_00000001"]));
   assert.equal(read.route, "export"); assert.match(read.url, new RegExp(FILE + "/export\\?mimeType=text%2Fhtml"));
-  assert.match(walk(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "Neu" }), doc(["FOLDER_MARKETING_00000001"])).error, /„Marketing“ darf ich nur lesen/);
-  assert.equal(walk(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "Neu" }), doc(["Y2026_00000000000000000001"])).route, "docappend", "anhängen über die Docs-API");
-  assert.equal(walk(plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" }), doc(["FOLDER_BELEGE_0000000001"])).route, "write");
-  assert.match(walk(plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" }), doc(["PRIVAT_0000000000000000001"])).error, /in keiner meiner Ablagen/);
+  assert.match(walk(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, fileName: "Konzept", content: "Neu" }), doc(["FOLDER_MARKETING_00000001"])).error, /„Marketing“ darf ich nur lesen/);
+  assert.equal(walk(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, fileName: "Konzept", content: "Neu" }), doc(["Y2026_00000000000000000001"])).route, "docappend", "anhängen über die Docs-API");
+  assert.equal(walk(plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, fileName: "Konzept", content: "Neu" }), doc(["FOLDER_BELEGE_0000000001"])).route, "write");
+  assert.match(walk(plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, fileName: "Konzept", content: "Neu" }), doc(["PRIVAT_0000000000000000001"])).error, /in keiner meiner Ablagen/);
   // Außerhalb der Ablagen: read/fetch verweisen auf read_outside/fetch_outside (Wirkung extern, Freigabe je nach Stufe).
   assert.match(walk(plan({ tool: "Google_Drive", action: "read", fileId: FILE }), doc(["PRIVAT_0000000000000000001"])).error, /außerhalb meiner Ablagen.*sofort Google_Drive mit action=read_outside.*Nicht im Chat um Erlaubnis fragen/);
   assert.match(walk(plan({ tool: "Google_Drive", action: "fetch", fileId: FILE }), doc(["PRIVAT_0000000000000000001"])).error, /action=fetch_outside/);
@@ -122,7 +122,7 @@ test("Lesen und Schreiben: Recht der Ablage, Dateityp passend zum Werkzeug", () 
   assert.equal(cfg.readOutsideAblagen, undefined);
   assert.match(walk(plan({ tool: "Google_Drive_Sheet", action: "read_rows", fileId: FILE }), doc(["FOLDER_BELEGE_0000000001"])).error, /kein Google Sheet/);
   const sheet = [f("Belege 2026", SHEET, ["FOLDER_BELEGE_0000000001"], { id: FILE })];
-  const add = walk(plan({ tool: "Google_Drive_Sheet", action: "append_rows", fileId: FILE, rows: '[["2026-12-20","Beleg",12.5]]' }), sheet);
+  const add = walk(plan({ tool: "Google_Drive_Sheet", action: "append_rows", fileId: FILE, fileName: "Belege 2026", rows: '[["2026-12-20","Beleg",12.5]]' }), sheet);
   assert.equal(add.route, "append"); assert.deepEqual(add.body, { values: [["2026-12-20", "Beleg", 12.5]] });
   assert.match(add.url, /values\/A1:append\?valueInputOption=RAW&insertDataOption=INSERT_ROWS/, "reine Werte, keine Formeln");
   const rows = walk(plan({ tool: "Google_Drive_Sheet", action: "read_rows", fileId: FILE, range: "Tabelle1!A1:C10" }), sheet);
@@ -138,10 +138,10 @@ test("Lesen und Schreiben: Recht der Ablage, Dateityp passend zum Werkzeug", () 
 test("Eingaben: Datei-ID aus Link, Grenzen für Inhalt und Zeilen, Ablage beim Anlegen", () => {
   assert.match(plan({ tool: "Google_Drive", action: "read", fileId: "" }).error, /Datei-ID/);
   assert.equal(plan({ tool: "Google_Drive", action: "read", fileId: "https://drive.google.com/file/d/" + FILE + "/view" }).fileId, FILE);
-  assert.match(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "" }).error, /Inhalt fehlt/);
-  assert.match(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "x".repeat(cfg.maxWriteChars + 1) }).error, /zu lang/);
-  assert.match(plan({ tool: "Google_Drive_Sheet", action: "append_rows", fileId: FILE, rows: "keine Liste" }).error, /JSON-Array/);
-  assert.match(plan({ tool: "Google_Drive_Sheet", action: "append_rows", fileId: FILE, rows: '[[{"a":1}]]' }).error, /JSON-Array/);
+  assert.match(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, fileName: "Konzept", content: "" }).error, /Inhalt fehlt/);
+  assert.match(plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, fileName: "Konzept", content: "x".repeat(cfg.maxWriteChars + 1) }).error, /zu lang/);
+  assert.match(plan({ tool: "Google_Drive_Sheet", action: "append_rows", fileId: FILE, fileName: "Belege 2026", rows: "keine Liste" }).error, /JSON-Array/);
+  assert.match(plan({ tool: "Google_Drive_Sheet", action: "append_rows", fileId: FILE, fileName: "Belege 2026", rows: '[[{"a":1}]]' }).error, /JSON-Array/);
   const create = plan({ tool: "Google_Drive_Doc", action: "create", title: "Monatsbericht", content: "# Hallo" });
   assert.deepEqual([create.route, create.ablage, create.folderId], ["create", "Belege", "FOLDER_BELEGE_0000000001"], "einzige beschreibbare Ablage");
   assert.match(plan({ tool: "Google_Drive_Doc", action: "create", ablage: "Marketing", title: "x", content: "y" }).error, /„Marketing“ darf ich nur lesen/);
@@ -157,9 +157,9 @@ test("Docs schreiben: create und overwrite über HTML, neues Doc in der Ablage",
   const meta = JSON.parse(created.raw.split("\r\n\r\n")[1].split("\r\n")[0]);
   assert.deepEqual([meta.name, meta.mimeType, meta.parents], ["Bericht", DOC, ["FOLDER_BELEGE_0000000001"]]);
   assert.match(meta.description, /AI-XForce \(Katrin\)/);
-  const app = plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "Neu" });
+  const app = plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, fileName: "Konzept", content: "Neu" });
   const ev = { route: "export", file: { id: FILE, name: "Konzept", ablage: "Belege" } };
-  const over = run("Drive", "Build Upload", [{ html: "<p>Neu</p>" }], { Plan: [plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, content: "Neu" })], Evaluate: [ev] })[0];
+  const over = run("Drive", "Build Upload", [{ html: "<p>Neu</p>" }], { Plan: [plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, fileName: "Konzept", content: "Neu" })], Evaluate: [ev] })[0];
   assert.ok(!over.raw.includes("Alt"));
   const ok = run("Drive", "Format Write", [{ statusCode: 200, body: { documentId: FILE, replies: [] } }], { Plan: [app], Evaluate: [{ ...ev, file: { ...ev.file, link: "https://docs.google.com/x" } }] })[0];
   assert.deepEqual([ok.ok, ok.ablage, ok.link], [true, "Belege", "https://docs.google.com/x"]);
@@ -262,25 +262,25 @@ const FOLDER = "application/vnd.google-apps.folder";
 
 test("Dateien verwalten: umbenennen, löschen (Papierkorb), verschieben, Ordner anlegen – nur mit Schreibrecht, Ablage selbst bleibt", () => {
   const doc = (parents) => [f("Konzept", DOC, parents, { id: FILE })];
-  const ren = walk(plan({ tool: "Google_Drive", action: "rename", fileId: FILE, name: "Test Google Doc – Beispieltext mit Tabelle" }), doc(["Y2026_00000000000000000001"]));
+  const ren = walk(plan({ tool: "Google_Drive", action: "rename", fileId: FILE, fileName: "Konzept", name: "Test Google Doc – Beispieltext mit Tabelle" }), doc(["Y2026_00000000000000000001"]));
   assert.deepEqual([ren.route, ren.body], ["modify", { name: "Test Google Doc – Beispieltext mit Tabelle" }]);
   assert.match(ren.url, new RegExp("files/" + FILE + "\\?supportsAllDrives=true"));
-  assert.match(walk(plan({ tool: "Google_Drive", action: "rename", fileId: FILE, name: "x" }), doc(["FOLDER_MARKETING_00000001"])).error, /„Marketing“ darf ich nur lesen/);
-  assert.match(plan({ tool: "Google_Drive", action: "rename", fileId: FILE }).error, /Neuer Name/);
-  const del = walk(plan({ tool: "Google_Drive", action: "delete", fileId: FILE }), doc(["FOLDER_BELEGE_0000000001"]));
+  assert.match(walk(plan({ tool: "Google_Drive", action: "rename", fileId: FILE, fileName: "Konzept", name: "x" }), doc(["FOLDER_MARKETING_00000001"])).error, /„Marketing“ darf ich nur lesen/);
+  assert.match(plan({ tool: "Google_Drive", action: "rename", fileId: FILE, fileName: "Konzept" }).error, /Neuer Name/);
+  const del = walk(plan({ tool: "Google_Drive", action: "delete", fileId: FILE, fileName: "Konzept" }), doc(["FOLDER_BELEGE_0000000001"]));
   assert.deepEqual(del.body, { trashed: true }, "nur Papierkorb");
   assert.ok(!JSON.stringify(p).includes('"DELETE"'), "nie endgültig löschen");
-  const root = walk(plan({ tool: "Google_Drive", action: "delete", fileId: "FOLDER_BELEGE_0000000001" }), [f("Belege", FOLDER, ["ROOT"], { id: "FOLDER_BELEGE_0000000001" })]);
+  const root = walk(plan({ tool: "Google_Drive", action: "delete", fileId: "FOLDER_BELEGE_0000000001", fileName: "Belege" }), [f("Belege", FOLDER, ["ROOT"], { id: "FOLDER_BELEGE_0000000001" })]);
   assert.match(root.error, /Ablage selbst/);
   // Verschieben in eine Ablage (Name) oder in einen Ordner (Link) in einer beschreibbaren Ablage.
   const team = [...links, { id: 4, memberId: 3, name: "Team", folderId: "FOLDER_TEAM_0000000000001", allow: "write" }];
-  const toAblage = plan({ tool: "Google_Drive", action: "move", fileId: FILE, ablage: "Team" }, xforce(), team);
+  const toAblage = plan({ tool: "Google_Drive", action: "move", fileId: FILE, fileName: "Konzept", ablage: "Team" }, xforce(), team);
   const mv = walk(toAblage, doc(["FOLDER_BELEGE_0000000001"]));
   assert.match(mv.url, /addParents=FOLDER_TEAM_0000000000001&removeParents=FOLDER_BELEGE_0000000001/);
   assert.equal(mv.file.ablage, "Team");
-  assert.match(plan({ tool: "Google_Drive", action: "move", fileId: FILE, ablage: "Marketing" }).error, /„Marketing“ darf ich nur lesen/);
-  const two = plan({ tool: "Google_Drive", action: "move", fileId: FILE, folderId: "https://drive.google.com/drive/folders/DEZ_000000000000000000001" });
-  const items = run("Drive", "Plan", [], { Start: [{ action: "move", fileId: FILE, folderId: "DEZ_000000000000000000001", xforce: xforce() }], Configuration: [{ ...cfg, tool: "Google_Drive" }], "Read Links": links });
+  assert.match(plan({ tool: "Google_Drive", action: "move", fileId: FILE, fileName: "Konzept", ablage: "Marketing" }).error, /„Marketing“ darf ich nur lesen/);
+  const two = plan({ tool: "Google_Drive", action: "move", fileId: FILE, fileName: "Konzept", folderId: "https://drive.google.com/drive/folders/DEZ_000000000000000000001", folderName: "Dezember" });
+  const items = run("Drive", "Plan", [], { Start: [{ action: "move", fileId: FILE, fileName: "Konzept", folderId: "DEZ_000000000000000000001", xforce: xforce() }], Configuration: [{ ...cfg, tool: "Google_Drive" }], "Read Links": links });
   assert.equal(items.length, 2, "Datei und Zielordner werden geprüft");
   const deep = walkMany(two, [doc(["FOLDER_BELEGE_0000000001"])[0], { id: "DEZ_000000000000000000001", name: "Dezember", mimeType: FOLDER, parents: ["Y2026_00000000000000000001"] }]);
   assert.match(deep.url, /addParents=DEZ_000000000000000000001/);
@@ -293,11 +293,11 @@ test("Dateien verwalten: umbenennen, löschen (Papierkorb), verschieben, Ordner 
   const fc = plan({ tool: "Google_Drive", action: "folder_create", name: "2027", ablage: "Belege" });
   assert.deepEqual([fc.route, fc.body], ["folder", { name: "2027", mimeType: FOLDER, parents: ["FOLDER_BELEGE_0000000001"] }]);
   assert.match(plan({ tool: "Google_Drive", action: "folder_create", name: "x", ablage: "Marketing" }).error, /nur lesen/);
-  const sub = walk(plan({ tool: "Google_Drive", action: "folder_create", name: "Januar", folderId: "Y2026_00000000000000000001" }), [{ id: "Y2026_00000000000000000001", name: "2026", mimeType: FOLDER, parents: ["FOLDER_BELEGE_0000000001"] }]);
+  const sub = walk(plan({ tool: "Google_Drive", action: "folder_create", name: "Januar", folderId: "Y2026_00000000000000000001", folderName: "2026" }), [{ id: "Y2026_00000000000000000001", name: "2026", mimeType: FOLDER, parents: ["FOLDER_BELEGE_0000000001"] }]);
   assert.deepEqual([sub.route, sub.body.parents], ["folder", ["Y2026_00000000000000000001"]]);
-  const inRoot = walk(plan({ tool: "Google_Drive", action: "folder_create", name: "Januar", folderId: "FOLDER_BELEGE_0000000001" }), [{ id: "FOLDER_BELEGE_0000000001", name: "Belege", mimeType: FOLDER, parents: ["ROOT"] }]);
+  const inRoot = walk(plan({ tool: "Google_Drive", action: "folder_create", name: "Januar", folderId: "FOLDER_BELEGE_0000000001", folderName: "Belege" }), [{ id: "FOLDER_BELEGE_0000000001", name: "Belege", mimeType: FOLDER, parents: ["ROOT"] }]);
   assert.equal(inRoot.route, "folder", "Ablage selbst als Elternordner");
-  const done = run("Drive", "Format Write", [{ statusCode: 200, body: { id: FILE, name: "x" } }], { Plan: [plan({ tool: "Google_Drive", action: "delete", fileId: FILE })], Evaluate: [del] })[0];
+  const done = run("Drive", "Format Write", [{ statusCode: 200, body: { id: FILE, name: "x" } }], { Plan: [plan({ tool: "Google_Drive", action: "delete", fileId: FILE, fileName: "Konzept" })], Evaluate: [del] })[0];
   assert.match(done.message, /Papierkorb.*30 Tage/);
   assert.equal(node("Drive", "Google Modify").parameters.method, "PATCH");
 });
@@ -368,7 +368,7 @@ test("Smart Files: save legt ein Smart File unverändert in einer beschreibbaren
   assert.deepEqual([s1.route, s1.assetId, s1.folder, s1.ablage], ["store", ASSET, "FOLDER_BELEGE_0000000001", "Belege"]);
   assert.match(plan({ tool: "Google_Drive", action: "save", assetId: "asset:" + ASSET, ablage: "Marketing" }).error, /nur lesen/);
   assert.match(plan({ tool: "Google_Drive", action: "save", ablage: "Belege" }).error, /assetId fehlt/);
-  const sub = walk(plan({ tool: "Google_Drive", action: "save", assetId: ASSET, folderId: "Y2026_00000000000000000001" }), [{ id: "Y2026_00000000000000000001", name: "2026", mimeType: FOLDER, parents: ["FOLDER_BELEGE_0000000001"] }]);
+  const sub = walk(plan({ tool: "Google_Drive", action: "save", assetId: ASSET, folderId: "Y2026_00000000000000000001", folderName: "2026" }), [{ id: "Y2026_00000000000000000001", name: "2026", mimeType: FOLDER, parents: ["FOLDER_BELEGE_0000000001"] }]);
   assert.deepEqual([sub.route, sub.folder, sub.ablage], ["store", "Y2026_00000000000000000001", "Belege"]);
   assert.match(walk(plan({ tool: "Google_Drive", action: "save", assetId: ASSET, folderId: "PRIVAT_0000000000000000001" }), [{ id: "PRIVAT_0000000000000000001", name: "Privat", mimeType: FOLDER, parents: ["ROOT"] }]).error, /Ordner liegt in keiner meiner Ablagen/);
   const fetch = run("Drive", "Plan Fetch", [], { Plan: [s1], Start: [{ mcpContextHeader: "v1.x" }] })[0];
@@ -387,7 +387,7 @@ test("Smart Files: save legt ein Smart File unverändert in einer beschreibbaren
 });
 
 test("Docs anhängen: Docs-API am Ende, Struktur aus Markdown, Revision geschützt", () => {
-  const app = plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, content: "## Neu\n\nText mit **fett**, *kursiv*, `code` und [Link](https://ok.example) und [böse](javascript:x) ![Bild](https://evil.example/q)\nzweite Zeile\n\n- eins\n- zwei\n\n1. a\n2. b\n\n> Zitat\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```\nx = 1\n```" });
+  const app = plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, fileName: "Konzept", content: "## Neu\n\nText mit **fett**, *kursiv*, `code` und [Link](https://ok.example) und [böse](javascript:x) ![Bild](https://evil.example/q)\nzweite Zeile\n\n- eins\n- zwei\n\n1. a\n2. b\n\n> Zitat\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```\nx = 1\n```" });
   const ev = walk(app, [f("Konzept", DOC, ["FOLDER_BELEGE_0000000001"], { id: FILE })]);
   assert.equal(ev.route, "docappend");
   assert.match(ev.url, new RegExp("docs\\.googleapis\\.com/v1/documents/" + FILE + "\\?fields="));
@@ -420,7 +420,7 @@ test("Docs anhängen: Docs-API am Ende, Struktur aus Markdown, Revision geschüt
 });
 
 test("Docs ändern: nur die genannten Stellen, erst zählen, alles oder nichts, Revision geschützt", () => {
-  const doc = (action = "replace", extra = {}) => plan({ tool: "Google_Drive_Doc", action, fileId: FILE, ...extra });
+  const doc = (action = "replace", extra = {}) => plan({ tool: "Google_Drive_Doc", action, fileId: FILE, fileName: "Angebot", ...extra });
   const rep = (list) => doc("replace", { replacements: typeof list === "string" ? list : JSON.stringify(list) });
   const file = [f("Angebot", DOC, ["FOLDER_BELEGE_0000000001"], { id: FILE })];
   const P = (...runs) => ({ paragraph: { elements: runs.map((r) => (r === null ? { inlineObjectElement: {} } : { textRun: { content: r } })) } });
@@ -457,7 +457,7 @@ test("Docs ändern: nur die genannten Stellen, erst zählen, alles oder nichts, 
   assert.match(rep([{ old: "a\nb", new: "c" }]).error, /aus einem Absatz/);
   assert.match(rep([{ old: "a", new: "**b**" }]).error, /ohne Markdown-Zeichen/);
   assert.match(walk(rep([{ old: "a", new: "b" }]), [f("Angebot", DOC, ["FOLDER_MARKETING_00000001"], { id: FILE })]).error, /darf ich nur lesen/);
-  assert.match(walk(rep([{ old: "a", new: "b" }]), [f("Tabelle", SHEET, ["FOLDER_BELEGE_0000000001"], { id: FILE })]).error, /kein Google Doc/);
+  assert.match(walk(rep([{ old: "a", new: "b" }]), [f("Angebot", SHEET, ["FOLDER_BELEGE_0000000001"], { id: FILE })]).error, /kein Google Doc/);
   // Ergebnis: Google bestätigt die Zahl der geänderten Stellen.
   const res = (r) => run("Doc", "Format Write", [r], { Plan: [rep([{ old: "a", new: "b" }])], Evaluate: [ev], "Plan Doc Replace": [ok] })[0];
   assert.deepEqual([res({ statusCode: 200, body: { replies: [1, 1, 1].map((n) => ({ replaceAllText: { occurrencesChanged: n } })) } })].map((x) => [x.ok, x.changed, x.id]), [[true, 3, FILE]]);
@@ -466,4 +466,35 @@ test("Docs ändern: nur die genannten Stellen, erst zählen, alles oder nichts, 
   const w = wf("Doc");
   assert.deepEqual(w.connections["Plan Doc Replace"].main[0][0].node, "Doc Append OK?");
   assert.equal(w.connections["Route File"].main.length, w.nodes.find((n) => n.name === "Route File").parameters.rules.values.length, "jede Route verbunden");
+});
+
+test("Freigabekarte: Namen im Klartext, und nur der echte Name bei Google zählt", () => {
+  const doc = (name = "Gate-Test 2") => [{ ...f("x", FOLDER, ["FOLDER_BELEGE_0000000001"], { id: FILE }), name }];
+  const del = (fileName) => walk(plan({ tool: "Google_Drive", action: "delete", fileId: FILE, ...(fileName ? { fileName } : {}) }), doc());
+  assert.deepEqual(del("Gate-Test 2").body, { trashed: true });
+  assert.deepEqual(del(" gate-test  2 ").body, { trashed: true }, "Leerzeichen und Groß-/Kleinschreibung egal");
+  assert.match(del("Alte Entwürfe").error, /„Alte Entwürfe“ passt nicht zur ID: Sie gehört zu „Gate-Test 2“\. Nichts ausgeführt/);
+  assert.match(del().error, /fileName fehlt: Sie gehört zu „Gate-Test 2“/, "ohne Namen keine Änderung");
+  // Außerhalb der Ablagen: Name nur prüfen, wenn er genannt ist (bei einem Link aus einer Nachricht oft unbekannt).
+  const out = (extra) => walk(plan({ tool: "Google_Drive", action: "read_outside", fileId: FILE, ...extra }), [f("Vertrag", DOC, ["PRIVAT_0000000000000000001"], { id: FILE })]);
+  assert.equal(out({}).route, "export");
+  assert.match(out({ fileName: "Einladung" }).error, /passt nicht zur ID/);
+  // Zielordner: eigener Name, bei einer Ablage auch ihr Name in der Zuordnung.
+  const sub = (folderName, folder) => walk(plan({ tool: "Google_Drive", action: "folder_create", name: "Neu", folderId: folder.id, ...(folderName ? { folderName } : {}) }), [folder]);
+  const y = { id: "Y2026_00000000000000000001", name: "2026", mimeType: FOLDER, parents: ["FOLDER_BELEGE_0000000001"] };
+  assert.equal(sub("2026", y).route, "folder");
+  assert.match(sub("2025", y).error, /folderName „2025“ passt nicht/);
+  assert.match(sub("", y).error, /folderName fehlt/);
+  assert.equal(sub("Belege", { id: "FOLDER_BELEGE_0000000001", name: "Belege Firma 2026", mimeType: FOLDER, parents: ["ROOT"] }).route, "folder");
+  const mv = plan({ tool: "Google_Drive", action: "move", fileId: FILE, fileName: "Gate-Test 2", folderId: y.id, folderName: "Privat" });
+  assert.match(walkMany(mv, [doc()[0], y]).error, /folderName „Privat“ passt nicht/);
+  // Karte: Satz je Aktion, Name zuerst, ID am Ende; jede Aktion mit Freigabe hat einen Satz.
+  for (const t of p.tools) {
+    const { action, fields } = t.display;
+    assert.equal(fields[0].path, "fileName", t.name);
+    assert.ok(fields.findIndex((x) => x.path === "fileId") > fields.findIndex((x) => x.path === "ablage"), t.name);
+    assert.deepEqual(Object.keys(action.map).sort(), Object.keys(t.effect.map).filter((a) => t.effect.map[a] !== "read").sort(), t.name);
+    for (const x of fields) assert.ok(t.params.some((q) => q.name === x.path), t.name + " " + x.path);
+  }
+  assert.equal(p.tools[0].display.action.map.delete, "eine Datei oder einen Ordner in den Papierkorb verschieben");
 });
