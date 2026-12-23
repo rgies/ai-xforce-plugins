@@ -3,7 +3,7 @@ import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools'))
 import google_oauth as G
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '1.8.0'
+VERSION = '1.9.0'
 MAX_ABLAGEN = 10  # je KI-Mitarbeiter
 # Eigene Google-Verbindung des Plugins (OAuth, Einrichtung auf der Plugin-Seite); das System Setup bleibt anbieterneutral.
 SCOPE = 'https://www.googleapis.com/auth/drive'
@@ -28,21 +28,21 @@ def switch(name, keys, p):
     return {'name': name, 'type': 'n8n-nodes-base.switch', 'typeVersion': 3.2, 'position': p, 'parameters': {'rules': {'values': [
         {'outputKey': k, 'renameOutput': True, 'conditions': {'options': {'caseSensitive': True, 'leftValue': '', 'typeValidation': 'strict', 'version': 2},
          'conditions': [{'leftValue': '={{ $json.route }}', 'rightValue': k, 'operator': {'type': 'string', 'operation': 'equals'}}], 'combinator': 'and'}} for k in keys]}, 'options': {}}}
-def google(name, p, method='GET', body=None, text=False, file=False):
+def google(name, p, method='GET', body=None, text=False, file=False, timeout=30000):
     # Google-APIs mit der Google-Verbindung des Plugins; URL (und Körper) aus dem Item, Antworten nie als Fehler.
     # Methode und sendBody fest je Knoten: n8n wertet sendBody nicht als Ausdruck aus.
     # Text-Antworten legt n8n mit fullResponse unter outputPropertyName ab (Standard „data“), nicht unter „body“: deshalb fest „body“.
-    opts = {'timeout': 30000, 'response': {'response': {'fullResponse': True, 'neverError': True, **({'responseFormat': 'text', 'outputPropertyName': 'body'} if text else {}), **({'responseFormat': 'file', 'outputPropertyName': 'data'} if file else {})}}}
+    opts = {'timeout': timeout, 'response': {'response': {'fullResponse': True, 'neverError': True, **({'responseFormat': 'text', 'outputPropertyName': 'body'} if text else {}), **({'responseFormat': 'file', 'outputPropertyName': 'data'} if file else {})}}}
     prm = {'method': method, 'url': '={{ $json.url }}', 'authentication': 'predefinedCredentialType', 'nodeCredentialType': 'googleOAuth2Api', 'options': opts}
     if body == 'json': prm.update({'sendBody': True, 'specifyBody': 'json', 'jsonBody': '={{ JSON.stringify($json.body) }}'})
     if body == 'multipart': prm.update({'sendBody': True, 'contentType': 'raw', 'rawContentType': '={{ \'multipart/related; boundary=\' + $json.boundary }}', 'body': '={{ $json.raw }}'})
     if body == 'binary': prm.update({'sendHeaders': True, 'headerParameters': {'parameters': [{'name': 'Content-Type', 'value': '={{ \'multipart/related; boundary=\' + $json.boundary }}'}]},
                                      'sendBody': True, 'contentType': 'binaryData', 'inputDataFieldName': 'data'})
     return {'name': name, 'type': 'n8n-nodes-base.httpRequest', 'typeVersion': 4.4, 'position': p, 'onError': 'continueRegularOutput', 'credentials': GOOGLE, 'parameters': prm}
-def files_call(name, p):
+def files_call(name, p, each=False):
     # Kern-Workflow Plugin Files (Plugin-Vertrag 4): Smart Files des Auftrags; Owner und Scope prüft der Kern am Kontext-Header.
     return {'name': name, 'type': 'n8n-nodes-base.executeWorkflow', 'typeVersion': 1.3, 'position': p, 'onError': 'continueRegularOutput',
-            'parameters': {'source': 'database', 'workflowId': {'__rl': True, 'mode': 'id', 'value': '{{WORKFLOW:Plugin Files}}'}, 'mode': 'once', 'options': {'waitForSubWorkflow': True}}}
+            'parameters': {'source': 'database', 'workflowId': {'__rl': True, 'mode': 'id', 'value': '{{WORKFLOW:Plugin Files}}'}, 'mode': 'each' if each else 'once', 'options': {'waitForSubWorkflow': True}}}
 def n8napi(name, p):
     return {'name': name, 'type': 'n8n-nodes-base.httpRequest', 'typeVersion': 4.4, 'position': p, 'onError': 'continueRegularOutput', 'credentials': N8N,
             'parameters': {'method': '={{ $json.method }}', 'url': '={{ $json.url }}', 'authentication': 'predefinedCredentialType', 'nodeCredentialType': 'n8nApi',
@@ -340,8 +340,12 @@ return [{ json: { route: 'done', ok: true, file, message: 'Den Inhalt dieses Dat
 """
 clean_html = r"""
 // Google-Docs-Export ohne Kopf, Stile und Skripte; Markdown-Umwandlung folgt im nächsten Knoten.
-const r = $input.first().json, e = $('Evaluate').first().json, text = r.body ?? r.data;
+const r = $input.first().json, e = $('Evaluate').first().json;
+let text = r.body ?? r.data;
 if (r.statusCode !== 200 || typeof text !== 'string') return [{ json: { route: 'failed', ok: false, error: 'Das Google Doc „' + e.file.name + '“ ließ sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + ').' } }];
+// Google bettet Bilder als Daten ein (oft mehrere MB): dafür kurze Marker image:1, image:2 … in der Reihenfolge des Dokuments; overwrite löst sie wieder auf.
+let images = 0;
+text = text.replace(/<img\b[^>]*>/gi, m => '<img alt="' + ((m.match(/\salt="([^"]*)"/i) ?? [])[1] ?? '').replace(/[\[\]\s]+/g, ' ').trim() + '" src="image:' + (++images) + '">');
 const body = (text.match(/<body\b[^>]*>([\s\S]*)<\/body>/i) ?? [null, text])[1];
 // Google schreibt fett und kursiv nur als Stil am span: vor dem Entfernen der Stile in <strong>/<em> umsetzen (Leerraum außen, sonst ungültiges Markdown).
 // Überschriften sind von sich aus fett.
@@ -354,7 +358,7 @@ const marked = body.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, '')
     return lead + (bold ? '<strong>' : '') + (italic ? '<em>' : '') + text + (italic ? '</em>' : '') + (bold ? '</strong>' : '') + rest.slice(text.length);
   }).replace(/<\/em><\/strong><strong><em>|<\/strong><strong>|<\/em><em>/g, '');
 const html = marked.replace(/\s(style|class|id)="[^"]*"/gi, '');
-return [{ json: { route: 'ok', html, existing: text } }];
+return [{ json: { route: 'ok', html, images } }];
 """
 format_read = r"""
 // Ergebnis von read/read_rows, gekürzt auf maxReadChars bzw. maxRows.
@@ -375,29 +379,40 @@ if (e.route === 'media') {
   const t = r.body ?? r.data;
   return [{ json: { ok: true, file: e.file, format: 'text', ...cut(typeof t === 'string' ? t : JSON.stringify(t ?? '')) } }];
 }
-const md = String(r.markdown ?? '').replace(/\n{3,}/g, '\n\n').trim();
-return [{ json: { ok: true, file: e.file, format: 'markdown', ...cut(md) } }];
+// Platzhalter wie {{first_name}} ohne Maskierung ausgeben.
+const md = String(r.markdown ?? '').replace(/\{\{[^{}\n]+\}\}/g, m => m.replace(/\\_/g, '_')).replace(/\n{3,}/g, '\n\n').trim();
+const images = $('Clean Export').first().json.images;
+return [{ json: { ok: true, file: e.file, format: 'markdown', ...(images ? { images } : {}), ...cut(md) } }];
 """
-build_upload = r"""
-// Neues Doc (create) oder Inhalt ersetzen (overwrite): Google wandelt HTML beim Hochladen in ein Google Doc um. Anhängen läuft über die Docs-API (Plan Doc Append).
-const p = $('Plan').first().json, h = $input.first().json;
-// Nur einfache Formatierung übernehmen: keine Bilder, Einbettungen, Skripte, Stile oder Ereignis-Attribute.
-// Google ruft Bildadressen beim Umwandeln ab; eine Adresse mit Daten darin wäre ein Abflusskanal ohne Freigabe.
-const KEEP = new Set(['p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'code', 'pre', 'blockquote', 'a', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'sup', 'sub']);
-const clean = x => String(x).replace(/<!--[\s\S]*?-->/g, '')
+# Nur einfache Formatierung übernehmen; gemeinsam für Hochladen (HTML) und Anhängen (Docs-API).
+CLEAN = r"""
+// Nur einfache Formatierung: keine Einbettungen, Skripte, Stile oder Ereignis-Attribute.
+// Bilder nur aus Image Addresses (von Google selbst geliefert): Google ruft Bildadressen beim Umwandeln ab, eine fremde Adresse mit Daten darin wäre ein Abflusskanal ohne Freigabe.
+const images = $('Image Addresses').isExecuted ? $('Image Addresses').first().json.images ?? {} : {};
+const KEEP = new Set(['p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'code', 'pre', 'blockquote', 'a', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'sup', 'sub', 'img']);
+const attr = (attrs, name) => { const h = attrs.match(new RegExp('\\s' + name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')', 'i')); return (h ? h[1] ?? h[2] : '').trim(); };
+const quote = v => String(v).replace(/&(?!amp;|quot;|lt;|gt;|#)/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const clean = (x, img) => String(x).replace(/<!--[\s\S]*?-->/g, '')
   .replace(/<(script|style|iframe|object|embed|noscript|template|svg|math|textarea|select)\b[\s\S]*?<\/\1\s*>/gi, '')
   .replace(/<\/?([A-Za-z][A-Za-z0-9-]*)\b([^>]*)>/g, (m, tag, attrs) => {
     const t = tag.toLowerCase();
     if (!KEEP.has(t)) return '';
+    if (t === 'img') { const src = attr(attrs, 'src').toLowerCase(); return !m.startsWith('</') && Object.hasOwn(images, src) ? img(src, attr(attrs, 'alt')) : ''; }
     if (m.startsWith('</')) return '</' + t + '>';
     if (t !== 'a') return '<' + t + '>';
-    const h = attrs.match(/\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/i), url = (h ? h[1] ?? h[2] : '').trim();
-    return /^(https?:|mailto:)/i.test(url) ? '<a href="' + url.replace(/"/g, '&quot;') + '">' : '<a>';
+    const url = attr(attrs, 'href');
+    return /^(https?:|mailto:)/i.test(url) ? '<a href="' + quote(url) + '">' : '<a>';
   });
-const add = clean(String(h.html ?? '')).trim();
+"""
+build_upload = r"""
+// Neues Doc (create) oder Inhalt ersetzen (overwrite): Google wandelt HTML beim Hochladen in ein Google Doc um. Anhängen läuft über die Docs-API (Plan Doc Append).
+const p = $('Plan').first().json, h = $('Content to HTML').first().json;
+""" + CLEAN + r"""
+const add = clean(h.html ?? '', (src, alt) => { const i = images[src]; return '<img src="' + quote(i.uri) + '" alt="' + quote(alt) + '" style="width:' + i.width + 'px;height:' + i.height + 'px">'; }).trim();
 if (!add) return [{ json: { route: 'failed', ok: false, error: 'Der Inhalt ließ sich nicht umwandeln.' } }];
-const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-let html = '<html><head><meta charset="utf-8"></head><body>' + add + '</body></html>', meta;
+// Lesbares Grundformat (fest, nie aus dem Inhalt).
+const STYLE = 'body{font-family:Arial,sans-serif;line-height:1.6;color:#000000}h1,h2,h3,h4,h5,h6{color:#111111;margin-top:24px;margin-bottom:12px}p{margin-bottom:16px}li{margin-bottom:4px}td,th{padding:5pt;vertical-align:top}td p,th p{margin-bottom:0}';
+let html = '<html><head><meta charset="utf-8"><style>' + STYLE + '</style></head><body>' + add + '</body></html>', meta;
 if (p.action === 'create') {
   meta = { name: p.title, mimeType: '""" + DOC_MIME + r"""', parents: [p.folderId], description: 'Angelegt von AI-XForce (' + (p.agentName || 'KI-Mitarbeiter') + ')' };
 } else {
@@ -411,6 +426,143 @@ const e = $('Evaluate').isExecuted ? $('Evaluate').first().json : null;
 const url = p.action === 'create' ? '""" + UPLOAD + r"""/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink'
   : '""" + UPLOAD + r"""/files/' + encodeURIComponent(e.file.id) + '?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink';
 return [{ json: { route: p.action === 'create' ? 'create' : 'update', raw, boundary, url } }];
+"""
+plan_images = r"""
+// Bilder im neuen Inhalt: asset:UUID (Smart File) und bei overwrite image:N (N-tes Bild des bisherigen Dokuments, wie read es nennt).
+const p = $('Plan').first().json, cfg = $('Configuration').first().json, h = $input.first().json;
+const fail = error => [{ json: { route: 'failed', ok: false, error: 'Nichts geschrieben. ' + error } }];
+const UUID = /^asset:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const refs = [], next = p.action === 'append' ? 'docappend' : 'upload';
+for (const m of String(h.html ?? '').matchAll(/<img\b([^>]*)>/gi)) {
+  const src = (m[1].match(/\ssrc\s*=\s*"([^"]*)"/i)?.[1] ?? '').trim().toLowerCase();
+  if (/^image:[1-9]\d{0,2}$/.test(src)) { if (p.action !== 'overwrite') return fail('image:N (vorhandenes Bild) gibt es nur bei overwrite im selben Dokument. Neue Bilder als ![Beschreibung](asset:UUID) angeben.'); }
+  else if (!UUID.test(src)) return fail('Bilder nur als ![Beschreibung](asset:UUID) aus einem Smart File' + (p.action === 'overwrite' ? ' oder als ![Beschreibung](image:N) aus read' : '') + '. Andere Bildadressen übernehme ich nicht: „' + src.slice(0, 120) + '“. Im Internet liegende Bilder als Link einfügen oder als Datei geben lassen.');
+  if (!refs.includes(src)) refs.push(src);
+}
+if (refs.length > cfg.maxImages) return fail('Zu viele Bilder (höchstens ' + cfg.maxImages + ').');
+const url = $('Evaluate').isExecuted ? $('Evaluate').first().json.url : undefined;
+if (!refs.length) return [{ json: { route: next, images: {}, url } }];
+if (refs.some(r => r.startsWith('image:'))) return [{ json: { route: 'export', refs, url: '""" + DRIVE + r"""/files/' + encodeURIComponent($('Evaluate').first().json.file.id) + '/export?mimeType=text%2Fhtml' } }];
+return [{ json: { route: 'assets', refs } }];
+"""
+plan_assets = r"""
+// Smart Files holen: ein Auftrag je Bild; ohne neue Bilder direkt weiter.
+const refs = $('Plan Images').first().json.refs.filter(r => r.startsWith('asset:'));
+if (!refs.length) return [{ json: { fetch: false } }];
+return refs.map(r => ({ json: { fetch: true, operation: 'fetch', mcpContextHeader: $('Start').first().json.mcpContextHeader, assetId: r.slice(6) } }));
+"""
+build_image_doc = r"""
+// Google Docs nimmt Bilder nur von einer Adresse an, die Google selbst lesen kann. Statt Bilder öffentlich abzulegen, wandelt Google sie über ein
+// kurzlebiges Hilfsdokument um (DOCX mit genau diesen Bildern): Dessen Bildadressen gelten etwa 30 Minuten. Danach kommt es in den Papierkorb.
+const cfg = $('Configuration').first().json, refs = $('Plan Images').first().json.refs;
+const fail = error => [{ json: { route: 'failed', ok: false, error: 'Nichts geschrieben. ' + error } }];
+const bytes = {}, shown = {};
+const news = refs.filter(r => r.startsWith('asset:')), old = refs.filter(r => r.startsWith('image:'));
+if (old.length) {
+  const r = $('Google Image Export').first().json, html = r.body ?? r.data;
+  if (r.statusCode !== 200 || typeof html !== 'string') return fail('Die vorhandenen Bilder ließen sich nicht lesen (HTTP ' + (r.statusCode ?? '?') + '). Mit replace oder append bleiben sie unberührt.');
+  const tags = html.match(/<img\b[^>]*>/gi) ?? [];
+  for (const ref of old) {
+    const tag = tags[Number(ref.slice(6)) - 1], data = tag?.match(/\ssrc="data:image\/[a-z.+-]+;base64,([A-Za-z0-9+/=\s]+)"/i);
+    if (!data) return fail('Das Bild ' + ref + ' gibt es im Dokument nicht (vorhanden: ' + tags.length + '). Bitte neu lesen.');
+    bytes[ref] = Buffer.from(data[1], 'base64');
+    const w = Number(tag.match(/[";\s]width:\s*([\d.]+)px/i)?.[1]), h = Number(tag.match(/[";\s]height:\s*([\d.]+)px/i)?.[1]);
+    if (w > 0 && h > 0) shown[ref] = { width: w, height: h };
+  }
+}
+if (news.length) {
+  const items = $input.all();
+  for (let k = 0; k < news.length; k++) {
+    const j = items[k]?.json ?? {}, cause = String(j.error?.message ?? j.error ?? (j.status !== 'ready' ? 'Status ' + (j.status ?? 'fehlt') : !items[k].binary?.data ? 'keine Binärdatei zurück' : '')).slice(0, 300);
+    if (cause) return fail('Das Bild ' + news[k] + ' ist nicht verfügbar (' + cause + ').');
+    bytes[news[k]] = await this.helpers.getBinaryDataBuffer(k, 'data');
+  }
+}
+// Format und Größe aus den Bilddaten (PNG, JPEG, GIF).
+const probe = b => {
+  if (b.length > 24 && b.readUInt32BE(0) === 0x89504e47) return { ext: 'png', w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+  if (b.length > 10 && b.toString('latin1', 0, 3) === 'GIF') return { ext: 'gif', w: b.readUInt16LE(6), h: b.readUInt16LE(8) };
+  if (b.length > 4 && b.readUInt16BE(0) === 0xffd8) for (let i = 2; i + 9 < b.length;) {
+    if (b[i] !== 0xff) { i++; continue; }
+    const m = b[i + 1];
+    if (m === 0xff) { i++; continue; }
+    if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return { ext: 'jpeg', w: b.readUInt16BE(i + 7), h: b.readUInt16BE(i + 5) };
+    if (m === 0x01 || m >= 0xd0 && m <= 0xd9) { i += 2; continue; }
+    i += 2 + b.readUInt16BE(i + 2);
+  }
+  return null;
+};
+const list = [];
+let total = 0;
+for (const ref of refs) {
+  const b = bytes[ref], x = probe(b);
+  if (!x || !x.w || !x.h) return fail('Das Bild ' + ref + ' ist kein PNG, JPEG oder GIF.');
+  if (x.w * x.h > 25000000) return fail('Das Bild ' + ref + ' ist zu groß (Google Docs erlaubt höchstens 25 Megapixel).');
+  total += b.length;
+  // Seitenbreite nicht überschreiten; vorhandene Bilder behalten ihre Größe.
+  const f = Math.min(1, cfg.maxImageWidth / x.w), size = shown[ref] ?? { width: Math.max(1, Math.round(x.w * f)), height: Math.max(1, Math.round(x.h * f)) };
+  list.push({ ref, b, ext: x.ext, size, emu: [x.w, x.h].map(v => Math.round(v * f) * 9525 || 9525) });
+}
+if (total > cfg.maxFileBytes) return fail('Die Bilder sind zusammen größer als ' + Math.round(cfg.maxFileBytes / 1048576) + ' MiB.');
+// DOCX = ZIP ohne Kompression aus vier festen XML-Teilen und den Bildern.
+const X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', O = 'http://schemas.openxmlformats.org/';
+const parts = [
+  ['[Content_Types].xml', X + '<Types xmlns="' + O + 'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+    + ['png', 'jpeg', 'gif'].map(t => '<Default Extension="' + t + '" ContentType="image/' + t + '"/>').join('') + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'],
+  ['_rels/.rels', X + '<Relationships xmlns="' + O + 'package/2006/relationships"><Relationship Id="rId1" Type="' + O + 'officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
+  ['word/_rels/document.xml.rels', X + '<Relationships xmlns="' + O + 'package/2006/relationships">' + list.map((x, k) => '<Relationship Id="rId' + (k + 1) + '" Type="' + O + 'officeDocument/2006/relationships/image" Target="media/image' + (k + 1) + '.' + x.ext + '"/>').join('') + '</Relationships>'],
+  ['word/document.xml', X + '<w:document xmlns:w="' + O + 'wordprocessingml/2006/main" xmlns:r="' + O + 'officeDocument/2006/relationships" xmlns:wp="' + O + 'drawingml/2006/wordprocessingDrawing" xmlns:a="' + O + 'drawingml/2006/main" xmlns:pic="' + O + 'drawingml/2006/picture"><w:body>'
+    + list.map((x, k) => { const n = k + 1, [cx, cy] = x.emu; return '<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + cx + '" cy="' + cy + '"/><wp:docPr id="' + n + '" name="Bild ' + n + '"/><a:graphic><a:graphicData uri="' + O + 'drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="' + n + '" name="image' + n + '.' + x.ext + '"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rId' + n + '"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>'; }).join('')
+    + '<w:sectPr/></w:body></w:document>'],
+].map(([n, t]) => [n, Buffer.from(t, 'utf8')]).concat(list.map((x, k) => ['word/media/image' + (k + 1) + '.' + x.ext, x.b]));
+const T = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc = b => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = T[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+const out = [], dir = [];
+let pos = 0;
+for (const [n, b] of parts) {
+  const name = Buffer.from(n), h = Buffer.alloc(26);
+  h.writeUInt16LE(20, 0); h.writeUInt16LE(0x21, 8); h.writeUInt32LE(crc(b), 10); h.writeUInt32LE(b.length, 14); h.writeUInt32LE(b.length, 18); h.writeUInt16LE(name.length, 22);
+  const at = Buffer.alloc(14); at.writeUInt32LE(pos, 10);
+  out.push(Buffer.from('504b0304', 'hex'), h, name, b);
+  dir.push(Buffer.from('504b01021400', 'hex'), h, at, name);
+  pos += 30 + name.length + b.length;
+}
+const cd = Buffer.concat(dir), end = Buffer.alloc(22);
+end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(parts.length, 8); end.writeUInt16LE(parts.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(pos, 16);
+const docx = Buffer.concat([...out, cd, end]), text = docx.toString('latin1');
+// Ohne Ordner: liegt nur in „Meine Ablage“ des verbundenen Kontos, nie in einer Ablage der KI-Mitarbeiter.
+const meta = { name: 'AI-XForce Bildübernahme (temporär)', mimeType: '""" + DOC_MIME + r"""' };
+let boundary;
+do boundary = 'xforce' + Array.from({ length: 3 }, () => Math.random().toString(36).slice(2)).join(''); while (text.includes(boundary));
+const body = Buffer.concat([Buffer.from('--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + boundary + '\r\nContent-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\n\r\n'), docx, Buffer.from('\r\n--' + boundary + '--\r\n')]);
+const data = await this.helpers.prepareBinaryData(body, 'upload', 'multipart/related; boundary=' + boundary);
+return [{ json: { route: 'ok', boundary, sizes: list.map(x => ({ ref: x.ref, ...x.size })), url: '""" + UPLOAD + r"""/files?uploadType=multipart&fields=id' }, binary: { data } }];
+"""
+plan_image_doc = r"""
+// Hilfsdokument mit den Bildadressen lesen; ohne id (Anlegen gescheitert) meldet Image Addresses den Fehler.
+const r = $input.first().json, id = r.statusCode === 200 ? r.body?.id ?? null : null;
+return [{ json: { tempId: id, status: r.statusCode ?? null, url: '""" + DOCS + r"""/' + encodeURIComponent(id ?? 'fehlt') + '?fields=' + encodeURIComponent('inlineObjects,body(content(paragraph(elements(inlineObjectElement(inlineObjectId)))))') } }];
+"""
+image_addresses = r"""
+// Bildadressen in der Reihenfolge des Hilfsdokuments den Bildern zuordnen.
+const p = $('Plan').first().json, t = $('Plan Image Doc').first().json, r = $input.first().json, b = r.body ?? {};
+const fail = error => [{ json: { route: 'failed', ok: false, error: 'Nichts geschrieben. ' + error } }];
+if (!t.tempId) return fail('Google hat die Bilder nicht angenommen (HTTP ' + (t.status ?? '?') + ').');
+if (r.statusCode === 403 && /has not been used|is disabled|SERVICE_DISABLED/i.test(JSON.stringify(b.error ?? ''))) return fail('Die Google Docs API ist im Google-Cloud-Projekt nicht aktiviert (Plugin-Seite, Schritt 1: Docs API aktivieren).');
+const sizes = $('Build Image Doc').first().json.sizes;
+const uris = (Array.isArray(b.body?.content) ? b.body.content : []).flatMap(c => c.paragraph?.elements ?? []).map(x => x.inlineObjectElement?.inlineObjectId).filter(Boolean)
+  .map(id => b.inlineObjects?.[id]?.inlineObjectProperties?.embeddedObject?.imageProperties?.contentUri);
+if (r.statusCode !== 200 || uris.length !== sizes.length || !uris.every(u => /^https:\/\/[a-z0-9.-]+\.(googleusercontent|google)\.com\//i.test(String(u ?? '')))) return fail('Google hat die Bilder nicht vollständig übernommen (' + uris.filter(Boolean).length + ' von ' + sizes.length + ').');
+return [{ json: { route: p.action === 'append' ? 'docappend' : 'upload', images: Object.fromEntries(sizes.map((x, k) => [x.ref, { uri: uris[k], width: x.width, height: x.height }])), url: $('Evaluate').isExecuted ? $('Evaluate').first().json.url : undefined } }];
+"""
+plan_cleanup = r"""
+// Hilfsdokument der Bildübernahme in den Papierkorb legen; das Ergebnis des Werkzeugs läuft unverändert weiter.
+const { route, ...result } = $input.first().json;
+return [{ json: { result, url: '""" + DRIVE + r"""/files/' + encodeURIComponent($('Plan Image Doc').first().json.tempId) + '?fields=id', body: { trashed: true } } }];
+"""
+after_cleanup = r"""
+const c = $('Plan Cleanup').first().json, r = $input.first().json;
+return [{ json: { ...c.result, ...(r.statusCode === 200 ? {} : { note: 'Das Hilfsdokument „AI-XForce Bildübernahme (temporär)“ liegt noch in „Meine Ablage“ des verbundenen Google-Kontos und kann gelöscht werden.' }) } }];
 """
 plan_store = r"""
 // Heruntergeladene Datei als Smart File ablegen: Dateiname aus dem Drive-Namen, Typ aus der Prüfung.
@@ -452,8 +604,8 @@ return [{ json: { ok: true, file: e.file, attachment: { reference: r.reference, 
   message: 'Als Smart File bereitgestellt (7 Tage). Referenz exakt weitergeben (im Chat wird die Datei zum Download angezeigt).' } }];
 """
 plan_doc_append = r"""
-// Markdown als Absätze ans Ende des Docs einfügen (Docs-API batchUpdate): Überschriften, Listen, Zitate, Code, fett, kursiv, Links.
-// Tabellen kommen als Textzeilen (Zellen mit „ | “); Bilder nur als Alternativtext. Indizes zählen in UTF-16 wie JavaScript-Strings.
+// Inhalt ans Ende des Docs einfügen (Docs-API batchUpdate): Überschriften, Listen (auch verschachtelt), Tabellen, Bilder, Trennlinien, Zitate, Code, fett, kursiv, Links.
+// Grundlage ist dasselbe HTML wie beim Anlegen. Indizes zählen in UTF-16 wie JavaScript-Strings.
 const p = $('Plan').first().json, e = $('Evaluate').first().json, r = $input.first().json, b = r.body ?? {};
 const fail = error => [{ json: { route: 'failed', ok: false, error } }];
 const msg = String(b.error?.message ?? '') + JSON.stringify(b.error?.details ?? '');
@@ -462,67 +614,108 @@ if (r.statusCode !== 200 || typeof b.revisionId !== 'string') return fail('Das G
 const content = Array.isArray(b.body?.content) ? b.body.content : [];
 const end = Number(content[content.length - 1]?.endIndex);
 if (!Number.isSafeInteger(end) || end < 2) return fail('Das Ende des Google Docs „' + e.file.name + '“ ließ sich nicht bestimmen.');
-const plain = t => String(t).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').replace(/\t/g, ' ');
-const okUrl = u => /^(https?:|mailto:)/i.test(u);
-function inline(src) {
-  let text = '', last = 0, m;
-  const runs = [];
-  const re = /(!?)\[([^\]]*)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|__([^_]+)__|`([^`]+)`|\*([^*\s][^*]*)\*|\b_([^_]+)_\b/g;
-  while ((m = re.exec(src))) {
-    text += src.slice(last, m.index);
-    const st = text.length;
-    if (m[2] !== undefined) { text += m[2]; if (!m[1] && okUrl(m[3])) runs.push({ s: st, e: text.length, link: m[3] }); }
-    else if (m[4] !== undefined || m[5] !== undefined) { text += m[4] ?? m[5]; runs.push({ s: st, e: text.length, bold: true }); }
-    else if (m[6] !== undefined) { text += m[6]; runs.push({ s: st, e: text.length, code: true }); }
-    else { text += m[7] ?? m[8]; runs.push({ s: st, e: text.length, italic: true }); }
-    last = re.lastIndex;
+""" + CLEAN + r"""
+const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
+const decode = t => t.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, n) => { if (n[0] !== '#') return ENT[n.toLowerCase()] ?? m; const c = /^#x/i.test(n) ? parseInt(n.slice(2), 16) : Number(n.slice(1)); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : ''; })
+  .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '');
+// HTML → Absätze (Textstücke mit Format, Bilder) und Tabellen.
+const blocks = [], on = { b: 0, i: 0, s: 0, c: 0 }, lists = [];
+let cur = null, link = null, pre = false, quoteDepth = 0, table = null, cell = null, listId = 0;
+const FORMAT = { strong: 'b', b: 'b', em: 'i', i: 'i', s: 's', del: 's', code: 'c' };
+const start = (x = {}) => { close(); cur = { segs: [], style: 'NORMAL_TEXT', quote: quoteDepth > 0, ...x }; };
+function close() {
+  if (!cur) return;
+  const segs = cur.segs, lastText = segs[segs.length - 1];
+  if (!cur.keep && lastText?.text) lastText.text = lastText.text.replace(/[ \n]+$/, '');
+  if (segs.some(x => x.img || x.text) || cur.hr || cur.keep) (cell ?? blocks).push(cur);
+  cur = null;
+}
+const src = clean($('Content to HTML').first().json.html ?? '', s0 => '<img src="' + s0 + '">');
+for (const m of src.matchAll(/<(\/?)([a-z][a-z0-9]*)([^>]*)>|([^<]+|<)/g)) {
+  if (m[4] !== undefined) {
+    let t = decode(m[4]);
+    if (pre) { t.split('\n').forEach((line, k) => { if (k) start({ keep: true }); if (line) cur.segs.push({ text: line.replace(/\t/g, '    '), c: true }); }); continue; }
+    t = t.replace(/[ \t\r\n]+/g, ' ');
+    if (!cur || !cur.segs.length || cur.segs[cur.segs.length - 1].text === '\u000b') t = t.replace(/^ /, '');
+    if (!t) continue;
+    if (!cur) start();
+    cur.segs.push({ text: t, b: on.b > 0, i: on.i > 0, s: on.s > 0, c: on.c > 0, link });
+    continue;
   }
-  return { text: text + src.slice(last), runs };
+  const open = !m[1], t = m[2];
+  if (FORMAT[t]) on[FORMAT[t]] = Math.max(0, on[FORMAT[t]] + (open ? 1 : -1));
+  else if (t === 'a') link = open ? decode(attr(m[3], 'href')) || null : null;
+  else if (t === 'img') { if (!cur) start(); cur.segs.push({ img: images[attr(m[3], 'src')], link }); }
+  else if (t === 'br') { if (cur) cur.segs.push({ text: '\u000b' }); }
+  else if (t === 'p') { if (open) { if (!(cur?.list && !cur.segs.length)) start(); } else close(); }
+  else if (/^h[1-6]$/.test(t)) { if (open) start({ style: 'HEADING_' + t[1] }); else close(); }
+  else if (t === 'ul' || t === 'ol') { close(); if (open) { if (!lists.length) listId++; lists.push(t); } else lists.pop(); }
+  else if (t === 'li') { if (open) start({ list: { id: listId, ordered: lists[0] === 'ol', level: Math.max(0, lists.length - 1) } }); else close(); }
+  else if (t === 'blockquote') { close(); quoteDepth = Math.max(0, quoteDepth + (open ? 1 : -1)); }
+  else if (t === 'pre') { if (open) { start({ keep: true }); pre = true; } else { pre = false; if (cur && !cur.segs.length) cur = null; close(); } }
+  else if (t === 'hr') { start({ hr: true }); close(); }
+  else if (t === 'table') { close(); if (open && !table) table = { rows: [] }; else if (!open && table) { if (table.rows.some(x => x.length)) blocks.push({ table }); table = null; cell = null; } }
+  else if (t === 'tr' && table && open) table.rows.push([]);
+  else if ((t === 'td' || t === 'th') && table) { close(); if (open) { if (!table.rows.length) table.rows.push([]); cell = []; table.rows[table.rows.length - 1].push(cell); } else cell = null; }
 }
-// Erster neuer Absatz leer: Abstand zum Bestand.
-const paras = [{ text: '', runs: [], style: 'NORMAL_TEXT' }];
-let code = false, buf = null;
-const flush = () => { if (buf !== null) { paras.push({ ...inline(buf), style: 'NORMAL_TEXT' }); buf = null; } };
-for (const raw of plain(p.content).split(/\r?\n/)) {
-  const line = raw.replace(/\s+$/, '');
-  if (/^\s*```/.test(line)) { flush(); code = !code; continue; }
-  if (code) { paras.push({ text: line, runs: line ? [{ s: 0, e: line.length, code: true }] : [], style: 'NORMAL_TEXT' }); continue; }
-  if (!line.trim() || /^\s*([-*_])(\s*\1){2,}\s*$/.test(line) || /^\s*\|?\s*:?-{3,}/.test(line)) { flush(); continue; }
-  let m;
-  if ((m = line.match(/^\s*(#{1,6})\s+(.*)$/))) { flush(); paras.push({ ...inline(m[2]), style: 'HEADING_' + m[1].length }); continue; }
-  if ((m = line.match(/^\s*[-*+]\s+(.*)$/))) { flush(); paras.push({ ...inline(m[1]), style: 'NORMAL_TEXT', bullet: 'BULLET_DISC_CIRCLE_SQUARE' }); continue; }
-  if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { flush(); paras.push({ ...inline(m[1]), style: 'NORMAL_TEXT', bullet: 'NUMBERED_DECIMAL_ALPHA_ROMAN' }); continue; }
-  if ((m = line.match(/^\s*>\s?(.*)$/))) { flush(); paras.push({ ...inline(m[1]), style: 'NORMAL_TEXT', quote: true }); continue; }
-  if (/^\s*\|.*\|\s*$/.test(line)) { flush(); paras.push({ ...inline(line.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim()).join(' | ')), style: 'NORMAL_TEXT' }); continue; }
-  buf = buf === null ? line.trim() : buf + ' ' + line.trim();
+close();
+if (!blocks.length) return fail('Der Inhalt ist leer.');
+if (blocks.some(x => x.table && Math.max(...x.table.rows.map(c => c.length)) > 20)) return fail('Tabellen in Google Docs haben höchstens 20 Spalten.');
+// Absätze derselben Liste bzw. aufeinanderfolgende andere Absätze gemeinsam einfügen.
+const groups = [];
+for (const x of blocks) {
+  const last = groups[groups.length - 1], key = x.table ? null : x.list?.id ?? 0;
+  if (last && key !== null && last.key === key) last.paras.push(x); else groups.push(x.table ? { key, table: x.table } : { key, paras: [x] });
 }
-flush();
-while (paras.length > 1 && !paras[paras.length - 1].text) paras.pop();
-if (!paras.some(x => x.text.trim())) return fail('Der Inhalt ist leer.');
-// Einfügen vor dem letzten Zeilenumbruch des Docs: „\n“ beendet den bisherigen letzten Absatz, danach folgen die neuen Absätze.
-const at = end - 1, text = '\n' + paras.map(x => x.text).join('\n');
-const req = [{ insertText: { location: { index: at }, text } }];
-// Neue Absätze erben sonst Stil, Liste und Zeichenformat der Einfügestelle.
-req.push({ updateTextStyle: { range: { startIndex: at + 1, endIndex: at + text.length }, textStyle: {}, fields: 'bold,italic,underline,strikethrough,link,weightedFontFamily,backgroundColor,foregroundColor,fontSize,baselineOffset,smallCaps' } });
-req.push({ deleteParagraphBullets: { range: { startIndex: at + 1, endIndex: at + text.length } } });
-let pos = at + 1;
-const placed = paras.map(x => { const s0 = pos; pos += x.text.length + 1; return { ...x, s0 }; });
-for (const x of placed) req.push({ updateParagraphStyle: { range: { startIndex: x.s0, endIndex: x.s0 + x.text.length + 1 },
-  paragraphStyle: { namedStyleType: x.style, indentStart: { magnitude: x.quote ? 36 : 0, unit: 'PT' }, indentFirstLine: { magnitude: x.quote ? 36 : 0, unit: 'PT' } }, fields: 'namedStyleType,indentStart,indentFirstLine' } });
-for (let i = 0; i < placed.length;) {
-  const kind = placed[i].bullet;
-  let j = i;
-  while (j + 1 < placed.length && placed[j + 1].bullet === kind) j++;
-  if (kind) req.push({ createParagraphBullets: { range: { startIndex: placed[i].s0, endIndex: placed[j].s0 + placed[j].text.length }, bulletPreset: kind } });
-  i = j + 1;
+const req = [], PT = v => ({ magnitude: v, unit: 'PT' });
+const RESET = 'bold,italic,underline,strikethrough,link,weightedFontFamily,backgroundColor,foregroundColor,fontSize,baselineOffset,smallCaps';
+// Absätze an Position at einfügen. open: der letzte Absatz nutzt den dort schon stehenden Zeilenumbruch. In Tabellenzellen (inCell) gibt es nichts zurückzusetzen.
+function insert(paras, at, open, inCell) {
+  const lead = x => '\t'.repeat(x.list?.level ?? 0);
+  const text = paras.map(x => lead(x) + x.segs.map(g => g.text ?? '').join('')).join('\n') + (open ? '' : '\n');
+  if (text) req.push({ insertText: { location: { index: at }, text } });
+  // Endgültige Positionen: ein Bild zählt ein Zeichen.
+  const runs = [], placed = [];
+  let pos = at;
+  for (const x of paras) {
+    const s0 = pos;
+    pos += lead(x).length;
+    for (const g of x.segs) { const s1 = pos; pos += g.img ? 1 : g.text.length; if (g.img) req.push({ insertInlineImage: { location: { index: s1 }, uri: g.img.uri, objectSize: { width: PT(g.img.width * 0.75), height: PT(g.img.height * 0.75) } } }); runs.push({ g, range: { startIndex: s1, endIndex: pos } }); }
+    pos += 1;
+    placed.push({ x, range: { startIndex: s0, endIndex: pos } });
+  }
+  const all = { startIndex: at, endIndex: pos };
+  // Neue Absätze erben sonst Stil, Liste und Zeichenformat der Einfügestelle.
+  if (!inCell) { req.push({ updateTextStyle: { range: all, textStyle: {}, fields: RESET } }); req.push({ deleteParagraphBullets: { range: all } }); }
+  for (const { x, range } of placed) if (!inCell || x.list || x.style !== 'NORMAL_TEXT') req.push({ updateParagraphStyle: { range,
+    paragraphStyle: { namedStyleType: x.style, indentStart: PT(x.quote ? 36 : 0), indentFirstLine: PT(x.quote ? 36 : 0), spaceBelow: PT(x.list ? 3 : x.keep || inCell || !x.segs.length && !x.hr ? 0 : 12),
+      ...(x.hr ? { borderBottom: { color: { color: { rgbColor: { red: 0.6, green: 0.6, blue: 0.6 } } }, width: PT(1), padding: PT(1), dashStyle: 'SOLID' } } : {}) },
+    fields: 'namedStyleType,indentStart,indentFirstLine,borderBottom' + (x.style === 'NORMAL_TEXT' ? ',spaceBelow' : '') } });
+  for (const { g, range } of runs) {
+    if (range.endIndex <= range.startIndex) continue;
+    if (g.link) req.push({ updateTextStyle: { range, textStyle: { link: { url: g.link } }, fields: 'link' } });
+    const st = { ...(g.b ? { bold: true } : {}), ...(g.i ? { italic: true } : {}), ...(g.s ? { strikethrough: true } : {}), ...(g.c ? { weightedFontFamily: { fontFamily: 'Courier New' } } : {}) };
+    if (Object.keys(st).length) req.push({ updateTextStyle: { range, textStyle: st, fields: Object.keys(st).join(',') } });
+  }
+  // Zuletzt: Google entfernt dabei die Tabulatoren, die die Ebene angeben.
+  if (paras[0].list) req.push({ createParagraphBullets: { range: all, bulletPreset: paras[0].list.ordered ? 'NUMBERED_DECIMAL_ALPHA_ROMAN' : 'BULLET_DISC_CIRCLE_SQUARE' } });
 }
-for (const x of placed) for (const u of x.runs) {
-  if (u.e <= u.s) continue;
-  const range = { startIndex: x.s0 + u.s, endIndex: x.s0 + u.e };
-  if (u.link) req.push({ updateTextStyle: { range, textStyle: { link: { url: u.link } }, fields: 'link' } });
-  if (u.bold) req.push({ updateTextStyle: { range, textStyle: { bold: true }, fields: 'bold' } });
-  if (u.italic) req.push({ updateTextStyle: { range, textStyle: { italic: true }, fields: 'italic' } });
-  if (u.code) req.push({ updateTextStyle: { range, textStyle: { weightedFontFamily: { fontFamily: 'Courier New' } }, fields: 'weightedFontFamily' } });
+const EMPTY = { segs: [], style: 'NORMAL_TEXT' };
+// Bestand mit einem Leerabsatz abschließen; ein leeres Dokument wird direkt gefüllt.
+let at = 1;
+if (end > 2) { req.push({ insertText: { location: { index: end - 1 }, text: '\n\n' } }); at = end + 1; }
+// Der angefügte Schluss erbt das Format des letzten Absatzes: zurücksetzen.
+{ const range = { startIndex: at === 1 ? 1 : end, endIndex: at + 1 };
+  req.push({ updateTextStyle: { range, textStyle: {}, fields: RESET } }, { deleteParagraphBullets: { range } }, { updateParagraphStyle: { range, paragraphStyle: { namedStyleType: 'NORMAL_TEXT', indentStart: PT(0), indentFirstLine: PT(0) }, fields: 'namedStyleType,indentStart,indentFirstLine,borderBottom' } }); }
+// Von hinten nach vorn immer an derselben Stelle einfügen: So verschiebt sich keine schon berechnete Position.
+for (let k = groups.length - 1; k >= 0; k--) {
+  const g = groups[k], last = k === groups.length - 1;
+  if (!g.table) { insert(g.paras, at, last || !!groups[k + 1].table, false); continue; }
+  if (!last) insert([EMPTY], at, false, false);
+  const rows = g.table.rows.filter(x => x.length), columns = Math.max(...rows.map(x => x.length));
+  req.push({ insertTable: { rows: rows.length, columns, location: { index: at } } });
+  // Google setzt vor die Tabelle einen Zeilenumbruch; danach zählen Tabelle, Zeile und Zelle je eine Position, eine leere Zelle zwei.
+  for (let y = rows.length - 1; y >= 0; y--) for (let z = rows[y].length - 1; z >= 0; z--) if (rows[y][z].length) insert(rows[y][z], at + 4 + y * (2 * columns + 1) + 2 * z, true, true);
 }
 return [{ json: { route: 'ok', url: '""" + DOCS + r"""/' + encodeURIComponent(e.file.id) + ':batchUpdate', body: { requests: req, writeControl: { requiredRevisionId: b.revisionId } } } }];
 """
@@ -577,7 +770,7 @@ if (r.statusCode !== 200) return [{ json: { ok: false, error: 'Google Drive hat 
 if (p.action === 'append') {
   // Docs-API: Antwort ohne Name und Link; die kommen aus der Prüfung.
   const f = $('Evaluate').first().json.file;
-  return [{ json: { ok: true, id: f.id, name: f.name, link: f.link, ablage, message: 'Text angehängt; Bestand, Kommentare und Formatierung bleiben.' } }];
+  return [{ json: { ok: true, id: f.id, name: f.name, link: f.link, ablage, message: 'Inhalt angehängt; Bestand, Kommentare und Formatierung bleiben.' } }];
 }
 if (p.action === 'replace') {
   const f = $('Evaluate').first().json.file, expected = $('Plan Doc Replace').first().json.expected;
@@ -598,7 +791,7 @@ core_nodes.append({'name': 'Configuration', 'type': 'n8n-nodes-base.set', 'typeV
     {'id': 'tool', 'name': 'tool', 'type': 'string', 'value': ''},
     ] + [
     {'id': k, 'name': k, 'type': 'number', 'value': v} for k, v in [('searchPageSize', 50), ('maxSearchResults', 20), ('maxReadChars', 60000), ('maxWriteChars', 50000), ('maxReplacements', 30), ('maxRows', 200),
-                                                                   ('maxMediaBytes', 1000000), ('maxFileBytes', 20971520), ('maxDepth', 8), ('maxParentCalls', 40)]]}, 'options': {}}})
+                                                                   ('maxMediaBytes', 1000000), ('maxImages', 20), ('maxImageWidth', 600), ('maxFileBytes', 20971520), ('maxDepth', 8), ('maxParentCalls', 40)]]}, 'options': {}}})
 core_nodes.append(table('Read Links', '{{PLUGIN_TABLE:Links}}', [440, 0]))
 core_nodes.append(code('Plan', plan, [660, 0]))
 core_nodes.append(switch('Route Plan', ['error', 'list', 'create', 'folder', 'store'], [880, 0]))
@@ -620,11 +813,13 @@ core_nodes.append(code('Clean Export', clean_html, [2860, -800]))
 core_nodes.append(iff('Export OK?', "={{ $json.route === 'ok' }}", [3080, -800]))
 core_nodes.append({'name': 'HTML to Markdown', 'type': 'n8n-nodes-base.markdown', 'typeVersion': 1, 'position': [3520, -900], 'parameters': {'html': '={{ $json.html }}', 'destinationKey': 'markdown', 'options': {}}})
 core_nodes.append({'name': 'Content to HTML', 'type': 'n8n-nodes-base.markdown', 'typeVersion': 1, 'position': [3520, -600],
-    'parameters': {'mode': 'markdownToHtml', 'markdown': "={{ $('Plan').first().json.content }}", 'destinationKey': 'html', 'options': {'simplifiedAutoLink': True, 'strikethrough': True, 'tables': True}}})
+    'parameters': {'mode': 'markdownToHtml', 'markdown': "={{ $('Plan').first().json.content }}", 'destinationKey': 'html',
+    # Unterstriche in Wörtern sind Text (sonst zerstört _…_ Platzhalter wie {{first_name}}); Unterlisten schon ab zwei Leerzeichen.
+    'options': {'simplifiedAutoLink': True, 'strikethrough': True, 'tables': True, 'literalMidWordUnderscores': True, 'disableForced4SpacesIndentedSublists': True}}})
 core_nodes.append(code('Build Upload', build_upload, [3740, -600]))
 core_nodes.append(switch('Route Upload', ['create', 'update', 'failed'], [3960, -600]))
-core_nodes.append(google('Google Create', [4180, -700], method='POST', body='multipart'))
-core_nodes.append(google('Google Update', [4180, -500], method='PATCH', body='multipart'))
+core_nodes.append(google('Google Create', [4180, -700], method='POST', body='multipart', timeout=120000))
+core_nodes.append(google('Google Update', [4180, -500], method='PATCH', body='multipart', timeout=120000))
 core_nodes.append(google('Google Rows', [2640, -400]))
 core_nodes.append(google('Google Media', [2640, -300], text=True))
 core_nodes.append(google('Google Append Rows', [2640, -600], method='POST', body='json'))
@@ -636,7 +831,7 @@ core_nodes.append(code('Plan Doc Append', plan_doc_append, [2860, 500]))
 core_nodes.append(google('Google Doc Text', [2640, 700]))
 core_nodes.append(code('Plan Doc Replace', plan_doc_replace, [2860, 700]))
 core_nodes.append(iff('Doc Append OK?', "={{ $json.route === 'ok' }}", [3080, 500]))
-core_nodes.append(google('Google Doc Batch', [3300, 500], method='POST', body='json'))
+core_nodes.append(google('Google Doc Batch', [3300, 500], method='POST', body='json', timeout=120000))
 core_nodes.append(code('Plan Store', plan_store, [2860, 100]))
 core_nodes.append(iff('Download OK?', "={{ $json.route === 'ok' }}", [3080, 100]))
 core_nodes.append(files_call('Store Smart File', [3300, 100]))
@@ -646,22 +841,45 @@ core_nodes.append(files_call('Fetch Smart File', [2860, 300]))
 core_nodes.append(code('Build File Upload', build_binary_upload, [3080, 300]))
 core_nodes.append(iff('Upload Ready?', "={{ $json.route === 'ok' }}", [3300, 300]))
 core_nodes.append(google('Google Upload File', [3520, 300], method='POST', body='binary'))
-core_nodes.append(code('Result', "return $input.all().map(x => { const { route, ...rest } = x.json; return { json: rest }; });", [4620, -300]))
+# Bilder (create, append, overwrite): Smart Files und vorhandene Bilder über ein kurzlebiges Hilfsdokument
+core_nodes.append(code('Plan Images', plan_images, [2640, 900]))
+core_nodes.append(switch('Route Images', ['failed', 'upload', 'docappend', 'export', 'assets'], [2860, 900]))
+core_nodes.append(google('Google Image Export', [3080, 1000], text=True, timeout=120000))
+core_nodes.append(code('Plan Assets', plan_assets, [3300, 1100]))
+core_nodes.append(iff('New Images?', '={{ $json.fetch === true }}', [3520, 1100]))
+core_nodes.append(files_call('Fetch Images', [3740, 1000], each=True))
+core_nodes.append(code('Build Image Doc', build_image_doc, [3960, 1100]))
+core_nodes.append(iff('Images Ready?', "={{ $json.route === 'ok' }}", [4180, 1100]))
+core_nodes.append(google('Google Image Upload', [4400, 1000], method='POST', body='binary', timeout=120000))
+core_nodes.append(code('Plan Image Doc', plan_image_doc, [4620, 1000]))
+core_nodes.append(google('Google Image Doc', [4840, 1000]))
+core_nodes.append(code('Image Addresses', image_addresses, [5060, 1000]))
+core_nodes.append(switch('Route Write', ['failed', 'upload', 'docappend'], [5280, 1000]))
+core_nodes.append(iff('Image Doc Left?', "={{ $('Plan Image Doc').isExecuted && !!$('Plan Image Doc').first().json.tempId }}", [4620, -600]))
+core_nodes.append(code('Plan Cleanup', plan_cleanup, [4840, -700]))
+core_nodes.append(google('Google Image Cleanup', [5060, -700], method='PATCH', body='json'))
+core_nodes.append(code('After Cleanup', after_cleanup, [5280, -700]))
+core_nodes.append(code('Result', "return $input.all().map(x => { const { route, ...rest } = x.json; return { json: rest }; });", [5500, -300]))
 link(cc, 'Start', 'Configuration'); link(cc, 'Configuration', 'Read Links'); link(cc, 'Read Links', 'Plan'); link(cc, 'Plan', 'Route Plan')
 link(cc, 'Route Plan', 'Result', 'Google Find', 'Content to HTML', 'Google Create File', 'Plan Fetch')
 link(cc, 'Google Find', 'Collect'); link(cc, 'Collect', 'Walk?'); link(cc, 'Walk?', 'Next Parents', 'Result')
 link(cc, 'Next Parents', 'Resolved?'); link(cc, 'Resolved?', 'Evaluate', 'Google Parent'); link(cc, 'Google Parent', 'Merge Parents'); link(cc, 'Merge Parents', 'Next Parents')
 link(cc, 'Evaluate', 'Route File')
-link(cc, 'Route File', 'Result', 'Google Export', 'Content to HTML', 'Google Rows', 'Google Append Rows', 'Google Media', 'Google Modify', 'Google Create File', 'Google Download', 'Plan Fetch', 'Google Doc Get', 'Google Doc Text')
+link(cc, 'Route File', 'Result', 'Google Export', 'Content to HTML', 'Google Rows', 'Google Append Rows', 'Google Media', 'Google Modify', 'Google Create File', 'Google Download', 'Plan Fetch', 'Content to HTML', 'Google Doc Text')
 link(cc, 'Google Doc Text', 'Plan Doc Replace'); link(cc, 'Plan Doc Replace', 'Doc Append OK?')
-link(cc, 'Google Doc Get', 'Plan Doc Append'); link(cc, 'Plan Doc Append', 'Doc Append OK?'); link(cc, 'Doc Append OK?', 'Google Doc Batch', 'Result'); link(cc, 'Google Doc Batch', 'Format Write')
+link(cc, 'Google Doc Get', 'Plan Doc Append'); link(cc, 'Plan Doc Append', 'Doc Append OK?'); link(cc, 'Doc Append OK?', 'Google Doc Batch', 'Image Doc Left?'); link(cc, 'Google Doc Batch', 'Format Write')
 link(cc, 'Google Download', 'Plan Store'); link(cc, 'Plan Store', 'Download OK?'); link(cc, 'Download OK?', 'Store Smart File', 'Result'); link(cc, 'Store Smart File', 'Format File'); link(cc, 'Format File', 'Result')
 link(cc, 'Plan Fetch', 'Fetch Smart File'); link(cc, 'Fetch Smart File', 'Build File Upload'); link(cc, 'Build File Upload', 'Upload Ready?'); link(cc, 'Upload Ready?', 'Google Upload File', 'Result'); link(cc, 'Google Upload File', 'Format Write')
 link(cc, 'Google Modify', 'Format Write'); link(cc, 'Google Create File', 'Initial Rows?'); link(cc, 'Initial Rows?', 'Plan Initial Rows', 'Format Write'); link(cc, 'Plan Initial Rows', 'Google Append Rows')
 link(cc, 'Google Export', 'Clean Export'); link(cc, 'Clean Export', 'Export OK?'); link(cc, 'Export OK?', 'HTML to Markdown', 'Result')
 link(cc, 'HTML to Markdown', 'Format Read'); link(cc, 'Google Rows', 'Format Read'); link(cc, 'Google Media', 'Format Read'); link(cc, 'Format Read', 'Result')
-link(cc, 'Content to HTML', 'Build Upload'); link(cc, 'Build Upload', 'Route Upload'); link(cc, 'Route Upload', 'Google Create', 'Google Update', 'Result')
-link(cc, 'Google Create', 'Format Write'); link(cc, 'Google Update', 'Format Write'); link(cc, 'Google Append Rows', 'Format Write'); link(cc, 'Format Write', 'Result')
+link(cc, 'Content to HTML', 'Plan Images'); link(cc, 'Plan Images', 'Route Images'); link(cc, 'Route Images', 'Result', 'Build Upload', 'Google Doc Get', 'Google Image Export', 'Plan Assets')
+link(cc, 'Google Image Export', 'Plan Assets'); link(cc, 'Plan Assets', 'New Images?'); link(cc, 'New Images?', 'Fetch Images', 'Build Image Doc'); link(cc, 'Fetch Images', 'Build Image Doc')
+link(cc, 'Build Image Doc', 'Images Ready?'); link(cc, 'Images Ready?', 'Google Image Upload', 'Result'); link(cc, 'Google Image Upload', 'Plan Image Doc'); link(cc, 'Plan Image Doc', 'Google Image Doc')
+link(cc, 'Google Image Doc', 'Image Addresses'); link(cc, 'Image Addresses', 'Route Write'); link(cc, 'Route Write', 'Image Doc Left?', 'Build Upload', 'Google Doc Get')
+link(cc, 'Image Doc Left?', 'Plan Cleanup', 'Result'); link(cc, 'Plan Cleanup', 'Google Image Cleanup'); link(cc, 'Google Image Cleanup', 'After Cleanup'); link(cc, 'After Cleanup', 'Result')
+link(cc, 'Build Upload', 'Route Upload'); link(cc, 'Route Upload', 'Google Create', 'Google Update', 'Image Doc Left?')
+link(cc, 'Google Create', 'Format Write'); link(cc, 'Google Update', 'Format Write'); link(cc, 'Google Append Rows', 'Format Write'); link(cc, 'Format Write', 'Image Doc Left?')
 core_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -560], 'parameters': {'width': 900, 'height': 460, 'content':
   "## 📁 Google Drive\n**Funktion:** Ziel eines Werkzeugs des Plugins google-drive (`Google_Drive`: search, read, rename, move, folder_create, delete, fetch, save, read_outside, fetch_outside; `Google_Drive_Doc`: read, create, append, replace, overwrite; `Google_Drive_Sheet`: tabs, read_rows, append_rows, create). Aufruf nur über das Autonomy Gate. Das Werkzeug steht fest im Knoten *Configuration* (`tool`) und legt fest, welche Aktionen erlaubt sind. Alle drei Workflows haben dieselbe Logik; sie rufen einander nicht auf, weil die Plugins API alle Workflows gleichzeitig veröffentlicht.\n\n"
   "**Außerhalb der Ablagen:** nur lesen, nur mit read_outside bzw. fetch_outside (gleiche Logik wie read/fetch). Diese Aktionen wertet das Autonomy Gate als Wirkung nach außen: auf Stufe 1–2 gesperrt, 3–4 mit Freigabe, 5 frei. read/fetch auf eine Datei außerhalb antworten mit diesem Hinweis. Suchen und Ändern nur in Ablagen.\n\n"
@@ -669,7 +887,8 @@ core_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote',
   "**Zugang:** eigene Google-Verbindung *plugin google-drive · Google* (OAuth, eingerichtet auf der Plugin-Seite). Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien.\n\n"
   "**Smart Files (Plugin-Vertrag 4):** fetch stellt eine Drive-Datei als Smart File bereit (Google Docs als DOCX oder PDF, Sheets als XLSX oder PDF, Slides als PDF; sonst PDF, Bilder, Text, CSV, Word, Excel bis maxFileBytes), z. B. als E-Mail-Anhang. save legt ein Smart File (asset:UUID, etwa einen Chat-Anhang oder ein Ergebnis von Office_File_Create) unverändert in einer beschreibbaren Ablage ab. Beides über den Kern-Workflow *Plugin Files*, der Owner und Scope aus dem Laufkontext prüft; ohne Smart Files im Lauf (z. B. zeitgesteuerte Aufträge) wird abgelehnt.\n\n"
   "**Dateien:** umbenennen, verschieben (nur zwischen beschreibbaren Ablagen), Ordner anlegen und löschen nur in den Papierkorb (30 Tage wiederherstellbar); eine Ablage selbst bleibt unangetastet.\n\n"
-  "**Schreiben:** Google Docs aus Markdown (Google wandelt HTML beim Hochladen um), anhängen und ersetzen nur in Ablagen mit Recht *Lesen und Schreiben*. Anhängen über die Docs-API am Ende (Bestand, Kommentare und Formatierung bleiben; Revision verhindert das Überschreiben gleichzeitiger Änderungen; Tabellen als Textzeilen). replace ändert einzelne Textstellen über die Docs-API: erst zählen, dann alle Änderungen oder keine; alles andere bleibt. overwrite lädt neu hoch, der vorige Stand bleibt im Versionsverlauf. Sheets: Zeilen anhängen als reine Werte (RAW, keine Formeln: Schutz vor eingeschleusten Formeln wie IMPORTXML). Kein endgültiges Löschen und kein Teilen.\n\n"
+  "**Schreiben:** Google Docs aus Markdown (Google wandelt HTML beim Hochladen um), anhängen und ersetzen nur in Ablagen mit Recht *Lesen und Schreiben*. Anhängen über die Docs-API am Ende (Bestand, Kommentare und Formatierung bleiben; Revision verhindert das Überschreiben gleichzeitiger Änderungen). replace ändert einzelne Textstellen über die Docs-API: erst zählen, dann alle Änderungen oder keine; alles andere bleibt. overwrite lädt neu hoch, der vorige Stand bleibt im Versionsverlauf. Sheets: Zeilen anhängen als reine Werte (RAW, keine Formeln: Schutz vor eingeschleusten Formeln wie IMPORTXML). Kein endgültiges Löschen und kein Teilen.\n\n"
+  "**Bilder in Google Docs:** nur Smart Files (`asset:UUID`) und bei overwrite vorhandene Bilder (`image:N`, so nennt read sie). Fremde Bildadressen lehnt *Plan Images* ab: Google würde sie abrufen, das wäre ein Abflusskanal ohne Freigabe. Google braucht eine Bildadresse, deshalb kommen die Bilder als DOCX in ein kurzlebiges Hilfsdokument in *Meine Ablage*; dessen Bildadressen (etwa 30 Minuten gültig) nutzt der eigentliche Schreibvorgang, danach kommt es in den Papierkorb. Fehlt ein Bild, wird nichts geschrieben.\n\n"
   "**Konfiguration:** Treffer, Lese- und Schreibgrenzen, Zeilen, Ebenen und Abrufe je Ebene im Knoten *Configuration*."}})
 def tool_workflow(tool, title, desc):
     # Eigenständiger Workflow je Werkzeug aus der gemeinsamen Vorlage; nur das Werkzeug in Configuration unterscheidet sie.
@@ -820,9 +1039,9 @@ tools = [
      'fields': [{'label': 'Datei oder Ordner', 'path': 'fileName'}, {'label': 'Neuer Name', 'path': 'name'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Zielordner', 'path': 'folderName'}, {'label': 'Format', 'path': 'format'},
                 {'label': 'Smart File', 'path': 'assetId'}, {'label': 'Datei-ID', 'path': 'fileId'}, {'label': 'Zielordner-ID', 'path': 'folderId'}]}},
   {'name': 'Google_Drive_Doc', 'workflow': 'Doc', 'effect': {'field': 'action', 'map': {'read': 'read', 'create': 'internal', 'append': 'internal', 'replace': 'internal', 'overwrite': 'internal'}, 'default': 'read'},
-   'description': 'Liest Google Docs und schreibt sie in den Google-Drive-Ablagen.\n\naction=read: Google Doc als Markdown lesen (fileId: id oder Link). action=create: neues Google Doc aus Markdown (title, content) in der Ablage ablage (leer, wenn nur eine beschreibbar ist); liefert id und Link. action=append: Markdown ans Ende eines Google Docs anhängen (fileId, fileName, content). action=replace: einzelne Textstellen ändern, auch in Tabellen (fileId, fileName, replacements); alles andere samt Formatierung, Bildern und Kommentaren bleibt. Für jede Änderung an einem bestehenden Doc nehmen, vorher read; passt eine Stelle nicht, wird nichts geändert. action=overwrite: nur für eine komplette Neufassung (fileId, fileName, content); Farben, Schriften und Bilder gehen verloren, der vorige Stand bleibt im Versionsverlauf von Google. War das Lesen gekürzt (truncated), nie overwrite, sondern append oder replace – sonst geht der Rest verloren. Nur in Ablagen mit Recht Lesen und Schreiben, ohne Freigaben an andere.' + SHARED,
+   'description': 'Liest Google Docs und schreibt sie in den Google-Drive-Ablagen.\n\naction=read: Google Doc als Markdown lesen (fileId: id oder Link); Bilder stehen darin als ![Alt](image:N). action=create: neues Google Doc aus Markdown (title, content) in der Ablage ablage (leer, wenn nur eine beschreibbar ist); liefert id und Link. action=append: Markdown ans Ende eines Google Docs anhängen (fileId, fileName, content). action=replace: einzelne Textstellen ändern, auch in Tabellen (fileId, fileName, replacements); alles andere samt Formatierung, Bildern und Kommentaren bleibt. Für jede Änderung an einem bestehenden Doc nehmen, vorher read; passt eine Stelle nicht, wird nichts geändert. action=overwrite: nur für eine komplette Neufassung (fileId, fileName, content); vorhandene Bilder bleiben, wenn ![Alt](image:N) aus read an der gewünschten Stelle steht, Farben und Schriften gehen verloren, der vorige Stand bleibt im Versionsverlauf von Google. Neue Bilder (create, append, overwrite): ![Alt](asset:UUID) aus einem Smart File; andere Bildadressen werden abgelehnt. War das Lesen gekürzt (truncated), nie overwrite, sondern append oder replace – sonst geht der Rest verloren. Nur in Ablagen mit Recht Lesen und Schreiben, ohne Freigaben an andere.' + SHARED,
    'params': [param('action', 'read, create, append, replace oder overwrite', True), param('ablage', 'create: Name der Ablage; leer, wenn nur eine beschreibbar ist'), param('fileId', 'read/append/replace/overwrite: id oder Link des Google Docs'),
-              param('title', 'create: Titel des Dokuments'), param('content', 'create/append/overwrite: Inhalt als Markdown (Überschriften, Listen, Tabellen, Links)'),
+              param('title', 'create: Titel des Dokuments'), param('content', 'create/append/overwrite: Inhalt als Markdown (Überschriften, Listen, Tabellen, Links, Trennlinien ---, Bilder als ![Alt](asset:UUID); bei overwrite auch ![Alt](image:N))'),
               param('replacements', 'replace: JSON-Array [{"old":"900 €","new":"1.000 €","count":1}]; old genau wie im Doc, reiner Text ohne Markdown-Zeichen, aus einem Absatz oder einer Tabellenzelle; count = Zahl der Stellen, an denen old vorkommt (Standard 1)'),
               param('fileName', 'Pflicht bei append/replace/overwrite: jetziger Name des Google Docs')],
    'display': {'version': 1, 'action': {'path': 'action', 'default': 'ein Google Doc schreiben', 'map': {
