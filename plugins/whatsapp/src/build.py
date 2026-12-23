@@ -3,7 +3,7 @@ import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
 SHARED = open(os.path.join(HERE, 'shared.js')).read()
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 GRAPH = 'https://graph.facebook.com/v25.0'
 HOOK_PATH = 'ai-xforce/plugin/whatsapp/public/webhook'
 MAX_FILE = 20 * 1024 * 1024
@@ -287,7 +287,9 @@ const RESULT = { answered: ['Beantwortet', 'ok'], no_output: ['Ohne Antwort', 'w
   no_sender: ['Absender ohne Nummer', 'warn'], paused: ['Auslöser pausiert', 'warn'], empty: ['Leere Nachricht', 'neutral'], rate_limit: ['Mengenbremse', 'warn'], rate_limit_sender: ['Mengenbremse', 'warn'], duplicate: ['Doppelte Zustellung von Meta', 'neutral'] };
 const result = r => { if (!r) return ['Noch keine Nachricht', 'neutral']; const m = String(r.lastResult ?? ''); if (m === 'running') return Date.now() - Date.parse(r.lastMessageAt || '') > 9e5 ? ['Keine Rückmeldung, bitte neu schreiben', 'warn'] : ['In Bearbeitung', 'neutral']; if (m === 'send_error:0') return ['Zustellung unklar', 'warn']; if (m.startsWith('send_error:')) return ['Antwort nicht zugestellt (' + m.slice(11) + ')', 'error']; return RESULT[m] ?? ['Ignoriert', 'neutral']; };
 // Nummern, die Meta noch nicht für die Cloud API freigeschaltet hat (Registrierung geht nur über die API), und die zuletzt genutzte Nummer.
-const pending = numbers.filter(n => n.status && n.status !== 'CONNECTED');
+// Metas Testnummern stehen dauerhaft auf PENDING und brauchen keine Registrierung; ebenso wenig Nummern, die schon Nachrichten geliefert haben.
+const needsRegister = n => !!n.status && n.status !== 'CONNECTED' && String(n.verified_name ?? '').trim().toLowerCase() !== 'test number' && !seen.some(r => String(r.phoneNumberId) === String(n.id) && r.lastMessageAt);
+const pending = numbers.filter(needsRegister);
 const latest = seen.filter(r => byId(r.phoneNumberId)).sort((a, b) => String(b.lastMessageAt).localeCompare(String(a.lastMessageAt)))[0];
 const BASE = '{{CONFIG:Public n8n URL}}'.replace(/\/+$/, ''), hookUrl = /^https:\/\/[^\s/?#]+/.test(BASE) ? BASE + '/webhook/""" + HOOK_PATH + r"""' : '';
 const DOC = 'https://github.com/rgies/ai-xforce-plugins/blob/main/plugins/whatsapp/README.md';
@@ -296,18 +298,18 @@ const sections = [
     links: [{ label: 'Anleitung', url: DOC }, { label: 'Meta-Apps', url: 'https://developers.facebook.com/apps/' }],
     items: [{ label: 'Status', value: !set ? 'Nicht eingerichtet' : problem ? 'Prüfen' : 'Verbunden', tone: !set ? 'neutral' : problem ? 'error' : 'ok' }, ...(set ? [{ label: 'WhatsApp-Business-Konto', value: String(settings.wabaId) }, { label: 'Nummern', value: problem ? '–' : String(numbers.length) }] : [])] },
   { type: 'form', id: 'connect', title: set ? 'Verbindung ändern' : 'Schritt 1 · Verbindung eintragen',
-    text: set ? 'Leere Felder lassen den gespeicherten Wert unverändert.' : '1. ID des WhatsApp-Business-Kontos: Meta-App → WhatsApp → „Ausprobieren“ („ID des Messaging-Kontos“).\n2. Zugangstoken: am besten ein dauerhaftes Token eines Systembenutzers mit whatsapp_business_messaging und whatsapp_business_management; das Token von „Ausprobieren“ läuft nach kurzer Zeit ab.\n3. App-Geheimcode: Meta-App → App-Einstellungen → Allgemeines.',
+    text: set ? 'Leere Felder lassen den gespeicherten Wert unverändert.' : '1. ID des WhatsApp-Business-Kontos: Meta-App → Anwendungsfälle → Auf WhatsApp verbinden → „Ausprobieren“ („ID des Messaging-Kontos“).\n2. Zugangstoken: am besten ein dauerhaftes Token eines Systemnutzers mit whatsapp_business_messaging und whatsapp_business_management; das Token von „Ausprobieren“ läuft nach kurzer Zeit ab.\n3. App-Geheimcode: Meta-App → App-Einstellungen → Allgemeines.',
     fields: [{ name: 'wabaId', label: 'ID des WhatsApp-Business-Kontos', type: 'text', required: true, placeholder: '123456789012345', ...(set ? { default: String(settings.wabaId) } : {}) },
              { name: 'accessToken', label: 'Zugangstoken', type: 'secret', required: !set, help: 'Dauerhaft nur im n8n-Zugang „plugin whatsapp · Meta“ gespeichert.' },
              { name: 'appSecret', label: 'App-Geheimcode', type: 'secret', required: !set, help: 'Prüft, dass Nachrichten wirklich von Meta kommen. Dauerhaft nur im n8n-Zugang „plugin whatsapp · App Secret“ gespeichert.' }],
     submit: { label: set ? 'Speichern' : 'Verbinden', action: 'connection-set' } },
 ];
 if (set) sections.push(
-  { type: 'status', id: 'webhook', title: 'Schritt 2 · Webhook bei Meta eintragen', text: 'Meta-App → WhatsApp → „Produktionseinrichtung“ → Webhooks: Adresse und Verifizierungstoken eintragen, „Bestätigen und speichern“, danach das Feld „messages“ abonnieren. Eine App hat nur eine Webhook-Adresse: Ein vorhandener Eintrag wird ersetzt. Echte Nachrichten kommen erst an, wenn die Meta-App veröffentlicht ist.',
+  { type: 'status', id: 'webhook', title: 'Schritt 2 · Webhook bei Meta eintragen', text: 'Meta-App → Anwendungsfälle → Auf WhatsApp verbinden → „Produktionseinrichtung“: Adresse und Verifizierungstoken eintragen, „Bestätigen und speichern“, danach das Feld „messages“ abonnieren. Eine App hat nur eine Webhook-Adresse: Ein vorhandener Eintrag wird ersetzt. Echte Nachrichten kommen erst an, wenn die Meta-App veröffentlicht ist.',
     items: [{ label: 'Callback-URL', value: hookUrl || 'öffentliche n8n-Adresse (https) fehlt', ...(hookUrl ? { copy: true } : { tone: 'error' }) }, { label: 'Verifizierungstoken', value: String(settings.verifyToken), copy: true }] },
   { type: 'rows', id: 'numbers', title: 'Schritt 3 · Nummer einem KI-Mitarbeiter zuordnen', text: 'Personalakte des KI-Mitarbeiters → Fähigkeiten → Auslöser → „WhatsApp-Nachrichten“: die Telefonnummer-ID eintragen. Schreiben dürfen nur interne Absender: ihre Nummer unter System Setup → E-Mail → Whitelist eintragen (nur sichtbar ab E-Mail-Modus 2; z. B. +4917012345678, Art Intern, Verwendung Absender).',
     columns: [{ key: 'number', label: 'Nummer' }, { key: 'name', label: 'Name' }, { key: 'id', label: 'Telefonnummer-ID' }, { key: 'last', label: 'Letzte Nachricht' }],
-    rows: numbers.map(n => { const r = seen.find(x => String(x.phoneNumberId) === String(n.id)), [status, tone] = n.status && n.status !== 'CONNECTED' ? ['Nicht registriert (' + String(n.status).slice(0, 30) + ')', 'error'] : result(r); return { id: String(n.id), cells: { number: String(n.display_phone_number || '–'), name: String(n.verified_name || '–'), id: String(n.id), last: when(r?.lastMessageAt) }, status, tone }; }), actions: [] },
+    rows: numbers.map(n => { const r = seen.find(x => String(x.phoneNumberId) === String(n.id)), [status, tone] = needsRegister(n) ? ['Nicht registriert (' + String(n.status).slice(0, 30) + ')', 'error'] : result(r); return { id: String(n.id), cells: { number: String(n.display_phone_number || '–'), name: String(n.verified_name || '–'), id: String(n.id), last: when(r?.lastMessageAt) }, status, tone }; }), actions: [] },
   ...(pending.length ? [{ type: 'form', id: 'register', title: 'Nummer bei Meta registrieren', text: 'Eine eigene Nummer kann erst senden und empfangen, wenn sie für die Cloud API registriert ist. Meta bietet das nur über die Schnittstelle an, dieses Formular erledigt es. Vorher die Nummer im WhatsApp Manager hinzufügen und per SMS oder Anruf bestätigen.',
     fields: [{ name: 'phoneNumberId', label: 'Nummer', type: 'select', required: true, options: pending.map(n => ({ value: String(n.id), label: label(n).slice(0, 120) })), ...(pending.length === 1 ? { default: String(pending[0].id) } : {}) },
              { name: 'pin', label: 'PIN (6 Ziffern)', type: 'secret', required: true, help: 'Hat die Nummer schon eine PIN für die Verifizierung in zwei Schritten, diese eintragen. Sonst wird die eingetragene PIN neu gesetzt: bitte sicher notieren, das Plugin speichert sie nicht.' }],
