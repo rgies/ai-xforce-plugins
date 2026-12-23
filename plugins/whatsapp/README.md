@@ -23,7 +23,7 @@ Mitarbeiter schreiben einem KI-Mitarbeiter per WhatsApp, die Antwort kommt autom
 ## Schritt 2 · Plugin installieren und verbinden
 *Einstellungen → Plugins → Verfügbar → WhatsApp → Installieren*, Zugriffe bestätigen, dann *Installiert → Setup*. Konto-ID, Zugangstoken und App-Geheimcode eintragen, **Verbinden**. Das Plugin speichert beide Geheimnisse in eigenen n8n-Zugängen, verbindet das Konto mit der App und zeigt die Nummern an.
 
-Metas Testnummer braucht keine Registrierung. Steht eine eigene Nummer auf „Nicht registriert“, erscheint das Formular **Nummer bei Meta registrieren**: sechsstellige PIN eintragen und registrieren. Hat die Nummer schon eine PIN, genau diese verwenden, sonst eine neue wählen und sicher notieren. Meta erlaubt zehn Versuche in 72 Stunden.
+Metas Testnummer registriert Meta normalerweise selbst. Steht eine Nummer trotzdem auf „Nicht registriert“, erscheint das Formular **Nummer bei Meta registrieren**: sechsstellige PIN eintragen und registrieren. Hat die Nummer schon eine PIN, genau diese verwenden, sonst eine neue wählen und sicher notieren. Meta erlaubt zehn Versuche in 72 Stunden.
 
 ## Schritt 3 · Webhook bei Meta eintragen
 In der Meta-App *Anwendungsfälle → Auf WhatsApp verbinden → Anpassen → Schritt 2: Produktionseinrichtung*: **Callback-URL** und **Verifizierungstoken** von der Plugin-Seite einfügen, *Bestätigen und speichern*, danach das Feld **messages** abonnieren.
@@ -57,7 +57,7 @@ Der KI-Mitarbeiter kennt nur die Namen, nicht die Nummern. **WhatsApp erlaubt fr
 |---|---|---|
 | „Verbindung prüfen“, „Zugangstoken ungültig oder abgelaufen“ | Token der Seite *Ausprobieren* oder widerrufen | Dauerhaftes Token eines Systemnutzers eintragen |
 | „dem Zugangstoken fehlen Rechte“ | Rechte oder Zuweisung des Systemnutzers fehlen | Beide Rechte vergeben, App und WhatsApp-Konto zuweisen |
-| „Nicht registriert“ | Eigene Nummer noch nicht für die Cloud API freigeschaltet | Formular *Nummer bei Meta registrieren* |
+| „Nicht registriert“, Nummer in WhatsApp nicht zu finden | Nummer noch nicht für die Cloud API freigeschaltet | Formular *Nummer bei Meta registrieren* |
 | „PIN falsch“ | Die Nummer hat schon eine andere PIN | Vorhandene PIN verwenden oder im WhatsApp Manager ändern |
 | Meta: „URL konnte nicht validiert werden“ | Verifizierungstoken falsch oder n8n nicht erreichbar | Beide Werte neu von der Plugin-Seite kopieren |
 | „Noch keine Nachricht“, obwohl geschrieben wurde | App nicht veröffentlicht, *messages* nicht abonniert oder App-Geheimcode falsch | Schritt 3 prüfen, App-Geheimcode neu eintragen |

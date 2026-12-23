@@ -3,7 +3,7 @@ import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
 SHARED = open(os.path.join(HERE, 'shared.js')).read()
-VERSION = '1.0.1'
+VERSION = '1.0.2'
 GRAPH = 'https://graph.facebook.com/v25.0'
 HOOK_PATH = 'ai-xforce/plugin/whatsapp/public/webhook'
 MAX_FILE = 20 * 1024 * 1024
@@ -287,8 +287,8 @@ const RESULT = { answered: ['Beantwortet', 'ok'], no_output: ['Ohne Antwort', 'w
   no_sender: ['Absender ohne Nummer', 'warn'], paused: ['Auslöser pausiert', 'warn'], empty: ['Leere Nachricht', 'neutral'], rate_limit: ['Mengenbremse', 'warn'], rate_limit_sender: ['Mengenbremse', 'warn'], duplicate: ['Doppelte Zustellung von Meta', 'neutral'] };
 const result = r => { if (!r) return ['Noch keine Nachricht', 'neutral']; const m = String(r.lastResult ?? ''); if (m === 'running') return Date.now() - Date.parse(r.lastMessageAt || '') > 9e5 ? ['Keine Rückmeldung, bitte neu schreiben', 'warn'] : ['In Bearbeitung', 'neutral']; if (m === 'send_error:0') return ['Zustellung unklar', 'warn']; if (m.startsWith('send_error:')) return ['Antwort nicht zugestellt (' + m.slice(11) + ')', 'error']; return RESULT[m] ?? ['Ignoriert', 'neutral']; };
 // Nummern, die Meta noch nicht für die Cloud API freigeschaltet hat (Registrierung geht nur über die API), und die zuletzt genutzte Nummer.
-// Metas Testnummern stehen dauerhaft auf PENDING und brauchen keine Registrierung; ebenso wenig Nummern, die schon Nachrichten geliefert haben.
-const needsRegister = n => !!n.status && n.status !== 'CONNECTED' && String(n.verified_name ?? '').trim().toLowerCase() !== 'test number' && !seen.some(r => String(r.phoneNumberId) === String(n.id) && r.lastMessageAt);
+// Senden und empfangen kann nur eine Nummer mit Status CONNECTED; das gilt auch für Metas Testnummer, falls deren automatische Registrierung ausblieb.
+const needsRegister = n => !!n.status && n.status !== 'CONNECTED';
 const pending = numbers.filter(needsRegister);
 const latest = seen.filter(r => byId(r.phoneNumberId)).sort((a, b) => String(b.lastMessageAt).localeCompare(String(a.lastMessageAt)))[0];
 const BASE = '{{CONFIG:Public n8n URL}}'.replace(/\/+$/, ''), hookUrl = /^https:\/\/[^\s/?#]+/.test(BASE) ? BASE + '/webhook/""" + HOOK_PATH + r"""' : '';
@@ -310,7 +310,7 @@ if (set) sections.push(
   { type: 'rows', id: 'numbers', title: 'Schritt 3 · Nummer einem KI-Mitarbeiter zuordnen', text: 'Personalakte des KI-Mitarbeiters → Fähigkeiten → Auslöser → „WhatsApp-Nachrichten“: die Telefonnummer-ID eintragen. Schreiben dürfen nur interne Absender: ihre Nummer unter System Setup → E-Mail → Whitelist eintragen (nur sichtbar ab E-Mail-Modus 2; z. B. +4917012345678, Art Intern, Verwendung Absender).',
     columns: [{ key: 'number', label: 'Nummer' }, { key: 'name', label: 'Name' }, { key: 'id', label: 'Telefonnummer-ID' }, { key: 'last', label: 'Letzte Nachricht' }],
     rows: numbers.map(n => { const r = seen.find(x => String(x.phoneNumberId) === String(n.id)), [status, tone] = needsRegister(n) ? ['Nicht registriert (' + String(n.status).slice(0, 30) + ')', 'error'] : result(r); return { id: String(n.id), cells: { number: String(n.display_phone_number || '–'), name: String(n.verified_name || '–'), id: String(n.id), last: when(r?.lastMessageAt) }, status, tone }; }), actions: [] },
-  ...(pending.length ? [{ type: 'form', id: 'register', title: 'Nummer bei Meta registrieren', text: 'Eine eigene Nummer kann erst senden und empfangen, wenn sie für die Cloud API registriert ist. Meta bietet das nur über die Schnittstelle an, dieses Formular erledigt es. Vorher die Nummer im WhatsApp Manager hinzufügen und per SMS oder Anruf bestätigen.',
+  ...(pending.length ? [{ type: 'form', id: 'register', title: 'Nummer bei Meta registrieren', text: 'Eine Nummer kann erst senden und empfangen, wenn sie für die Cloud API registriert ist; vorher ist sie bei WhatsApp nicht zu finden. Dieses Formular erledigt das. Eigene Nummern vorher im WhatsApp Manager hinzufügen und per SMS oder Anruf bestätigen; die Testnummer von Meta braucht nur die PIN.',
     fields: [{ name: 'phoneNumberId', label: 'Nummer', type: 'select', required: true, options: pending.map(n => ({ value: String(n.id), label: label(n).slice(0, 120) })), ...(pending.length === 1 ? { default: String(pending[0].id) } : {}) },
              { name: 'pin', label: 'PIN (6 Ziffern)', type: 'secret', required: true, help: 'Hat die Nummer schon eine PIN für die Verifizierung in zwei Schritten, diese eintragen. Sonst wird die eingetragene PIN neu gesetzt: bitte sicher notieren, das Plugin speichert sie nicht.' }],
     submit: { label: 'Registrieren', action: 'number-register' } }] : []),
