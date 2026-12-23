@@ -84,7 +84,7 @@ test("Ereignis: Nachrichtenarten, Gruppen, Status, unbekannte Formate", () => {
 
 test("Medien: Token nur an Meta-Hosts, Größe, Format, Binärname audio bzw. attachment", () => {
   const m = { phoneNumberId: PN, messageId: "b", sender: "+491701234567", text: "", mediaId: "12345", kind: "audio", fileName: "" };
-  const check = (body, x = m, statusCode = 200) => run("Trigger", "Check Media", [{ statusCode, body }], { "Has Media?": [x] })[0].json;
+  const check = (body, x = m, statusCode = 200) => run("Trigger", "Check Media", [{ statusCode, body }], { "Load Media?": [x] })[0].json;
   const good = { url: "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1", mime_type: "audio/ogg; codecs=opus", file_size: 4000 };
   assert.equal(check(good).ok, true);
   for (const url of ["https://evil.example/x", "https://fbsbx.com.evil.example/x", "https://evilfbsbx.com/x", "http://lookaside.fbsbx.com/x", "https://a@evil.example/fbsbx.com/"]) assert.equal(check({ ...good, url }).ok, false, url);
@@ -191,4 +191,29 @@ test("Seite: Beschreibung vor und nach der Einrichtung, ohne Geheimnisse", () =>
   const reg = page({ action: "number-register", values: { phoneNumberId: PN, pin: "123456" } })[0]; assert.deepEqual([reg.url, reg.body], [`https://graph.facebook.com/v25.0/${PN}/register`, { messaging_product: "whatsapp", pin: "123456" }]);
   assert.equal(page({ action: "number-register", values: { phoneNumberId: PN, pin: "12345" } })[0].status, 400);
   const broken = show({ "Read Settings": [settings], "List Numbers": [{ statusCode: 401, body: { error: { code: 190, message: "geheim" } } }] }); assert.equal(broken.status.label, "Verbindung prüfen"); assert.ok(!JSON.stringify(broken).includes("geheim"));
+});
+
+test("Vorprüfung: Medien erst laden, wenn der Kern den Absender zulässt; älterer Kern wie bisher", () => {
+  const m = { phoneNumberId: PN, messageId: "b", sender: "+491701234567", text: "", mediaId: "12345", kind: "audio", fileName: "" };
+  assert.deepEqual(run("Trigger", "Check Request", [m])[0].json, { triggerWorkflowId: "TriggerWf1", routeKey: PN, externalId: "", sender: "+491701234567", text: "", operation: "check" });
+  const res = run("Trigger", "Check Result", [{ status: "allowed", reason: "" }, { status: "ignored", reason: "no_message_id" }, { status: "ignored", reason: "not_allowed" }, { status: "ignored", reason: "paused" }, { error: "Plugin-Eingang: …" }], { "Has Media?": [m, m, m, m, m] }).map((x) => x.json);
+  assert.deepEqual(res.map((x) => x.load), [true, true, false, false, false]); assert.equal(res[0].why, undefined); assert.equal(res[2].mediaId, "12345");
+  const c = wf("Trigger").connections, next = (n, o = 0) => c[n].main[o].map((t) => t.node);
+  assert.deepEqual([next("Has Media?"), next("Load Media?"), next("Load Media?", 1)], [["Check Request"], ["Media Request"], ["Prepare Call"]], "kein Weg zum Download an der Prüfung vorbei");
+  assert.deepEqual(Object.entries(c).filter(([, v]) => v.main.flat().some((t) => t.node === "Media Request")).map(([k]) => k), ["Load Media?"]);
+  assert.equal(run("Trigger", "Prepare Call", [res[2]])[0].json.externalId, "b", "der abgelehnte Versuch wird im Kern protokolliert");
+});
+
+test("Neustart: abgebrochene Nachrichten einmal je Absender melden, älterer Kern ohne Wirkung", () => {
+  const op = (nodes) => run("Trigger", "Interrupted Request", [{}], nodes)[0].json;
+  const start = { event: "init", timestamp: "2026-12-23T01:00:40.000Z" };
+  assert.equal(op({ "Instance Start": [start] }).before, "2026-12-23T01:00:10.000Z", "gleich nach dem Start mit Abstand"); assert.equal(op({ "Instance Start": [start], "Wait 10 Minutes": [start] }).before, "2026-12-23T01:00:40.000Z");
+  assert.deepEqual(op({}), { triggerWorkflowId: "TriggerWf1", routeKey: "", externalId: "", sender: "", text: "", operation: "interrupted", before: "" });
+  const e = (over = {}) => ({ routeKey: PN, sender: "+491701234567", externalId: "a", receivedAt: "2026-12-23T01:00:00.000Z", ...over });
+  const out = run("Trigger", "Interrupted Replies", [{ status: "interrupted", closed: 4, entries: [e(), e({ externalId: "b", receivedAt: "2026-12-23T01:01:00.000Z" }), e({ sender: "+491701234568" }), e({ sender: "x" }), e({ routeKey: "../x" })] }]);
+  assert.deepEqual(out.map((x) => [x.json.to, x.json.lastMessageAt]), [["491701234567", "2026-12-23T01:01:00.000Z"], ["491701234568", "2026-12-23T01:00:00.000Z"]]);
+  assert.match(out[0].json.text, /Bitte schick sie noch einmal/); assert.equal(run("Trigger", "Reply Chunks", out)[0].json.lastResult, "interrupted");
+  assert.deepEqual(run("Trigger", "Interrupted Replies", [{ error: "Plugin-Eingang: Auslöser ist nicht eindeutig zugeordnet" }]), []);
+  assert.deepEqual(node("Trigger", "Instance Start").parameters.events, ["init"]);
+  assert.ok(node("Trigger", "Wait 10 Minutes").position[1] > node("Trigger", "Interrupted Request").position[1], "sonst wartet n8n zuerst und die Sofortprüfung entfällt");
 });

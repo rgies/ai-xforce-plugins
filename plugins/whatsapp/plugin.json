@@ -2,7 +2,7 @@
  "format": 1,
  "id": "whatsapp",
  "name": "WhatsApp",
- "version": "1.0.2",
+ "version": "1.1.0",
  "pluginApi": 6,
  "description": "KI-Mitarbeiter per WhatsApp erreichen: Text, Sprachnachrichten, Bilder und PDF; die Antwort kommt automatisch zurück. Werkzeug Whatsapp Send für Benachrichtigungen an eingetragene Empfänger. Über die WhatsApp Cloud API mit eigener Meta-App.",
  "requires": [
@@ -352,6 +352,94 @@
       }
      },
      {
+      "name": "Check Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1540,
+       220
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Vorprüfung im Kern, bevor etwas von Meta geladen wird: darf dieser Absender schreiben? externalId leer: ein älterer Kern antwortet dann no_message_id und startet nichts.\nreturn $input.all().map(it => ({ json: { triggerWorkflowId: $workflow.id, routeKey: it.json.phoneNumberId, externalId: '', sender: it.json.sender, text: '', operation: 'check' } }));"
+      }
+     },
+     {
+      "name": "Check Sender",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+       1760,
+       220
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "source": "database",
+       "workflowId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{WORKFLOW:Plugin Ingress}}"
+       },
+       "workflowInputs": {
+        "mappingMode": "autoMapInputData",
+        "value": {},
+        "matchingColumns": [],
+        "schema": [],
+        "attemptToConvertTypes": false,
+        "convertFieldsToString": false
+       },
+       "mode": "each",
+       "options": {
+        "waitForSubWorkflow": true
+       }
+      }
+     },
+     {
+      "name": "Check Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1980,
+       220
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Laden nur bei allowed (oder älterem Kern ohne Vorprüfung). Sonst geht die Nachricht ohne Medien an den Kern, der sie protokolliert und ablehnt.\nconst src = $('Has Media?').all().map(i => i.json);\nreturn $input.all().map((it, i) => { const r = it.json ?? {}, load = r.status === 'allowed' || (r.status === 'ignored' && r.reason === 'no_message_id'); return { json: { ...src[i], load, ...(load ? {} : { why: 'Prüfung des Absenders nicht bestanden' }) } }; });"
+      }
+     },
+     {
+      "name": "Load Media?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       2200,
+       220
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.load === true }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
       "name": "Media Request",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -411,7 +499,7 @@
       ],
       "parameters": {
        "mode": "runOnceForAllItems",
-       "jsCode": "// Adresse der Mediendatei: nur Meta-Hosts bekommen das Zugangstoken; Größe vor dem Laden prüfen.\nconst src = $('Has Media?').all().map(i => i.json);\nconst TYPES = { audio: /^audio\\//, file: /^(application\\/pdf|image\\/(png|jpeg))$/ };\nreturn $input.all().map((it, i) => {\n  const m = src[i], b = it.json?.body ?? {}, mime = String(b.mime_type ?? '').split(';')[0].trim().toLowerCase(), url = String(b.url ?? ''), size = Number(b.file_size) || 0;\n  const host = (url.match(/^https:\\/\\/([a-z0-9.-]+)\\//i) ?? [])[1]?.toLowerCase() ?? '';\n  const why = Number(it.json?.statusCode) !== 200 || !/(^|\\.)(fbsbx\\.com|facebook\\.com|fbcdn\\.net|whatsapp\\.net)$/.test(host) ? 'nicht abrufbar' : !TYPES[m.kind].test(mime) ? 'Format nicht unterstützt' : size > 20971520 ? 'größer als 20 MB' : '';\n  return { json: { ...m, ok: !why, why, url, mime } };\n});"
+       "jsCode": "// Adresse der Mediendatei: nur Meta-Hosts bekommen das Zugangstoken; Größe vor dem Laden prüfen.\nconst src = $('Load Media?').all().map(i => i.json);\nconst TYPES = { audio: /^audio\\//, file: /^(application\\/pdf|image\\/(png|jpeg))$/ };\nreturn $input.all().map((it, i) => {\n  const m = src[i], b = it.json?.body ?? {}, mime = String(b.mime_type ?? '').split(';')[0].trim().toLowerCase(), url = String(b.url ?? ''), size = Number(b.file_size) || 0;\n  const host = (url.match(/^https:\\/\\/([a-z0-9.-]+)\\//i) ?? [])[1]?.toLowerCase() ?? '';\n  const why = Number(it.json?.statusCode) !== 200 || !/(^|\\.)(fbsbx\\.com|facebook\\.com|fbcdn\\.net|whatsapp\\.net)$/.test(host) ? 'nicht abrufbar' : !TYPES[m.kind].test(mime) ? 'Format nicht unterstützt' : size > 20971520 ? 'größer als 20 MB' : '';\n  return { json: { ...m, ok: !why, why, url, mime } };\n});"
       }
      },
      {
@@ -876,6 +964,108 @@
       "onError": "continueRegularOutput"
      },
      {
+      "name": "Instance Start",
+      "type": "n8n-nodes-base.n8nTrigger",
+      "typeVersion": 1,
+      "position": [
+       2640,
+       420
+      ],
+      "parameters": {
+       "events": [
+        "init"
+       ]
+      }
+     },
+     {
+      "name": "Wait 10 Minutes",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+       2860,
+       780
+      ],
+      "parameters": {
+       "amount": 10,
+       "unit": "minutes"
+      }
+     },
+     {
+      "name": "Every 30 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+       2860,
+       600
+      ],
+      "parameters": {
+       "rule": {
+        "interval": [
+         {
+          "field": "minutes",
+          "minutesInterval": 30
+         }
+        ]
+       }
+      }
+     },
+     {
+      "name": "Interrupted Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       3080,
+       500
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Nachrichten, deren Lauf ein Neustart von n8n abgebrochen hat, beim Kern erfragen. Direkt nach dem Start 30 Sekunden Abstand: Was während des Starts eintraf, kann schon laufen.\n// Zehn Minuten später mit der genauen Startzeit; ohne Start (alle 30 Minuten) gilt die Zeitgrenze des Kerns.\nconst t = $('Instance Start').isExecuted ? Date.parse($('Instance Start').first().json.timestamp) || Date.now() - 6e5 : NaN;\nconst before = Number.isFinite(t) ? new Date($('Wait 10 Minutes').isExecuted ? t : t - 3e4).toISOString() : '';\nreturn [{ json: { triggerWorkflowId: $workflow.id, routeKey: '', externalId: '', sender: '', text: '', operation: 'interrupted', before } }];"
+      }
+     },
+     {
+      "name": "Close Interrupted",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.3,
+      "position": [
+       3300,
+       500
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "source": "database",
+       "workflowId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{WORKFLOW:Plugin Ingress}}"
+       },
+       "workflowInputs": {
+        "mappingMode": "autoMapInputData",
+        "value": {},
+        "matchingColumns": [],
+        "schema": [],
+        "attemptToConvertTypes": false,
+        "convertFieldsToString": false
+       },
+       "mode": "each",
+       "options": {
+        "waitForSubWorkflow": true
+       }
+      }
+     },
+     {
+      "name": "Interrupted Replies",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       3520,
+       420
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Je Nummer und Absender ein Hinweis (fester Text, ohne LLM). Der Kern meldet jeden Beleg nur einmal; ein älterer Kern meldet einen Fehler, dann passiert nichts.\nconst rows = new Map();\nfor (const e of Array.isArray($input.first().json.entries) ? $input.first().json.entries : []) {\n  if (!/^[0-9]{5,25}$/.test(String(e?.routeKey)) || !/^\\+[1-9][0-9]{6,14}$/.test(String(e?.sender))) continue;\n  const k = e.routeKey + '|' + e.sender, old = rows.get(k); if (!old || old.receivedAt < e.receivedAt) rows.set(k, e);\n}\nreturn [...rows.values()].map(e => ({ json: { phoneNumberId: String(e.routeKey), to: String(e.sender).slice(1), lastResult: 'interrupted', lastMessageAt: String(e.receivedAt),\n  text: 'Deine letzte Nachricht konnte ich wegen einer technischen Unterbrechung nicht fertig bearbeiten. Bitte schick sie noch einmal. Falls es ein Auftrag war: Schau vorher kurz nach, ob er schon erledigt ist.' } }));"
+      }
+     },
+     {
       "name": "Documentation",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
@@ -886,7 +1076,7 @@
       "parameters": {
        "width": 860,
        "height": 420,
-       "content": "## 💬 WhatsApp - Auslöser\n**Funktion:** Öffentlicher Webhook der WhatsApp Cloud API (`ai-xforce/plugin/whatsapp/public/webhook`). GET beantwortet die Prüfung von Meta mit dem Verify-Token, POST nimmt Nachrichten an, startet über *Plugin Ingress* den zugeordneten KI-Mitarbeiter und schickt dessen Antwort an den Absender zurück.\n\n**Echtheit:** `X-Hub-Signature-256` über den Rohinhalt (Crypto-Knoten, App-Secret im Zugang *plugin whatsapp · App Secret*). Ohne Signaturkopf oder über 1 MB entsteht gar kein Lauf (*Only Run If*); ohne gültige Signatur oder ohne Einrichtung endet er still. Meta bekommt sofort 200; Wiederholungen fängt der Duplikatschutz im Kern ab.\n\n**Inhalt:** Text, Sprachnachrichten (Umwandlung erst im Kern nach dessen Prüfungen), Bilder und PDF bis 20 MB. Video, Sticker, Standort, Gruppen und Reaktionen werden ignoriert.\n\n**Rechte:** Welcher KI-Mitarbeiter läuft, wer schreiben darf und wie oft, entscheidet nur der Kern (*Agent Triggers*, Whitelist, Mengenbremse). Feste Hinweise gehen nur an angenommene Absender.\n\n**Daten:** Läufe werden nicht gespeichert. *Numbers* hält je Telefonnummer-ID Zeitpunkt und Ergebnis der letzten Nachricht, ohne Inhalt und Absender; *Recipients* den Zeitpunkt der letzten vom Kern angenommenen Nachricht eingetragener Empfänger (24-Stunden-Fenster)."
+       "content": "## 💬 WhatsApp - Auslöser\n**Funktion:** Öffentlicher Webhook der WhatsApp Cloud API (`ai-xforce/plugin/whatsapp/public/webhook`). GET beantwortet die Prüfung von Meta mit dem Verify-Token, POST nimmt Nachrichten an, startet über *Plugin Ingress* den zugeordneten KI-Mitarbeiter und schickt dessen Antwort an den Absender zurück.\n\n**Echtheit:** `X-Hub-Signature-256` über den Rohinhalt (Crypto-Knoten, App-Secret im Zugang *plugin whatsapp · App Secret*). Ohne Signaturkopf oder über 1 MB entsteht gar kein Lauf (*Only Run If*); ohne gültige Signatur oder ohne Einrichtung endet er still. Meta bekommt sofort 200; Wiederholungen fängt der Duplikatschutz im Kern ab.\n\n**Medien:** erst nach der Vorprüfung im Kern laden (*Check Sender*); von nicht freigegebenen Absendern wird nichts heruntergeladen.\n\n**Neustart:** Bricht n8n einen Lauf ab, bittet das Plugin den Absender, neu zu schreiben (gleich nach dem Start, zehn Minuten später und alle 30 Minuten, *Close Interrupted*).\n\n**Inhalt:** Text, Sprachnachrichten (Umwandlung erst im Kern nach dessen Prüfungen), Bilder und PDF bis 20 MB. Video, Sticker, Standort, Gruppen und Reaktionen werden ignoriert.\n\n**Rechte:** Welcher KI-Mitarbeiter läuft, wer schreiben darf und wie oft, entscheidet nur der Kern (*Agent Triggers*, Whitelist, Mengenbremse). Feste Hinweise gehen nur an angenommene Absender.\n\n**Daten:** Läufe werden nicht gespeichert. *Numbers* hält je Telefonnummer-ID Zeitpunkt und Ergebnis der letzten Nachricht, ohne Inhalt und Absender; *Recipients* den Zeitpunkt der letzten vom Kern angenommenen Nachricht eingetragener Empfänger (24-Stunden-Fenster)."
       }
      }
     ],
@@ -1006,6 +1196,39 @@
        ]
       ]
      },
+     "Check Request": {
+      "main": [
+       [
+        {
+         "node": "Check Sender",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Check Sender": {
+      "main": [
+       [
+        {
+         "node": "Check Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Check Result": {
+      "main": [
+       [
+        {
+         "node": "Load Media?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
      "Media Request": {
       "main": [
        [
@@ -1104,6 +1327,77 @@
        ]
       ]
      },
+     "Instance Start": {
+      "main": [
+       [
+        {
+         "node": "Interrupted Request",
+         "type": "main",
+         "index": 0
+        },
+        {
+         "node": "Wait 10 Minutes",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Wait 10 Minutes": {
+      "main": [
+       [
+        {
+         "node": "Interrupted Request",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Every 30 Minutes": {
+      "main": [
+       [
+        {
+         "node": "Interrupted Request",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Interrupted Request": {
+      "main": [
+       [
+        {
+         "node": "Close Interrupted",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Close Interrupted": {
+      "main": [
+       [
+        {
+         "node": "Interrupted Replies",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Interrupted Replies": {
+      "main": [
+       [
+        {
+         "node": "Reply Chunks",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
      "Reply Chunks": {
       "main": [
        [
@@ -1138,6 +1432,24 @@
       ]
      },
      "Has Media?": {
+      "main": [
+       [
+        {
+         "node": "Check Request",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Prepare Call",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Load Media?": {
       "main": [
        [
         {
@@ -2281,7 +2593,7 @@
       ],
       "parameters": {
        "mode": "runOnceForAllItems",
-       "jsCode": "// Gemeinsame Bausteine (Auslöser und Werkzeug): Markdown → WhatsApp-Format, Aufteilen langer Texte, verständliche Meta-Fehler.\n// Muster bewusst linear bzw. begrenzt: Agententexte dürfen den Task Runner von n8n nie blockieren (vier Nachrichten fassen höchstens 16.000 Zeichen).\nconst toWhatsApp = v => String(v ?? '').slice(0, 20000).replace(/\\r\\n?/g, '\\n').split(/(```[\\s\\S]*?```)/).map((part, i) => {\n  if (i % 2) return part.replace(/^```[A-Za-z0-9_+-]*\\n/, '```\\n');\n  return part.split('\\n').filter(l => !(/^[\\s:|-]+$/.test(l) && l.includes('---'))).map(l => {\n    const table = l.length > 2 && l.trim().startsWith('|') && l.trim().endsWith('|') ? l.trim().slice(1, -1).split('|').map(c => c.trim()).join(' | ') : l;\n    const h = table.trim().match(/^#{1,6}\\s+(\\S.*)$/);\n    const s = (h ? h[1].replace(/ #{1,6}$/, '').replace(/\\*\\*|__/g, '') : table)\n      .replace(/!\\[([^\\]]{0,300})\\]\\([^)\\s]{1,2000}\\)/g, '$1')\n      .replace(/\\[([^\\]]{1,300})\\]\\((https?:\\/\\/[^)\\s]{1,2000})\\)/g, (m, t, u) => t === u ? u : t + ' (' + u + ')')\n      .replace(/\\*\\*(?=\\S)(.{1,1000}?)(?<=\\S)\\*\\*/g, '*$1*').replace(/(^|[^\\w])__(?=\\S)(.{1,1000}?)(?<=\\S)__(?!\\w)/g, '$1*$2*').replace(/~~(?=\\S)(.{1,1000}?)(?<=\\S)~~/g, '~$1~')\n      .replace(/^(\\s*)[*+]\\s+/, '$1- ');\n    return h ? '*' + s + '*' : s;\n  }).join('\\n');\n}).join('').replace(/\\n{3,}/g, '\\n\\n').trim();\n// WhatsApp erlaubt 4096 Zeichen je Nachricht: an Absätzen, Zeilen oder Wörtern teilen, höchstens vier Nachrichten.\nconst chunks = (v, size = 4000, max = 4) => {\n  const out = []; let rest = String(v ?? '').trim();\n  while (rest && out.length < max) {\n    if (rest.length <= size) { out.push(rest); rest = ''; break; }\n    const cut = rest.slice(0, size), at = [cut.lastIndexOf('\\n\\n'), cut.lastIndexOf('\\n'), cut.lastIndexOf(' ')].find(n => n > size / 2) ?? size;\n    out.push(rest.slice(0, at).trim()); rest = rest.slice(at).trim();\n  }\n  if (rest) out[out.length - 1] = out[out.length - 1].slice(0, size - 20).trim() + '\\n… (gekürzt)';\n  return out;\n};\n// Antwort der Graph API (fullResponse, neverError) → null bei Erfolg, sonst { code, text }.\nconst graphError = r => {\n  const s = Number(r?.statusCode), e = r?.body?.error;\n  if (s >= 200 && s < 300 && !e) return null;\n  const code = Number(e?.code) || s || 0;\n  const text = code === 190 || s === 401 ? 'Zugangstoken ungültig oder abgelaufen'\n    : code === 131047 ? 'letzte Nachricht des Empfängers ist länger als 24 Stunden her'\n    : code === 133005 ? 'PIN falsch (die Nummer hat bereits eine PIN für die Verifizierung in zwei Schritten)'\n    : code === 133016 ? 'zu viele Registrierungen dieser Nummer, frühestens in 72 Stunden erneut versuchen'\n    : code === 133010 ? 'die Nummer ist bei Meta noch nicht registriert'\n    : code === 131030 ? 'Empfänger steht nicht in der Empfängerliste der Meta-Testnummer'\n    : [4, 80007, 130429, 131056].includes(code) ? 'zu viele Nachrichten, später erneut versuchen'\n    : code === 10 || (code >= 200 && code < 300) || s === 403 ? 'dem Zugangstoken fehlen Rechte (whatsapp_business_messaging, whatsapp_business_management)'\n    : !s ? 'Meta ist nicht erreichbar' : 'Meta meldet Fehler ' + code;\n  return { code, text };\n};\n\n// Seite: Verbindung, Webhook, Nummern, Empfänger. Token und App-Secret werden nie angezeigt.\nconst pick = (a, b) => ($(a).isExecuted ? $(a) : $(b)).all().map(i => i.json).filter(r => r && r.id !== undefined);\nconst settings = pick('Read Settings After', 'Read Settings').find(r => r.key === 'main'), recipients = pick('Read Recipients After', 'Read Recipients');\nconst people = $('Read Personnel').all().map(i => i.json).filter(p => p && p.id !== undefined), seen = $('Read Numbers').all().map(i => i.json).filter(r => r && r.phoneNumberId);\nconst agents = people.filter(p => { try { return JSON.parse(p.profile || '{}').employeeType !== 'Human'; } catch { return true; } }).filter(p => String(p.workflowId ?? '').length);\nconst agent = id => people.find(p => Number(p.memberId) === Number(id))?.name ?? 'Mitarbeiter ' + id;\nconst when = v => Number.isFinite(Date.parse(v || '')) ? new Date(v).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', dateStyle: 'short', timeStyle: 'short' }) : '–';\nconst set = settings?.configured === true, res = $('List Numbers').isExecuted ? $('List Numbers').first().json : null, problem = set ? graphError(res) : null;\nconst numbers = set && !problem && Array.isArray(res.body?.data) ? res.body.data.filter(n => /^[0-9]{5,25}$/.test(String(n?.id ?? ''))).slice(0, 100) : [];\nconst label = n => String(n.display_phone_number || n.id) + (n.verified_name ? ' · ' + n.verified_name : ''), byId = id => numbers.find(n => String(n.id) === String(id));\nconst RESULT = { answered: ['Beantwortet', 'ok'], no_output: ['Ohne Antwort', 'warn'], failed: ['Lauf fehlgeschlagen', 'error'], not_assigned: ['Kein KI-Mitarbeiter zugeordnet', 'error'], not_allowed: ['Absender nicht in der Whitelist', 'warn'],\n  no_sender: ['Absender ohne Nummer', 'warn'], paused: ['Auslöser pausiert', 'warn'], empty: ['Leere Nachricht', 'neutral'], rate_limit: ['Mengenbremse', 'warn'], rate_limit_sender: ['Mengenbremse', 'warn'], duplicate: ['Doppelte Zustellung von Meta', 'neutral'] };\nconst result = r => { if (!r) return ['Noch keine Nachricht', 'neutral']; const m = String(r.lastResult ?? ''); if (m === 'running') return Date.now() - Date.parse(r.lastMessageAt || '') > 9e5 ? ['Keine Rückmeldung, bitte neu schreiben', 'warn'] : ['In Bearbeitung', 'neutral']; if (m === 'send_error:0') return ['Zustellung unklar', 'warn']; if (m.startsWith('send_error:')) return ['Antwort nicht zugestellt (' + m.slice(11) + ')', 'error']; return RESULT[m] ?? ['Ignoriert', 'neutral']; };\n// Nummern, die Meta noch nicht für die Cloud API freigeschaltet hat (Registrierung geht nur über die API), und die zuletzt genutzte Nummer.\n// Senden und empfangen kann nur eine Nummer mit Status CONNECTED; das gilt auch für Metas Testnummer, falls deren automatische Registrierung ausblieb.\nconst needsRegister = n => !!n.status && n.status !== 'CONNECTED';\nconst pending = numbers.filter(needsRegister);\nconst latest = seen.filter(r => byId(r.phoneNumberId)).sort((a, b) => String(b.lastMessageAt).localeCompare(String(a.lastMessageAt)))[0];\nconst BASE = '{{CONFIG:Public n8n URL}}'.replace(/\\/+$/, ''), hookUrl = /^https:\\/\\/[^\\s/?#]+/.test(BASE) ? BASE + '/webhook/ai-xforce/plugin/whatsapp/public/webhook' : '';\nconst DOC = 'https://github.com/rgies/ai-xforce-plugins/blob/main/plugins/whatsapp/README.md';\nconst sections = [\n  { type: 'status', id: 'connection', title: 'Verbindung zu Meta', text: !set ? 'Noch nicht eingerichtet. Du brauchst eine Meta-App mit WhatsApp (WhatsApp Cloud API); die Anleitung führt Schritt für Schritt durch.' : problem ? 'Meta lehnt den Abruf der Nummern ab: ' + problem.text + '.' : 'Verbunden. Die Nummern unten kommen direkt aus deinem WhatsApp-Business-Konto.',\n    links: [{ label: 'Anleitung', url: DOC }, { label: 'Meta-Apps', url: 'https://developers.facebook.com/apps/' }],\n    items: [{ label: 'Status', value: !set ? 'Nicht eingerichtet' : problem ? 'Prüfen' : 'Verbunden', tone: !set ? 'neutral' : problem ? 'error' : 'ok' }, ...(set ? [{ label: 'WhatsApp-Business-Konto', value: String(settings.wabaId) }, { label: 'Nummern', value: problem ? '–' : String(numbers.length) }] : [])] },\n  { type: 'form', id: 'connect', title: set ? 'Verbindung ändern' : 'Schritt 1 · Verbindung eintragen',\n    text: set ? 'Leere Felder lassen den gespeicherten Wert unverändert.' : '1. ID des WhatsApp-Business-Kontos: Meta-App → Anwendungsfälle → Auf WhatsApp verbinden → „Ausprobieren“ („ID des Messaging-Kontos“).\\n2. Zugangstoken: am besten ein dauerhaftes Token eines Systemnutzers mit whatsapp_business_messaging und whatsapp_business_management; das Token von „Ausprobieren“ läuft nach kurzer Zeit ab.\\n3. App-Geheimcode: Meta-App → App-Einstellungen → Allgemeines.',\n    fields: [{ name: 'wabaId', label: 'ID des WhatsApp-Business-Kontos', type: 'text', required: true, placeholder: '123456789012345', ...(set ? { default: String(settings.wabaId) } : {}) },\n             { name: 'accessToken', label: 'Zugangstoken', type: 'secret', required: !set, help: 'Dauerhaft nur im n8n-Zugang „plugin whatsapp · Meta“ gespeichert.' },\n             { name: 'appSecret', label: 'App-Geheimcode', type: 'secret', required: !set, help: 'Prüft, dass Nachrichten wirklich von Meta kommen. Dauerhaft nur im n8n-Zugang „plugin whatsapp · App Secret“ gespeichert.' }],\n    submit: { label: set ? 'Speichern' : 'Verbinden', action: 'connection-set' } },\n];\nif (set) sections.push(\n  { type: 'status', id: 'webhook', title: 'Schritt 2 · Webhook bei Meta eintragen', text: 'Meta-App → Anwendungsfälle → Auf WhatsApp verbinden → „Produktionseinrichtung“: Adresse und Verifizierungstoken eintragen, „Bestätigen und speichern“, danach das Feld „messages“ abonnieren. Eine App hat nur eine Webhook-Adresse: Ein vorhandener Eintrag wird ersetzt. Echte Nachrichten kommen erst an, wenn die Meta-App veröffentlicht ist.',\n    items: [{ label: 'Callback-URL', value: hookUrl || 'öffentliche n8n-Adresse (https) fehlt', ...(hookUrl ? { copy: true } : { tone: 'error' }) }, { label: 'Verifizierungstoken', value: String(settings.verifyToken), copy: true }] },\n  { type: 'rows', id: 'numbers', title: 'Schritt 3 · Nummer einem KI-Mitarbeiter zuordnen', text: 'Personalakte des KI-Mitarbeiters → Fähigkeiten → Auslöser → „WhatsApp-Nachrichten“: die Telefonnummer-ID eintragen. Schreiben dürfen nur interne Absender: ihre Nummer unter System Setup → E-Mail → Whitelist eintragen (nur sichtbar ab E-Mail-Modus 2; z. B. +4917012345678, Art Intern, Verwendung Absender).',\n    columns: [{ key: 'number', label: 'Nummer' }, { key: 'name', label: 'Name' }, { key: 'id', label: 'Telefonnummer-ID' }, { key: 'last', label: 'Letzte Nachricht' }],\n    rows: numbers.map(n => { const r = seen.find(x => String(x.phoneNumberId) === String(n.id)), [status, tone] = needsRegister(n) ? ['Nicht registriert (' + String(n.status).slice(0, 30) + ')', 'error'] : result(r); return { id: String(n.id), cells: { number: String(n.display_phone_number || '–'), name: String(n.verified_name || '–'), id: String(n.id), last: when(r?.lastMessageAt) }, status, tone }; }), actions: [] },\n  ...(pending.length ? [{ type: 'form', id: 'register', title: 'Nummer bei Meta registrieren', text: 'Eine Nummer kann erst senden und empfangen, wenn sie für die Cloud API registriert ist; vorher ist sie bei WhatsApp nicht zu finden. Dieses Formular erledigt das. Eigene Nummern vorher im WhatsApp Manager hinzufügen und per SMS oder Anruf bestätigen; die Testnummer von Meta braucht nur die PIN.',\n    fields: [{ name: 'phoneNumberId', label: 'Nummer', type: 'select', required: true, options: pending.map(n => ({ value: String(n.id), label: label(n).slice(0, 120) })), ...(pending.length === 1 ? { default: String(pending[0].id) } : {}) },\n             { name: 'pin', label: 'PIN (6 Ziffern)', type: 'secret', required: true, help: 'Hat die Nummer schon eine PIN für die Verifizierung in zwei Schritten, diese eintragen. Sonst wird die eingetragene PIN neu gesetzt: bitte sicher notieren, das Plugin speichert sie nicht.' }],\n    submit: { label: 'Registrieren', action: 'number-register' } }] : []),\n  { type: 'form', id: 'recipient', title: 'Optional · Benachrichtigungen von sich aus', text: 'Nur nötig, wenn ein KI-Mitarbeiter unaufgefordert schreiben soll; Antworten funktionieren ohne Eintrag. Für das Werkzeug „Whatsapp Send“: An wen darf ein KI-Mitarbeiter von sich aus schreiben? WhatsApp erlaubt das nur binnen 24 Stunden, nachdem der Empfänger dieser Nummer zuletzt geschrieben hat, und nur an interne Absender der Whitelist. Gleicher Name ersetzt den Eintrag.',\n    fields: [{ name: 'memberId', label: 'KI-Mitarbeiter', type: 'select', required: true, options: agents.map(p => ({ value: String(p.memberId), label: p.name })), ...(agents.length === 1 ? { default: String(agents[0].memberId) } : {}) },\n             { name: 'phoneNumberId', label: 'Schreibt mit der Nummer', type: 'select', required: true, options: numbers.map(n => ({ value: String(n.id), label: label(n).slice(0, 120) })), ...(numbers.length === 1 ? { default: String(numbers[0].id) } : {}) },\n             { name: 'name', label: 'Name des Empfängers', type: 'text', required: true, placeholder: 'Robert' }, { name: 'number', label: 'WhatsApp-Nummer', type: 'text', required: true, placeholder: '+49 170 12345678' }],\n    submit: { label: 'Eintragen', action: 'recipient-set' } },\n  { type: 'rows', id: 'recipients', title: 'Optional · Empfänger der KI-Mitarbeiter', text: 'In der Personalakte unter Fähigkeiten „Whatsapp Send“ freigeben.',\n    columns: [{ key: 'agent', label: 'KI-Mitarbeiter' }, { key: 'name', label: 'Empfänger' }, { key: 'number', label: 'Nummer' }, { key: 'from', label: 'Von' }],\n    rows: recipients.sort((a, b) => agent(a.memberId).localeCompare(agent(b.memberId)) || String(a.name).localeCompare(String(b.name))).map(r => { const t = Date.parse(r.lastInboundAt || ''), open = Number.isFinite(t) && Date.now() - t < 864e5;\n      return { id: String(r.id), cells: { agent: agent(r.memberId), name: String(r.name), number: String(r.number), from: byId(r.phoneNumberId) ? String(byId(r.phoneNumberId).display_phone_number) : String(r.phoneNumberId) }, tone: open ? 'ok' : 'neutral', status: open ? 'Erreichbar bis ' + when(new Date(t + 864e5).toISOString()) : 'Muss zuerst schreiben' }; }),\n    actions: [{ label: 'Entfernen', action: 'recipient-remove', danger: true }] });\nconst status = !set ? { label: 'Einrichtung offen', tone: 'warn' } : problem ? { label: 'Verbindung prüfen', tone: 'error' } : pending.length && pending.length === numbers.length ? { label: 'Nummer registrieren', tone: 'warn' } : !latest ? { label: 'Wartet auf erste Nachricht', tone: 'warn' } : result(latest)[1] === 'error' ? { label: 'Letzte Nachricht prüfen', tone: 'warn' } : { label: 'Bereit', tone: 'ok' };\nconst msg = $('Action Message').isExecuted ? $('Action Message').first().json.message : undefined;\nreturn [{ json: { status: 200, body: { version: 1, title: 'WhatsApp', status, sections, ...(msg ? { message: msg } : {}) } } }];"
+       "jsCode": "// Gemeinsame Bausteine (Auslöser und Werkzeug): Markdown → WhatsApp-Format, Aufteilen langer Texte, verständliche Meta-Fehler.\n// Muster bewusst linear bzw. begrenzt: Agententexte dürfen den Task Runner von n8n nie blockieren (vier Nachrichten fassen höchstens 16.000 Zeichen).\nconst toWhatsApp = v => String(v ?? '').slice(0, 20000).replace(/\\r\\n?/g, '\\n').split(/(```[\\s\\S]*?```)/).map((part, i) => {\n  if (i % 2) return part.replace(/^```[A-Za-z0-9_+-]*\\n/, '```\\n');\n  return part.split('\\n').filter(l => !(/^[\\s:|-]+$/.test(l) && l.includes('---'))).map(l => {\n    const table = l.length > 2 && l.trim().startsWith('|') && l.trim().endsWith('|') ? l.trim().slice(1, -1).split('|').map(c => c.trim()).join(' | ') : l;\n    const h = table.trim().match(/^#{1,6}\\s+(\\S.*)$/);\n    const s = (h ? h[1].replace(/ #{1,6}$/, '').replace(/\\*\\*|__/g, '') : table)\n      .replace(/!\\[([^\\]]{0,300})\\]\\([^)\\s]{1,2000}\\)/g, '$1')\n      .replace(/\\[([^\\]]{1,300})\\]\\((https?:\\/\\/[^)\\s]{1,2000})\\)/g, (m, t, u) => t === u ? u : t + ' (' + u + ')')\n      .replace(/\\*\\*(?=\\S)(.{1,1000}?)(?<=\\S)\\*\\*/g, '*$1*').replace(/(^|[^\\w])__(?=\\S)(.{1,1000}?)(?<=\\S)__(?!\\w)/g, '$1*$2*').replace(/~~(?=\\S)(.{1,1000}?)(?<=\\S)~~/g, '~$1~')\n      .replace(/^(\\s*)[*+]\\s+/, '$1- ');\n    return h ? '*' + s + '*' : s;\n  }).join('\\n');\n}).join('').replace(/\\n{3,}/g, '\\n\\n').trim();\n// WhatsApp erlaubt 4096 Zeichen je Nachricht: an Absätzen, Zeilen oder Wörtern teilen, höchstens vier Nachrichten.\nconst chunks = (v, size = 4000, max = 4) => {\n  const out = []; let rest = String(v ?? '').trim();\n  while (rest && out.length < max) {\n    if (rest.length <= size) { out.push(rest); rest = ''; break; }\n    const cut = rest.slice(0, size), at = [cut.lastIndexOf('\\n\\n'), cut.lastIndexOf('\\n'), cut.lastIndexOf(' ')].find(n => n > size / 2) ?? size;\n    out.push(rest.slice(0, at).trim()); rest = rest.slice(at).trim();\n  }\n  if (rest) out[out.length - 1] = out[out.length - 1].slice(0, size - 20).trim() + '\\n… (gekürzt)';\n  return out;\n};\n// Antwort der Graph API (fullResponse, neverError) → null bei Erfolg, sonst { code, text }.\nconst graphError = r => {\n  const s = Number(r?.statusCode), e = r?.body?.error;\n  if (s >= 200 && s < 300 && !e) return null;\n  const code = Number(e?.code) || s || 0;\n  const text = code === 190 || s === 401 ? 'Zugangstoken ungültig oder abgelaufen'\n    : code === 131047 ? 'letzte Nachricht des Empfängers ist länger als 24 Stunden her'\n    : code === 133005 ? 'PIN falsch (die Nummer hat bereits eine PIN für die Verifizierung in zwei Schritten)'\n    : code === 133016 ? 'zu viele Registrierungen dieser Nummer, frühestens in 72 Stunden erneut versuchen'\n    : code === 133010 ? 'die Nummer ist bei Meta noch nicht registriert'\n    : code === 131030 ? 'Empfänger steht nicht in der Empfängerliste der Meta-Testnummer'\n    : [4, 80007, 130429, 131056].includes(code) ? 'zu viele Nachrichten, später erneut versuchen'\n    : code === 10 || (code >= 200 && code < 300) || s === 403 ? 'dem Zugangstoken fehlen Rechte (whatsapp_business_messaging, whatsapp_business_management)'\n    : !s ? 'Meta ist nicht erreichbar' : 'Meta meldet Fehler ' + code;\n  return { code, text };\n};\n\n// Seite: Verbindung, Webhook, Nummern, Empfänger. Token und App-Secret werden nie angezeigt.\nconst pick = (a, b) => ($(a).isExecuted ? $(a) : $(b)).all().map(i => i.json).filter(r => r && r.id !== undefined);\nconst settings = pick('Read Settings After', 'Read Settings').find(r => r.key === 'main'), recipients = pick('Read Recipients After', 'Read Recipients');\nconst people = $('Read Personnel').all().map(i => i.json).filter(p => p && p.id !== undefined), seen = $('Read Numbers').all().map(i => i.json).filter(r => r && r.phoneNumberId);\nconst agents = people.filter(p => { try { return JSON.parse(p.profile || '{}').employeeType !== 'Human'; } catch { return true; } }).filter(p => String(p.workflowId ?? '').length);\nconst agent = id => people.find(p => Number(p.memberId) === Number(id))?.name ?? 'Mitarbeiter ' + id;\nconst when = v => Number.isFinite(Date.parse(v || '')) ? new Date(v).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', dateStyle: 'short', timeStyle: 'short' }) : '–';\nconst set = settings?.configured === true, res = $('List Numbers').isExecuted ? $('List Numbers').first().json : null, problem = set ? graphError(res) : null;\nconst numbers = set && !problem && Array.isArray(res.body?.data) ? res.body.data.filter(n => /^[0-9]{5,25}$/.test(String(n?.id ?? ''))).slice(0, 100) : [];\nconst label = n => String(n.display_phone_number || n.id) + (n.verified_name ? ' · ' + n.verified_name : ''), byId = id => numbers.find(n => String(n.id) === String(id));\nconst RESULT = { answered: ['Beantwortet', 'ok'], no_output: ['Ohne Antwort', 'warn'], failed: ['Lauf fehlgeschlagen', 'error'], interrupted: ['Durch Neustart abgebrochen', 'warn'], not_assigned: ['Kein KI-Mitarbeiter zugeordnet', 'error'], not_allowed: ['Absender nicht in der Whitelist', 'warn'],\n  no_sender: ['Absender ohne Nummer', 'warn'], paused: ['Auslöser pausiert', 'warn'], empty: ['Leere Nachricht', 'neutral'], rate_limit: ['Mengenbremse', 'warn'], rate_limit_sender: ['Mengenbremse', 'warn'], duplicate: ['Doppelte Zustellung von Meta', 'neutral'] };\nconst result = r => { if (!r) return ['Noch keine Nachricht', 'neutral']; const m = String(r.lastResult ?? ''); if (m === 'running') return Date.now() - Date.parse(r.lastMessageAt || '') > 9e5 ? ['Keine Rückmeldung, bitte neu schreiben', 'warn'] : ['In Bearbeitung', 'neutral']; if (m === 'send_error:0') return ['Zustellung unklar', 'warn']; if (m.startsWith('send_error:')) return ['Antwort nicht zugestellt (' + m.slice(11) + ')', 'error']; return RESULT[m] ?? ['Ignoriert', 'neutral']; };\n// Nummern, die Meta noch nicht für die Cloud API freigeschaltet hat (Registrierung geht nur über die API), und die zuletzt genutzte Nummer.\n// Senden und empfangen kann nur eine Nummer mit Status CONNECTED; das gilt auch für Metas Testnummer, falls deren automatische Registrierung ausblieb.\nconst needsRegister = n => !!n.status && n.status !== 'CONNECTED';\nconst pending = numbers.filter(needsRegister);\nconst latest = seen.filter(r => byId(r.phoneNumberId)).sort((a, b) => String(b.lastMessageAt).localeCompare(String(a.lastMessageAt)))[0];\nconst BASE = '{{CONFIG:Public n8n URL}}'.replace(/\\/+$/, ''), hookUrl = /^https:\\/\\/[^\\s/?#]+/.test(BASE) ? BASE + '/webhook/ai-xforce/plugin/whatsapp/public/webhook' : '';\nconst DOC = 'https://github.com/rgies/ai-xforce-plugins/blob/main/plugins/whatsapp/README.md';\nconst sections = [\n  { type: 'status', id: 'connection', title: 'Verbindung zu Meta', text: !set ? 'Noch nicht eingerichtet. Du brauchst eine Meta-App mit WhatsApp (WhatsApp Cloud API); die Anleitung führt Schritt für Schritt durch.' : problem ? 'Meta lehnt den Abruf der Nummern ab: ' + problem.text + '.' : 'Verbunden. Die Nummern unten kommen direkt aus deinem WhatsApp-Business-Konto.',\n    links: [{ label: 'Anleitung', url: DOC }, { label: 'Meta-Apps', url: 'https://developers.facebook.com/apps/' }],\n    items: [{ label: 'Status', value: !set ? 'Nicht eingerichtet' : problem ? 'Prüfen' : 'Verbunden', tone: !set ? 'neutral' : problem ? 'error' : 'ok' }, ...(set ? [{ label: 'WhatsApp-Business-Konto', value: String(settings.wabaId) }, { label: 'Nummern', value: problem ? '–' : String(numbers.length) }] : [])] },\n  { type: 'form', id: 'connect', title: set ? 'Verbindung ändern' : 'Schritt 1 · Verbindung eintragen',\n    text: set ? 'Leere Felder lassen den gespeicherten Wert unverändert.' : '1. ID des WhatsApp-Business-Kontos: Meta-App → Anwendungsfälle → Auf WhatsApp verbinden → „Ausprobieren“ („ID des Messaging-Kontos“).\\n2. Zugangstoken: am besten ein dauerhaftes Token eines Systemnutzers mit whatsapp_business_messaging und whatsapp_business_management; das Token von „Ausprobieren“ läuft nach kurzer Zeit ab.\\n3. App-Geheimcode: Meta-App → App-Einstellungen → Allgemeines.',\n    fields: [{ name: 'wabaId', label: 'ID des WhatsApp-Business-Kontos', type: 'text', required: true, placeholder: '123456789012345', ...(set ? { default: String(settings.wabaId) } : {}) },\n             { name: 'accessToken', label: 'Zugangstoken', type: 'secret', required: !set, help: 'Dauerhaft nur im n8n-Zugang „plugin whatsapp · Meta“ gespeichert.' },\n             { name: 'appSecret', label: 'App-Geheimcode', type: 'secret', required: !set, help: 'Prüft, dass Nachrichten wirklich von Meta kommen. Dauerhaft nur im n8n-Zugang „plugin whatsapp · App Secret“ gespeichert.' }],\n    submit: { label: set ? 'Speichern' : 'Verbinden', action: 'connection-set' } },\n];\nif (set) sections.push(\n  { type: 'status', id: 'webhook', title: 'Schritt 2 · Webhook bei Meta eintragen', text: 'Meta-App → Anwendungsfälle → Auf WhatsApp verbinden → „Produktionseinrichtung“: Adresse und Verifizierungstoken eintragen, „Bestätigen und speichern“, danach das Feld „messages“ abonnieren. Eine App hat nur eine Webhook-Adresse: Ein vorhandener Eintrag wird ersetzt. Echte Nachrichten kommen erst an, wenn die Meta-App veröffentlicht ist.',\n    items: [{ label: 'Callback-URL', value: hookUrl || 'öffentliche n8n-Adresse (https) fehlt', ...(hookUrl ? { copy: true } : { tone: 'error' }) }, { label: 'Verifizierungstoken', value: String(settings.verifyToken), copy: true }] },\n  { type: 'rows', id: 'numbers', title: 'Schritt 3 · Nummer einem KI-Mitarbeiter zuordnen', text: 'Personalakte des KI-Mitarbeiters → Fähigkeiten → Auslöser → „WhatsApp-Nachrichten“: die Telefonnummer-ID eintragen. Schreiben dürfen nur interne Absender: ihre Nummer unter System Setup → E-Mail → Whitelist eintragen (nur sichtbar ab E-Mail-Modus 2; z. B. +4917012345678, Art Intern, Verwendung Absender).',\n    columns: [{ key: 'number', label: 'Nummer' }, { key: 'name', label: 'Name' }, { key: 'id', label: 'Telefonnummer-ID' }, { key: 'last', label: 'Letzte Nachricht' }],\n    rows: numbers.map(n => { const r = seen.find(x => String(x.phoneNumberId) === String(n.id)), [status, tone] = needsRegister(n) ? ['Nicht registriert (' + String(n.status).slice(0, 30) + ')', 'error'] : result(r); return { id: String(n.id), cells: { number: String(n.display_phone_number || '–'), name: String(n.verified_name || '–'), id: String(n.id), last: when(r?.lastMessageAt) }, status, tone }; }), actions: [] },\n  ...(pending.length ? [{ type: 'form', id: 'register', title: 'Nummer bei Meta registrieren', text: 'Eine Nummer kann erst senden und empfangen, wenn sie für die Cloud API registriert ist; vorher ist sie bei WhatsApp nicht zu finden. Dieses Formular erledigt das. Eigene Nummern vorher im WhatsApp Manager hinzufügen und per SMS oder Anruf bestätigen; die Testnummer von Meta braucht nur die PIN.',\n    fields: [{ name: 'phoneNumberId', label: 'Nummer', type: 'select', required: true, options: pending.map(n => ({ value: String(n.id), label: label(n).slice(0, 120) })), ...(pending.length === 1 ? { default: String(pending[0].id) } : {}) },\n             { name: 'pin', label: 'PIN (6 Ziffern)', type: 'secret', required: true, help: 'Hat die Nummer schon eine PIN für die Verifizierung in zwei Schritten, diese eintragen. Sonst wird die eingetragene PIN neu gesetzt: bitte sicher notieren, das Plugin speichert sie nicht.' }],\n    submit: { label: 'Registrieren', action: 'number-register' } }] : []),\n  { type: 'form', id: 'recipient', title: 'Optional · Benachrichtigungen von sich aus', text: 'Nur nötig, wenn ein KI-Mitarbeiter unaufgefordert schreiben soll; Antworten funktionieren ohne Eintrag. Für das Werkzeug „Whatsapp Send“: An wen darf ein KI-Mitarbeiter von sich aus schreiben? WhatsApp erlaubt das nur binnen 24 Stunden, nachdem der Empfänger dieser Nummer zuletzt geschrieben hat, und nur an interne Absender der Whitelist. Gleicher Name ersetzt den Eintrag.',\n    fields: [{ name: 'memberId', label: 'KI-Mitarbeiter', type: 'select', required: true, options: agents.map(p => ({ value: String(p.memberId), label: p.name })), ...(agents.length === 1 ? { default: String(agents[0].memberId) } : {}) },\n             { name: 'phoneNumberId', label: 'Schreibt mit der Nummer', type: 'select', required: true, options: numbers.map(n => ({ value: String(n.id), label: label(n).slice(0, 120) })), ...(numbers.length === 1 ? { default: String(numbers[0].id) } : {}) },\n             { name: 'name', label: 'Name des Empfängers', type: 'text', required: true, placeholder: 'Robert' }, { name: 'number', label: 'WhatsApp-Nummer', type: 'text', required: true, placeholder: '+49 170 12345678' }],\n    submit: { label: 'Eintragen', action: 'recipient-set' } },\n  { type: 'rows', id: 'recipients', title: 'Optional · Empfänger der KI-Mitarbeiter', text: 'In der Personalakte unter Fähigkeiten „Whatsapp Send“ freigeben.',\n    columns: [{ key: 'agent', label: 'KI-Mitarbeiter' }, { key: 'name', label: 'Empfänger' }, { key: 'number', label: 'Nummer' }, { key: 'from', label: 'Von' }],\n    rows: recipients.sort((a, b) => agent(a.memberId).localeCompare(agent(b.memberId)) || String(a.name).localeCompare(String(b.name))).map(r => { const t = Date.parse(r.lastInboundAt || ''), open = Number.isFinite(t) && Date.now() - t < 864e5;\n      return { id: String(r.id), cells: { agent: agent(r.memberId), name: String(r.name), number: String(r.number), from: byId(r.phoneNumberId) ? String(byId(r.phoneNumberId).display_phone_number) : String(r.phoneNumberId) }, tone: open ? 'ok' : 'neutral', status: open ? 'Erreichbar bis ' + when(new Date(t + 864e5).toISOString()) : 'Muss zuerst schreiben' }; }),\n    actions: [{ label: 'Entfernen', action: 'recipient-remove', danger: true }] });\nconst status = !set ? { label: 'Einrichtung offen', tone: 'warn' } : problem ? { label: 'Verbindung prüfen', tone: 'error' } : pending.length && pending.length === numbers.length ? { label: 'Nummer registrieren', tone: 'warn' } : !latest ? { label: 'Wartet auf erste Nachricht', tone: 'warn' } : result(latest)[1] === 'error' ? { label: 'Letzte Nachricht prüfen', tone: 'warn' } : { label: 'Bereit', tone: 'ok' };\nconst msg = $('Action Message').isExecuted ? $('Action Message').first().json.message : undefined;\nreturn [{ json: { status: 200, body: { version: 1, title: 'WhatsApp', status, sections, ...(msg ? { message: msg } : {}) } } }];"
       }
      },
      {

@@ -39,8 +39,10 @@ Jetzt der Nummer schreiben. Die Plugin-Seite zeigt je Nummer, wann die letzte Na
 
 ## Was passiert mit einer Nachricht
 1. Das Plugin prüft die Signatur von Meta. Anfragen ohne gültige Signatur verwirft es still.
-2. Der Kern prüft Absender, Duplikate und Mengenbremse und startet den zugeordneten KI-Mitarbeiter. Unbekannte Absender bekommen keine Antwort; der Versuch steht im Eingangsprotokoll.
+2. Der Kern prüft Absender, Duplikate und Mengenbremse und startet den zugeordneten KI-Mitarbeiter. Sprachnachrichten, Bilder und PDF lädt das Plugin erst, wenn der Absender freigegeben ist. Unbekannte Absender bekommen keine Antwort; der Versuch steht im Eingangsprotokoll.
 3. Die Antwort geht an den Absender. Überschriften, Fettschrift und Tabellen werden ins WhatsApp-Format übertragen; lange Antworten kommen in bis zu vier Nachrichten.
+
+Startet n8n neu, während der KI-Mitarbeiter arbeitet, bekommt der Absender den Hinweis, die Nachricht noch einmal zu schicken. Sie wird nicht von selbst wiederholt, weil ein Auftrag schon teilweise ausgeführt sein kann.
 
 Je Absender führt der KI-Mitarbeiter einen fortlaufenden Dialog. Bilder und PDF gehen bis 20 MB, Bilder als PNG oder JPEG. Videos, Sticker, Standorte, Reaktionen und Gruppen werden ignoriert.
 
@@ -61,7 +63,8 @@ Der KI-Mitarbeiter kennt nur die Namen, nicht die Nummern. **WhatsApp erlaubt fr
 | „PIN falsch“ | Die Nummer hat schon eine andere PIN | Vorhandene PIN verwenden oder im WhatsApp Manager ändern |
 | Meta: „URL konnte nicht validiert werden“ | Verifizierungstoken falsch oder n8n nicht erreichbar | Beide Werte neu von der Plugin-Seite kopieren |
 | „Noch keine Nachricht“, obwohl geschrieben wurde | App nicht veröffentlicht, *messages* nicht abonniert oder App-Geheimcode falsch | Schritt 3 prüfen, App-Geheimcode neu eintragen |
-| „Kein KI-Mitarbeiter zugeordnet“ | Auslöser fehlt, Telefonnummer-ID falsch oder Plugin neu installiert | Auslöser entfernen und neu anlegen (Schritt 4.1) |
+| „Kein KI-Mitarbeiter zugeordnet“ | Auslöser fehlt oder Telefonnummer-ID falsch | Auslöser prüfen, notfalls entfernen und neu anlegen (Schritt 4.1). Eine Neuinstallation übernimmt ihn, wenn das Plugin ohne „Auch Daten …“ entfernt wurde |
+| „Durch Neustart abgebrochen“ | n8n wurde während der Bearbeitung neu gestartet | Der Absender hat einen Hinweis bekommen und schickt die Nachricht noch einmal |
 | „Keine Rückmeldung, bitte neu schreiben“ | n8n wurde während des Laufs neu gestartet | Nachricht noch einmal schreiben |
 | „Zustellung unklar“ | Meta hat beim Senden nicht rechtzeitig geantwortet | In WhatsApp nachsehen, ob die Antwort da ist |
 | „Absender nicht in der Whitelist“ | Nummer fehlt oder andere Schreibweise | Schritt 4.2, mit Landesvorwahl und ohne Leerzeichen |
