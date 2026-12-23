@@ -41,7 +41,7 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 4);
-  assert.equal(p.version, "1.9.0");
+  assert.equal(p.version, "1.9.1");
   assert.ok(p.requires.includes("WORKFLOW:Plugin Files"), "Smart Files nur über den Kern");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
@@ -579,6 +579,25 @@ test("Docs ändern: nur die genannten Stellen, erst zählen, alles oder nichts, 
   const w = wf("Doc");
   assert.deepEqual(w.connections["Plan Doc Replace"].main[0][0].node, "Doc Append OK?");
   assert.equal(w.connections["Route File"].main.length, w.nodes.find((n) => n.name === "Route File").parameters.rules.values.length, "jede Route verbunden");
+});
+
+test("Datei-Uploads: vorher immer ein Google-Aufruf ohne Datei, damit ein abgelaufener Zugang erneuert ist", () => {
+  const { nodes, connections } = wf("Drive");
+  const isGoogle = (n) => n.parameters.nodeCredentialType === "googleOAuth2Api", byName = Object.fromEntries(nodes.map((n) => [n.name, n]));
+  // Alle Wege vom Start: Wer einen Upload mit Datei erreicht, war vorher bei Google.
+  const reached = new Set(), seen = new Set(), stack = [["Start", false]];
+  while (stack.length) {
+    const [name, warm] = stack.pop(), key = name + warm;
+    if (seen.has(key)) continue; seen.add(key);
+    const n = byName[name];
+    if (n.parameters.contentType === "binaryData") { reached.add(name); assert.ok(warm, name + " ohne vorherigen Google-Aufruf"); }
+    for (const o of connections[name]?.main ?? []) for (const x of o) stack.push([x.node, warm || isGoogle(n)]);
+  }
+  assert.deepEqual([...reached].sort(), ["Google Image Upload", "Google Upload File"]);
+  const about = /drive\/v3\/about\?fields=kind$/;
+  assert.match(plan({ tool: "Google_Drive", action: "save", assetId: "asset:" + ASSET, ablage: "Belege" }).url, about);
+  const create = plan({ tool: "Google_Drive_Doc", action: "create", title: "T", content: "x" });
+  assert.match(run("Drive", "Plan Images", [{ html: `<img src="asset:${ASSET}">` }], { Plan: [create], Configuration: [cfg] })[0].url, about);
 });
 
 test("Freigabekarte: Namen im Klartext, und nur der echte Name bei Google zählt", () => {
