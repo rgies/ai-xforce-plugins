@@ -41,7 +41,7 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 4);
-  assert.equal(p.version, "1.8.0");
+  assert.equal(p.version, "1.9.0");
   assert.ok(p.requires.includes("WORKFLOW:Plugin Files"), "Smart Files nur über den Kern");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
@@ -151,7 +151,7 @@ test("Eingaben: Datei-ID aus Link, Grenzen für Inhalt und Zeilen, Ablage beim A
 
 test("Docs schreiben: create und overwrite über HTML, neues Doc in der Ablage", () => {
   const base = plan({ tool: "Google_Drive_Doc", action: "create", title: "Bericht", content: "# Hallo" });
-  const created = run("Drive", "Build Upload", [{ html: "<h1>Hallo</h1>" }], { Plan: [base] })[0];
+  const created = run("Drive", "Build Upload", [{}], { "Content to HTML": [{ html: "<h1>Hallo</h1>" }], Plan: [base] })[0];
   assert.equal(created.route, "create");
   assert.match(created.url, /upload\/drive\/v3\/files\?uploadType=multipart/);
   const meta = JSON.parse(created.raw.split("\r\n\r\n")[1].split("\r\n")[0]);
@@ -159,7 +159,7 @@ test("Docs schreiben: create und overwrite über HTML, neues Doc in der Ablage",
   assert.match(meta.description, /AI-XForce \(Katrin\)/);
   const app = plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, fileName: "Konzept", content: "Neu" });
   const ev = { route: "export", file: { id: FILE, name: "Konzept", ablage: "Belege" } };
-  const over = run("Drive", "Build Upload", [{ html: "<p>Neu</p>" }], { Plan: [plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, fileName: "Konzept", content: "Neu" })], Evaluate: [ev] })[0];
+  const over = run("Drive", "Build Upload", [{}], { "Content to HTML": [{ html: "<p>Neu</p>" }], Plan: [plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, fileName: "Konzept", content: "Neu" })], Evaluate: [ev] })[0];
   assert.ok(!over.raw.includes("Alt"));
   const ok = run("Drive", "Format Write", [{ statusCode: 200, body: { documentId: FILE, replies: [] } }], { Plan: [app], Evaluate: [{ ...ev, file: { ...ev.file, link: "https://docs.google.com/x" } }] })[0];
   assert.deepEqual([ok.ok, ok.ablage, ok.link], [true, "Belege", "https://docs.google.com/x"]);
@@ -172,14 +172,15 @@ test("Docs schreiben: nur einfache Formatierung, keine Bilder oder Skripte; Gren
   const base = plan({ tool: "Google_Drive_Doc", action: "create", title: "Bericht", content: "x" });
   const evil = '<h2 onclick="x()">Titel</h2><p>Text <img src="https://evil.example/?q=geheim"> <a href="https://ok.example/a" onmouseover="y()">Link</a> <a href="javascript:alert(1)">js</a></p>'
     + '<script>alert(1)</script><style>p{background:url(https://evil.example/s)}</style><iframe src="https://evil.example"></iframe><p style="background:url(https://evil.example/b)">S</p><!-- k -->';
-  const r = run("Drive", "Build Upload", [{ html: evil }], { Plan: [base] })[0];
+  const r = run("Drive", "Build Upload", [{}], { "Content to HTML": [{ html: evil }], Plan: [base] })[0];
   const body = r.raw.split("text/html; charset=UTF-8\r\n\r\n")[1];
-  assert.ok(!/evil\.example|<img|<script|<style|<iframe|onclick|onmouseover|javascript:|style=/i.test(body), body);
+  assert.ok(!/evil\.example|<img|<script|<iframe|onclick|onmouseover|javascript:|style=/i.test(body), body);
+  assert.deepEqual(body.match(/<style>/g), ["<style>"], "nur das feste Grundformat");
   assert.match(body, /<h2>Titel<\/h2>/);
   assert.match(body, /<a href="https:\/\/ok\.example\/a">Link<\/a>/);
   assert.match(r.boundary, /^xforce[a-z0-9]+$/);
   assert.ok(r.raw.startsWith("--" + r.boundary + "\r\n") && r.raw.endsWith("\r\n--" + r.boundary + "--\r\n"));
-  assert.notEqual(run("Drive", "Build Upload", [{ html: "<p>a</p>" }], { Plan: [base] })[0].boundary, r.boundary, "je Aufruf neu");
+  assert.notEqual(run("Drive", "Build Upload", [{}], { "Content to HTML": [{ html: "<p>a</p>" }], Plan: [base] })[0].boundary, r.boundary, "je Aufruf neu");
   assert.match(node("Drive", "Google Create").parameters.rawContentType, /boundary=' \+ \$json\.boundary/);
   assert.match(node("Drive", "Google Upload File").parameters.headerParameters.parameters[0].value, /\$json\.boundary/);
   // Jede erlaubte Aktion hat eine Wirkung im Gate (Standardwirkung read nur für ungültige Aktionen).
@@ -188,9 +189,9 @@ test("Docs schreiben: nur einfache Formatierung, keine Bilder oder Skripte; Gren
 
 test("Lesen formatiert: Markdown gekürzt, Zeilen begrenzt", () => {
   const ev = (route) => ({ route, file: { id: FILE, name: "X", ablage: "Belege" } });
-  const md = run("Drive", "Format Read", [{ markdown: "# Titel\n\n\n\nText" }], { Evaluate: [ev("export")], Configuration: [cfg] })[0];
+  const md = run("Drive", "Format Read", [{ markdown: "# Titel\n\n\n\nText" }], { Evaluate: [ev("export")], Configuration: [cfg], "Clean Export": [{ images: 0 }] })[0];
   assert.deepEqual([md.format, md.content], ["markdown", "# Titel\n\nText"]);
-  const long = run("Drive", "Format Read", [{ markdown: "x".repeat(cfg.maxReadChars + 5) }], { Evaluate: [ev("export")], Configuration: [cfg] })[0];
+  const long = run("Drive", "Format Read", [{ markdown: "x".repeat(cfg.maxReadChars + 5) }], { Evaluate: [ev("export")], Configuration: [cfg], "Clean Export": [{ images: 0 }] })[0];
   assert.equal(long.truncated, true); assert.equal(long.content.length, cfg.maxReadChars);
   const rows = run("Drive", "Format Read", [{ statusCode: 200, body: { range: "Tabelle1!A1:C3", values: [["a", "b"], ["1", "2"]] } }], { Evaluate: [ev("rows")], Configuration: [cfg] })[0];
   assert.deepEqual(rows.rows, [["a", "b"], ["1", "2"]]);
@@ -386,37 +387,149 @@ test("Smart Files: save legt ein Smart File unverändert in einer beschreibbaren
   assert.equal(node("Drive", "Google Upload File").parameters.contentType, "binaryData");
 });
 
-test("Docs anhängen: Docs-API am Ende, Struktur aus Markdown, Revision geschützt", () => {
-  const app = plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, fileName: "Konzept", content: "## Neu\n\nText mit **fett**, *kursiv*, `code` und [Link](https://ok.example) und [böse](javascript:x) ![Bild](https://evil.example/q)\nzweite Zeile\n\n- eins\n- zwei\n\n1. a\n2. b\n\n> Zitat\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```\nx = 1\n```" });
+// Kleines Abbild der Docs-API: Zeichenliste mit Positionen wie bei Google (Tabelle, Zeile, Zelle und Bild zählen je eine Position).
+function docs(text, requests) {
+  const d = [{ sec: 1 }, ...text].map((c) => (typeof c === "string" ? { c } : c));
+  const inside = (r) => assert.ok(r.startIndex >= 1 && r.endIndex <= d.length && r.endIndex > r.startIndex, JSON.stringify(r));
+  for (const q of requests) {
+    const [kind, v] = Object.entries(q)[0];
+    if (kind === "insertText") { assert.ok(v.location.index < d.length && (d[v.location.index].c ?? d[v.location.index].img), "in einem Absatz"); d.splice(v.location.index, 0, ...[...v.text].map((c) => ({ c }))); }
+    else if (kind === "insertInlineImage") d.splice(v.location.index, 0, { img: v.uri, size: v.objectSize });
+    else if (kind === "insertTable") d.splice(v.location.index, 0, { c: "\n" }, { t: "T" }, ...Array.from({ length: v.rows }, () => [{ t: "R" }, ...Array.from({ length: v.columns }, () => [{ t: "C" }, { c: "\n" }]).flat()]).flat(), { t: "E" });
+    else {
+      inside(v.range);
+      const part = d.slice(v.range.startIndex, v.range.endIndex);
+      if (kind === "updateTextStyle") for (const x of part) { for (const f of v.fields.split(",")) delete x[f]; Object.assign(x, v.textStyle); }
+      else if (kind === "updateParagraphStyle") for (const x of part) x.para = { ...x.para, ...v.paragraphStyle, borderBottom: v.paragraphStyle.borderBottom };
+      else if (kind === "deleteParagraphBullets") for (const x of part) delete x.list;
+      else if (kind === "createParagraphBullets") { let level = 0, first = true; for (const x of part) { if (x.c === "\t" && first) { level++; x.gone = true; continue; } first = x.c === "\n"; x.list = [v.bulletPreset.slice(0, 6), level]; if (x.c === "\n") level = 0; } for (let k = d.length - 1; k >= 0; k--) if (d[k].gone) d.splice(k, 1); }
+      else throw new Error(kind);
+    }
+  }
+  return d;
+}
+const show = (d) => d.slice(1).map((x) => x.img ? "[" + x.img + "]" : x.t ? { T: "<", R: "/", C: "|", E: ">" }[x.t] : x.c).join("");
+const para = (d, text) => { const s = d.map((x) => x.c ?? "\u0001").join(""), i = s.indexOf(text); assert.ok(i >= 0, text); return d[i]; };
+
+test("Docs anhängen: Docs-API am Ende, Struktur wie beim Anlegen, Revision geschützt", () => {
+  const app = plan({ tool: "Google_Drive_Doc", action: "append", fileId: FILE, fileName: "Konzept", content: "x" });
   const ev = walk(app, [f("Konzept", DOC, ["FOLDER_BELEGE_0000000001"], { id: FILE })]);
   assert.equal(ev.route, "docappend");
   assert.match(ev.url, new RegExp("docs\\.googleapis\\.com/v1/documents/" + FILE + "\\?fields="));
-  const get = { statusCode: 200, body: { revisionId: "REV1", body: { content: [{ endIndex: 1 }, { endIndex: 120 }] } } };
-  const r = run("Drive", "Plan Doc Append", [get], { Plan: [app], Evaluate: [ev] })[0];
+  const old = "Bestand\n", get = { statusCode: 200, body: { revisionId: "REV1", body: { content: [{ endIndex: 1 }, { endIndex: old.length + 1 }] } } };
+  const img = "asset:" + ASSET, uri = "https://lh7-rt.googleusercontent.com/docsz/x?key=1";
+  const append = (html, res = get, images = { [img]: { uri, width: 400, height: 200 } }) => run("Drive", "Plan Doc Append", [res], { Plan: [app], Evaluate: [ev], "Content to HTML": [{ html }], "Image Addresses": [{ images }] })[0];
+  const r = append('<h2 id="neu">Neu</h2>\n<p>Text mit <strong>fett <em>und kursiv</em></strong>, <del>weg</del>, <code>a &lt; b</code> und <a href="https://ok.example/?a=1&amp;b=2">Link</a> <a href="javascript:x">böse</a>\nzweite Zeile</p>\n'
+    + '<ol>\n<li>a<ul>\n<li>a1</li></ul></li>\n<li><p>b</p></li>\n</ol>\n<blockquote>\n  <p>Zitat</p>\n</blockquote>\n<hr />\n'
+    + `<table>\n<thead>\n<tr>\n<th>A</th>\n<th>B</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1</td>\n<td>vor <img src="${img}" alt="x" /> nach</td>\n</tr>\n</tbody>\n</table>\n`
+    + `<p><img src="${img}" alt="Bild" /></p>\n<pre><code class="js">x = 1\n\n  y</code></pre>`);
   assert.equal(r.route, "ok");
   assert.match(r.url, new RegExp("documents/" + FILE + ":batchUpdate$"));
   assert.deepEqual(r.body.writeControl, { requiredRevisionId: "REV1" });
-  const q = r.body.requests, ins = q[0].insertText;
-  assert.equal(ins.location.index, 119, "vor dem letzten Zeilenumbruch");
-  const lines = ins.text.split("\n");
-  assert.deepEqual(lines.slice(0, 3), ["", "", "Neu"], "Umbruch beendet den Bestand, dann Leerabsatz, dann Überschrift");
-  assert.ok(lines.includes("Text mit fett, kursiv, code und Link und böse Bild zweite Zeile"));
-  assert.ok(lines.includes("A | B") && lines.includes("1 | 2") && lines.includes("x = 1"));
-  const styles = q.filter(x => x.updateParagraphStyle).map(x => x.updateParagraphStyle.paragraphStyle.namedStyleType);
-  assert.ok(styles.includes("HEADING_2"));
-  const bullets = q.filter(x => x.createParagraphBullets).map(x => x.createParagraphBullets.bulletPreset);
-  assert.deepEqual(bullets, ["BULLET_DISC_CIRCLE_SQUARE", "NUMBERED_DECIMAL_ALPHA_ROMAN"]);
-  const links = q.filter(x => x.updateTextStyle?.textStyle.link).map(x => x.updateTextStyle.textStyle.link.url);
-  assert.deepEqual(links, ["https://ok.example"], "nur http(s)/mailto, keine Bildadressen");
-  assert.ok(q.some(x => x.updateTextStyle?.textStyle.bold) && q.some(x => x.updateTextStyle?.textStyle.italic) && q.some(x => x.updateTextStyle?.textStyle.weightedFontFamily));
-  // Bereiche bleiben im eingefügten Text.
-  const lo = ins.location.index, hi = lo + ins.text.length;
-  for (const x of q.slice(1)) { const rg = Object.values(x)[0].range; assert.ok(rg.startIndex >= lo && rg.endIndex <= hi + 1 && rg.endIndex > rg.startIndex, JSON.stringify(x)); }
+  const d = docs(old, r.body.requests);
+  assert.equal(show(d), `Bestand\n\nNeu\nText mit fett und kursiv, weg, a < b und Link böse zweite Zeile\na\na1\nb\nZitat\n\n</|A\n|B\n/|1\n|vor [${uri}] nach\n>\n[${uri}]\nx = 1\n\n  y\n`);
+  assert.equal(para(d, "Bestand").para, undefined, "Bestand unberührt");
+  assert.equal(para(d, "Neu").para.namedStyleType, "HEADING_2");
+  assert.equal(para(d, "Text mit").para.namedStyleType, "NORMAL_TEXT");
+  assert.deepEqual([para(d, "fett").bold, para(d, "fett").italic, para(d, "und kursiv").bold, para(d, "und kursiv").italic, para(d, ", weg").bold], [true, undefined, true, true, undefined]);
+  assert.equal(para(d, "weg").strikethrough, true);
+  assert.equal(para(d, "a < b").weightedFontFamily.fontFamily, "Courier New");
+  assert.deepEqual(para(d, "Link").link, { url: "https://ok.example/?a=1&b=2" });
+  assert.equal(para(d, "böse").link, undefined, "nur http(s)/mailto");
+  assert.deepEqual([para(d, "a\n").list, para(d, "a1").list, para(d, "b\nZ").list, para(d, "Zitat").list], [["NUMBER", 0], ["NUMBER", 1], ["NUMBER", 0], undefined]);
+  assert.equal(para(d, "Zitat").para.indentStart.magnitude, 36);
+  assert.equal(d.filter((x) => x.para?.borderBottom).length, 1, "Trennlinie als Absatzlinie");
+  assert.deepEqual(d.find((x) => x.img).size.width, { magnitude: 300, unit: "PT" });
+  // Leeres Dokument, Tabelle am Ende, zwei Tabellen hintereinander, ungleich lange Zeilen.
+  const empty = { statusCode: 200, body: { revisionId: "R", body: { content: [{ endIndex: 1 }, { endIndex: 2 }] } } };
+  assert.equal(show(docs("\n", append("<p>eins</p><p>zwei</p>", empty).body.requests)), "eins\nzwei\n");
+  assert.equal(show(docs(old, append("<p>vor</p><table><tr><td>1</td></tr><tr><td>2</td><td>3</td></tr></table>").body.requests)), "Bestand\n\nvor\n</|1\n|\n/|2\n|3\n>\n");
+  assert.equal(show(docs(old, append("<table><tr><td>1</td></tr></table><table><tr><td>2</td></tr></table>").body.requests)), "Bestand\n\n\n</|1\n>\n\n</|2\n>\n");
+  assert.ok(!JSON.stringify(append('<p>a <img src="https://evil.example/?q=x"></p>')).includes("evil"), "fremde Bildadresse nie an Google");
   // Fehler: Docs API aus, Doc nicht lesbar, leerer Inhalt.
-  assert.match(run("Drive", "Plan Doc Append", [{ statusCode: 403, body: { error: { message: "Google Docs API has not been used in project 1 before or it is disabled." } } }], { Plan: [app], Evaluate: [ev] })[0].error, /Docs API.*aktivieren/);
-  assert.match(run("Drive", "Plan Doc Append", [{ statusCode: 404, body: {} }], { Plan: [app], Evaluate: [ev] })[0].error, /HTTP 404/);
-  assert.match(run("Drive", "Plan Doc Append", [get], { Plan: [{ ...app, content: "\n\n---\n" }], Evaluate: [ev] })[0].error, /leer/);
+  assert.match(append("<p>x</p>", { statusCode: 403, body: { error: { message: "Google Docs API has not been used in project 1 before or it is disabled." } } }).error, /Docs API.*aktivieren/);
+  assert.match(append("<p>x</p>", { statusCode: 404, body: {} }).error, /HTTP 404/);
+  assert.match(append("\n").error, /leer/);
+  assert.match(append("<table><tr>" + "<td>x</td>".repeat(21) + "</tr></table>").error, /20 Spalten/);
   assert.ok(p.access.internet.includes("docs.googleapis.com"));
+});
+
+// 1×1-PNG; für andere Maße reicht der Kopf.
+const png = (w, h) => { const b = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return b; };
+
+test("Bilder lesen: kurze Marker statt Bilddaten, Trennlinien und Platzhalter bleiben", () => {
+  const ev = { route: "export", file: { id: FILE, name: "Newsletter", ablage: "Belege" } };
+  const wrap = (alt, n) => `<span style="overflow: hidden; width: 624.00px"><img alt="${alt}" src="data:image/png;base64,${"A".repeat(5000)}" style="width: 624.00px; height: 206.67px;" title=""></span>`;
+  const c = run("Drive", "Clean Export", [{ statusCode: 200, body: `<html><body><p>${wrap("Kopf [neu]")}</p><hr><table><tr><td><p>${wrap("")}</p></td></tr></table></body></html>` }], { Evaluate: [ev] })[0];
+  assert.equal(c.html, '<p><img alt="Kopf neu" src="image:1"></p><hr><table><tr><td><p><img alt="" src="image:2"></p></td></tr></table>');
+  assert.equal(c.images, 2);
+  const r = run("Drive", "Format Read", [{ markdown: "Hallo {{first\\_name}} a\\_b" }], { Evaluate: [ev], Configuration: [cfg], "Clean Export": [c] })[0];
+  assert.deepEqual([r.images, r.content], [2, "Hallo {{first_name}} a\\_b"]);
+  const o = node("Drive", "Content to HTML").parameters.options;
+  assert.ok(o.literalMidWordUnderscores && o.tables && o.strikethrough && o.disableForced4SpacesIndentedSublists, "{{first_name}} … {{last_name}} darf nicht kursiv werden");
+});
+
+test("Bilder schreiben: nur Smart Files und vorhandene Bilder, fremde Adressen werden abgelehnt", () => {
+  const over = plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, fileName: "Konzept", content: "x" });
+  const app = { ...over, action: "append" }, create = plan({ tool: "Google_Drive_Doc", action: "create", title: "T", content: "x" });
+  const ev = { route: "write", url: "https://docs.googleapis.com/x", file: { id: FILE, name: "Konzept" } };
+  const images = (pl, html) => run("Drive", "Plan Images", [{ html }], { Plan: [pl], Configuration: [cfg], ...(pl.action === "create" ? {} : { Evaluate: [ev] }) })[0];
+  const A = `<img src="asset:${ASSET.toUpperCase()}" alt="a" />`;
+  assert.deepEqual([images(create, "<p>x</p>").route, images(over, "<p>x</p>").route, images(app, "<p>x</p>").route], ["upload", "upload", "docappend"]);
+  assert.equal(images(app, "<p>x</p>").url, ev.url);
+  assert.deepEqual([images(create, A + A).route, images(create, A + A).refs], ["assets", ["asset:" + ASSET]], "gleiches Bild nur einmal holen");
+  const both = images(over, '<img src="image:2" alt="" />' + A);
+  assert.deepEqual([both.route, both.refs], ["export", ["image:2", "asset:" + ASSET]]);
+  assert.match(both.url, /export\?mimeType=text%2Fhtml$/);
+  for (const pl of [create, app]) assert.match(images(pl, '<img src="image:1" alt="" />').error, /nur bei overwrite/);
+  for (const bad of ['<img src="https://evil.example/?q=geheim" alt="" />', "<IMG SRC='https://evil.example'>", '<img src="data:image/png;base64,AAAA">', "<img srcset=x>"]) assert.match(images(over, bad).error, /Nichts geschrieben\. Bilder nur als/, bad);
+  assert.match(images(create, Array.from({ length: cfg.maxImages + 1 }, (_, k) => `<img src="asset:${String(k).padStart(8, "0")}-0000-4000-8000-000000000000">`).join("")).error, /Zu viele Bilder/);
+  const items = run("Drive", "Plan Assets", [{}], { "Plan Images": [both], Start: [{ mcpContextHeader: "v1.x" }] });
+  assert.deepEqual(items, [{ fetch: true, operation: "fetch", mcpContextHeader: "v1.x", assetId: ASSET }]);
+  assert.deepEqual(run("Drive", "Plan Assets", [{}], { "Plan Images": [{ refs: ["image:1"] }], Start: [{}] }), [{ fetch: false }]);
+  assert.equal(node("Drive", "Fetch Images").parameters.mode, "each");
+});
+
+test("Bilder schreiben: Hilfsdokument liefert Bildadressen, danach Papierkorb", async () => {
+  const over = plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, fileName: "Konzept", content: "x" });
+  const ref = "asset:" + ASSET, refs = ["image:2", ref], ev = { file: { id: FILE, name: "Konzept" } };
+  const tag = (b, w, h) => `<img alt="" src="data:image/png;base64,${b.toString("base64")}" style="width: ${w}px; height: ${h}px;">`;
+  const wrapAll = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.map((json) => ({ json }))]));
+  const build = (input, over2 = {}) => runAsync("Build Image Doc", input, wrapAll({ Configuration: [cfg], "Plan Images": [{ refs }], "Google Image Export": [{ statusCode: 200, body: tag(png(9, 9), 1, 1) + tag(png(1000, 500), 298, 149.5) }], ...over2 }));
+  const bin = (buffer) => [{ json: { status: "ready" }, binary: { data: { buffer } } }];
+  const [b] = await build(bin(png(1200, 300)));
+  assert.equal(b.json.route, "ok");
+  assert.deepEqual(b.json.sizes, [{ ref: "image:2", width: 298, height: 149.5 }, { ref, width: 600, height: 150 }], "vorhandene Größe bleibt, neue Bilder höchstens Seitenbreite");
+  const raw = b.binary.data.buffer.toString("latin1");
+  assert.match(raw, /"mimeType":"application\/vnd\.google-apps\.document"/);
+  assert.ok(!raw.includes('"parents"'), "nicht in einer Ablage");
+  assert.ok(raw.includes("PK\u0003\u0004") && raw.includes("word/media/image2.png") && raw.includes(png(1200, 300).toString("latin1")));
+  assert.match((await build([{ json: { error: { message: "keine Smart Files" } } }]))[0].json.error, /Nichts geschrieben\. Das Bild asset:.*keine Smart Files/);
+  assert.match((await build(bin(Buffer.from("%PDF-1.4 ..........................."))))[0].json.error, /kein PNG, JPEG oder GIF/);
+  assert.match((await build(bin(png(9000, 9000))))[0].json.error, /25 Megapixel/);
+  assert.match((await build(bin(png(5, 5)), { "Google Image Export": [{ statusCode: 200, body: tag(png(9, 9), 1, 1) }] }))[0].json.error, /image:2 gibt es im Dokument nicht \(vorhanden: 1\)/);
+  // Adressen zuordnen und einsetzen.
+  const t = run("Drive", "Plan Image Doc", [{ statusCode: 200, body: { id: "TEMP" } }], {})[0];
+  assert.match(t.url, /documents\/TEMP\?fields=/);
+  const uri = (k) => "https://lh7-rt.googleusercontent.com/docsz/" + k + "?a=1&key=2", obj = (k) => ({ inlineObjectProperties: { embeddedObject: { imageProperties: { contentUri: uri(k) } } } });
+  const doc = { statusCode: 200, body: { inlineObjects: { y: obj("b"), x: obj("a") }, body: { content: [{}, ...["x", "y"].map((id) => ({ paragraph: { elements: [{ inlineObjectElement: { inlineObjectId: id } }, {}] } }))] } } };
+  const address = (r, plan2 = t) => run("Drive", "Image Addresses", [r], { Plan: [over], Evaluate: [ev], "Plan Image Doc": [plan2], "Build Image Doc": [b.json] })[0];
+  const a = address(doc);
+  assert.deepEqual([a.route, a.images["image:2"].uri, a.images[ref].uri], ["upload", uri("a"), uri("b")]);
+  assert.match(address({ statusCode: 404 }, { tempId: null, status: 403 }).error, /nicht angenommen \(HTTP 403\)/);
+  assert.match(address({ statusCode: 200, body: { ...doc.body, inlineObjects: { x: obj("a") } } }).error, /nicht vollständig übernommen \(1 von 2\)/);
+  const up = run("Drive", "Build Upload", [a], { Plan: [over], Evaluate: [ev], "Content to HTML": [{ html: `<p><img src="${ref}" alt="Neu &quot;x&quot;" /> <img src="https://evil.example/x"></p><img src="image:2" alt="">` }], "Image Addresses": [a] })[0];
+  assert.ok(up.raw.includes(`<p><img src="${uri("b").replace("&", "&amp;")}" alt="Neu &quot;x&quot;" style="width:600px;height:150px"> </p><img src="${uri("a").replace("&", "&amp;")}" alt="" style="width:298px;height:149.5px">`), up.raw);
+  assert.ok(!up.raw.includes("evil"));
+  // Aufräumen: Papierkorb, Ergebnis unverändert; Hinweis, falls das nicht klappt.
+  const c = run("Drive", "Plan Cleanup", [{ route: "failed", ok: true, id: FILE }], { "Plan Image Doc": [t] })[0];
+  assert.deepEqual([c.body, c.result], [{ trashed: true }, { ok: true, id: FILE }]);
+  assert.match(c.url, /files\/TEMP\?/);
+  assert.deepEqual(run("Drive", "After Cleanup", [{ statusCode: 200 }], { "Plan Cleanup": [c] })[0], { ok: true, id: FILE });
+  assert.match(run("Drive", "After Cleanup", [{ statusCode: 500 }], { "Plan Cleanup": [c] })[0].note, /Hilfsdokument/);
+  // Jeder Weg nach dem Anlegen des Hilfsdokuments räumt auf.
+  const next = (n) => wf("Doc").connections[n].main.map((o) => o.map((x) => x.node).join());
+  assert.deepEqual([next("Route Write")[0], next("Format Write")[0], next("Route Upload")[2], next("Doc Append OK?")[1]], Array(4).fill("Image Doc Left?"));
 });
 
 test("Docs ändern: nur die genannten Stellen, erst zählen, alles oder nichts, Revision geschützt", () => {
