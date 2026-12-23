@@ -469,6 +469,17 @@ test("Bilder lesen: kurze Marker statt Bilddaten, Trennlinien und Platzhalter bl
   assert.ok(o.literalMidWordUnderscores && o.tables && o.strikethrough && o.disableForced4SpacesIndentedSublists, "{{first_name}} … {{last_name}} darf nicht kursiv werden");
 });
 
+test("Listen und Tabellen: Unterlisten aus Googles flachem Export, Tabellen ohne Kopfbereich", () => {
+  const html = (body) => run("Drive", "Clean Export", [{ statusCode: 200, body: "<html><body>" + body + "</body></html>" }], { Evaluate: [{ route: "export", file: { name: "X" } }] })[0].html;
+  const l = (tag, id, start, ...items) => `<${tag} class="lst-kix_${id}${start === 1 ? " start" : ""}"${start ? ` start="${start}"` : ""} style="padding:0">` + items.map((x) => `<li class="c1" style="margin:0"><span style="font-weight:400">${x}</span></li>`).join("") + `</${tag}>`;
+  assert.equal(html("<p>v</p>" + l("ol", "list_1-0", 1, "a", "b") + l("ol", "list_2-1", 1, "b1") + l("ul", "list_3-2", 1, "tief") + l("ol", "list_1-0", 3, "c") + "<p>n</p>"),
+    "<p>v</p><ol><li>a</li><li>b<ol><li>b1<ul><li>tief</li></ul></li></ol></li><li>c</li></ol><p>n</p>");
+  assert.equal(html(l("ul", "a-0", 1, "x") + l("ol", "b-0", 1, "y") + l("ol", "c-0", 1, "z") + "<p>m</p>" + l("ol", "c-0", 2, "w")), '<ul><li>x</li></ul><ol><li>y</li></ol><ol><li>z</li></ol><p>m</p><ol start="2"><li>w</li></ol>', "getrennte Listen bleiben getrennt");
+  const create = plan({ tool: "Google_Drive_Doc", action: "create", title: "T", content: "x" });
+  const up = run("Drive", "Build Upload", [{}], { Plan: [create], "Content to HTML": [{ html: "<table>\n<thead>\n<tr>\n<th id=\"a\">A</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1 <em>x</em></td>\n</tr>\n</tbody>\n</table>" }] })[0];
+  assert.ok(up.raw.includes("<body><table><tr><td>A</td></tr><tr><td>1 <em>x</em></td></tr></table></body>"), up.raw);
+});
+
 test("Bilder schreiben: nur Smart Files und vorhandene Bilder, fremde Adressen werden abgelehnt", () => {
   const over = plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, fileName: "Konzept", content: "x" });
   const app = { ...over, action: "append" }, create = plan({ tool: "Google_Drive_Doc", action: "create", title: "T", content: "x" });

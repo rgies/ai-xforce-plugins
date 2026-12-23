@@ -357,7 +357,24 @@ const marked = body.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, '')
     const lead = inner.match(/^(?:&nbsp;|\s)*/)[0], rest = inner.slice(lead.length), text = rest.replace(/(?:&nbsp;|\s)+$/, '');
     return lead + (bold ? '<strong>' : '') + (italic ? '<em>' : '') + text + (italic ? '</em>' : '') + (bold ? '</strong>' : '') + rest.slice(text.length);
   }).replace(/<\/em><\/strong><strong><em>|<\/strong><strong>|<\/em><em>/g, '');
-const html = marked.replace(/\s(style|class|id)="[^"]*"/gi, '');
+// Google exportiert Unterlisten als eigene Listen nebeneinander; die Ebene steht in der Klasse (lst-…-0, -1 …). Wieder ineinander setzen.
+const nested = marked.replace(/(?:<(ol|ul)\b[^>]*\blst-[^"\s]*-\d+[^>]*>[\s\S]*?<\/\1>\s*)+/gi, run => {
+  const open = [];
+  let out = '';
+  const pop = () => { out += '</li></' + open.pop().tag + '>'; };
+  for (const m of run.matchAll(/<(ol|ul)\b([^>]*)>([\s\S]*?)<\/\1>/gi)) {
+    const tag = m[1].toLowerCase(), level = Number(m[2].match(/\blst-[^"\s]*-(\d+)/i)[1]), first = /\bclass="[^"]*\sstart\b/i.test(m[2]), from = m[2].match(/\sstart="(\d+)"/i)?.[1];
+    while (open.length && open[open.length - 1].level > level) pop();
+    let top = open[open.length - 1];
+    if (top?.level === level && (top.tag !== tag || first)) { pop(); top = open[open.length - 1]; }
+    let fresh = top?.level !== level;
+    if (fresh) { out += '<' + tag + (tag === 'ol' && from > 1 ? ' start="' + from + '"' : '') + '>'; open.push({ tag, level }); }
+    for (const li of m[3].matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) { out += (fresh ? '' : '</li>') + '<li>' + li[1]; fresh = false; }
+  }
+  while (open.length) pop();
+  return out;
+});
+const html = nested.replace(/\s(style|class|id)="[^"]*"/gi, '');
 return [{ json: { route: 'ok', html, images } }];
 """
 format_read = r"""
@@ -408,10 +425,12 @@ build_upload = r"""
 // Neues Doc (create) oder Inhalt ersetzen (overwrite): Google wandelt HTML beim Hochladen in ein Google Doc um. Anhängen läuft über die Docs-API (Plan Doc Append).
 const p = $('Plan').first().json, h = $('Content to HTML').first().json;
 """ + CLEAN + r"""
-const add = clean(h.html ?? '', (src, alt) => { const i = images[src]; return '<img src="' + quote(i.uri) + '" alt="' + quote(alt) + '" style="width:' + i.width + 'px;height:' + i.height + 'px">'; }).trim();
+const add = clean(h.html ?? '', (src, alt) => { const i = images[src]; return '<img src="' + quote(i.uri) + '" alt="' + quote(alt) + '" style="width:' + i.width + 'px;height:' + i.height + 'px">'; })
+  // Tabellen ohne Kopfbereich und Zwischenraum: Google macht daraus sonst einen leeren Absatz in der Kopfzeile.
+  .replace(/<\/?(?:thead|tbody)>/g, '').replace(/<(\/?)th>/g, '<$1td>').replace(/>\s+(?=<\/?(?:table|tr|td)>)/g, '>').trim();
 if (!add) return [{ json: { route: 'failed', ok: false, error: 'Der Inhalt ließ sich nicht umwandeln.' } }];
 // Lesbares Grundformat (fest, nie aus dem Inhalt).
-const STYLE = 'body{font-family:Arial,sans-serif;line-height:1.6;color:#000000}h1,h2,h3,h4,h5,h6{color:#111111;margin-top:24px;margin-bottom:12px}p{margin-bottom:16px}li{margin-bottom:4px}td,th{padding:5pt;vertical-align:top}td p,th p{margin-bottom:0}';
+const STYLE = 'body{font-family:Arial,sans-serif;line-height:1.6;color:#000000}h1,h2,h3,h4,h5,h6{color:#111111;margin-top:24px;margin-bottom:12px}p{margin-bottom:16px}li{margin-bottom:4px}td{padding:3pt;vertical-align:top}td p{margin-bottom:0}';
 let html = '<html><head><meta charset="utf-8"><style>' + STYLE + '</style></head><body>' + add + '</body></html>', meta;
 if (p.action === 'create') {
   meta = { name: p.title, mimeType: '""" + DOC_MIME + r"""', parents: [p.folderId], description: 'Angelegt von AI-XForce (' + (p.agentName || 'KI-Mitarbeiter') + ')' };
