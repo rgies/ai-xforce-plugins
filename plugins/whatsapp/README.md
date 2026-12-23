@@ -47,7 +47,7 @@ Je Absender führt der KI-Mitarbeiter einen fortlaufenden Dialog. Bilder und PDF
 ## Werkzeug Whatsapp Send
 Für Benachrichtigungen von sich aus, zum Beispiel „Der Bericht ist fertig“. Für normale Antworten ist es nicht nötig.
 
-1. Auf der Plugin-Seite unter *Benachrichtigungen* Personen eintragen: KI-Mitarbeiter, Absendernummer, Name, WhatsApp-Nummer (höchstens zehn je KI-Mitarbeiter).
+1. Auf der Plugin-Seite unter *Optional · Benachrichtigungen von sich aus* Personen eintragen: KI-Mitarbeiter, Absendernummer, Name, WhatsApp-Nummer (höchstens zehn je KI-Mitarbeiter).
 2. In der Personalakte unter *Fähigkeiten* **Whatsapp Send** freigeben. Die Wirkung ist *intern*: Auf den Autonomiestufen 2 und 3 braucht jede Nachricht eine Freigabe, auf Stufe 1 ist sie gesperrt. Wird spät freigegeben, kann das 24-Stunden-Fenster schon zu sein.
 
 Der KI-Mitarbeiter kennt nur die Namen, nicht die Nummern. **WhatsApp erlaubt freie Nachrichten nur binnen 24 Stunden, nachdem die Person dieser Nummer zuletzt geschrieben hat.** Danach lehnt das Werkzeug mit einer klaren Meldung ab. Kostenpflichtige Vorlagen von Meta nutzt das Plugin bewusst nicht. Das Fenster öffnet sich nur durch Nachrichten, die der Kern angenommen hat; wer nicht in der Whitelist steht, ist also auch nicht erreichbar.

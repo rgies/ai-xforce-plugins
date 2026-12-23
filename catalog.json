@@ -321,7 +321,7 @@
    "tier": "official",
    "pluginApi": 6,
    "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/whatsapp-1.0.1.xforce-plugin.json",
-   "sha256": "685a1d3a7462ed27cea389230217cbb4e4b2d3efe8dc7fa893c871b4985a65bd",
+   "sha256": "8930cbb6fac17ea4e6f29c0e94bdb79c2c5d14766c57c94128eea55da97d212f",
    "access": {
     "internet": [
      "graph.facebook.com",
