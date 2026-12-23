@@ -3,7 +3,7 @@ import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
 SHARED = open(os.path.join(HERE, 'shared.js')).read()
-VERSION = '1.0.2'
+VERSION = '1.1.0'
 GRAPH = 'https://graph.facebook.com/v25.0'
 HOOK_PATH = 'ai-xforce/plugin/whatsapp/public/webhook'
 MAX_FILE = 20 * 1024 * 1024
@@ -40,6 +40,10 @@ def meta(name, method, p, **k): return http(name, method, p, META, 'whatsAppApi'
 def respond(name, body, p, kind='json'):
     return {'name': name, 'type': 'n8n-nodes-base.respondToWebhook', 'typeVersion': 1.5, 'position': p, 'parameters': {'respondWith': kind, 'responseBody': body,
             'options': {'responseCode': '={{ $json.status }}', 'responseHeaders': {'entries': [{'name': 'Cache-Control', 'value': 'no-store'}] + ([{'name': 'Content-Type', 'value': 'text/plain; charset=utf-8'}, {'name': 'X-Content-Type-Options', 'value': 'nosniff'}] if kind == 'text' else [])}}}}
+def ingress(name, p):
+    """Aufruf von Plugin Ingress je Nachricht; Fehler kommen als Item zurück."""
+    return {'name': name, 'type': 'n8n-nodes-base.executeWorkflow', 'typeVersion': 1.3, 'position': p, 'onError': 'continueRegularOutput',
+            'parameters': {'source': 'database', 'workflowId': ref('{{WORKFLOW:Plugin Ingress}}'), 'workflowInputs': {'mappingMode': 'autoMapInputData', 'value': {}, 'matchingColumns': [], 'schema': [], 'attemptToConvertTypes': False, 'convertFieldsToString': False}, 'mode': 'each', 'options': {'waitForSubWorkflow': True}}}
 def sticky(text, w=860, h=420, y=-520): return {'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, y], 'parameters': {'width': w, 'height': h, 'content': text}}
 def link(c, a, *outs): c[a] = {'main': [[{'node': n, 'type': 'main', 'index': 0} for n in ([b] if isinstance(b, str) else b or [])] for b in outs]}
 QUIET = {'executionOrder': 'v1', 'saveManualExecutions': False, 'saveDataSuccessExecution': 'none', 'saveDataErrorExecution': 'none'}
@@ -90,9 +94,35 @@ for (const e of Array.isArray(b.entry) ? b.entry : []) for (const c of Array.isA
 }
 return messages.length || failed.length ? [{ json: { messages: messages.slice(0, 120), failed: failed.slice(0, 50) } }] : [];
 """
+check_request = r"""
+// Vorprüfung im Kern, bevor etwas von Meta geladen wird: darf dieser Absender schreiben? externalId leer: ein älterer Kern antwortet dann no_message_id und startet nichts.
+return $input.all().map(it => ({ json: { triggerWorkflowId: $workflow.id, routeKey: it.json.phoneNumberId, externalId: '', sender: it.json.sender, text: '', operation: 'check' } }));
+"""
+check_result = r"""
+// Laden nur bei allowed (oder älterem Kern ohne Vorprüfung). Sonst geht die Nachricht ohne Medien an den Kern, der sie protokolliert und ablehnt.
+const src = $('Has Media?').all().map(i => i.json);
+return $input.all().map((it, i) => { const r = it.json ?? {}, load = r.status === 'allowed' || (r.status === 'ignored' && r.reason === 'no_message_id'); return { json: { ...src[i], load, ...(load ? {} : { why: 'Prüfung des Absenders nicht bestanden' }) } }; });
+"""
+interrupted_request = r"""
+// Nachrichten, deren Lauf ein Neustart von n8n abgebrochen hat, beim Kern erfragen. Direkt nach dem Start 30 Sekunden Abstand: Was während des Starts eintraf, kann schon laufen.
+// Zehn Minuten später mit der genauen Startzeit; ohne Start (alle 30 Minuten) gilt die Zeitgrenze des Kerns.
+const t = $('Instance Start').isExecuted ? Date.parse($('Instance Start').first().json.timestamp) || Date.now() - 6e5 : NaN;
+const before = Number.isFinite(t) ? new Date($('Wait 10 Minutes').isExecuted ? t : t - 3e4).toISOString() : '';
+return [{ json: { triggerWorkflowId: $workflow.id, routeKey: '', externalId: '', sender: '', text: '', operation: 'interrupted', before } }];
+"""
+interrupted_replies = r"""
+// Je Nummer und Absender ein Hinweis (fester Text, ohne LLM). Der Kern meldet jeden Beleg nur einmal; ein älterer Kern meldet einen Fehler, dann passiert nichts.
+const rows = new Map();
+for (const e of Array.isArray($input.first().json.entries) ? $input.first().json.entries : []) {
+  if (!/^[0-9]{5,25}$/.test(String(e?.routeKey)) || !/^\+[1-9][0-9]{6,14}$/.test(String(e?.sender))) continue;
+  const k = e.routeKey + '|' + e.sender, old = rows.get(k); if (!old || old.receivedAt < e.receivedAt) rows.set(k, e);
+}
+return [...rows.values()].map(e => ({ json: { phoneNumberId: String(e.routeKey), to: String(e.sender).slice(1), lastResult: 'interrupted', lastMessageAt: String(e.receivedAt),
+  text: 'Deine letzte Nachricht konnte ich wegen einer technischen Unterbrechung nicht fertig bearbeiten. Bitte schick sie noch einmal. Falls es ein Auftrag war: Schau vorher kurz nach, ob er schon erledigt ist.' } }));
+"""
 check_media = r"""
 // Adresse der Mediendatei: nur Meta-Hosts bekommen das Zugangstoken; Größe vor dem Laden prüfen.
-const src = $('Has Media?').all().map(i => i.json);
+const src = $('Load Media?').all().map(i => i.json);
 const TYPES = { audio: /^audio\//, file: /^(application\/pdf|image\/(png|jpeg))$/ };
 return $input.all().map((it, i) => {
   const m = src[i], b = it.json?.body ?? {}, mime = String(b.mime_type ?? '').split(';')[0].trim().toLowerCase(), url = String(b.url ?? ''), size = Number(b.file_size) || 0;
@@ -160,13 +190,13 @@ hook += [
   code('Failed Deliveries', "return ($input.first().json.failed ?? []).map(f => ({ json: { phoneNumberId: f.phoneNumberId, lastResult: 'send_error:' + f.code, lastMessageAt: new Date().toISOString() } }));", [1100, -160]),
   code('Messages', "return ($input.first().json.messages ?? []).map(json => ({ json }));", [1100, 120]),
   iff('Has Media?', "={{ $json.mediaId !== '' }}", [1320, 120]),
+  code('Check Request', check_request, [1540, 220]), ingress('Check Sender', [1760, 220]), code('Check Result', check_result, [1980, 220]), iff('Load Media?', '={{ $json.load === true }}', [2200, 220]),
   code('Media Request', "return $input.all().map(i => ({ json: { url: '" + GRAPH + "/' + i.json.mediaId + '?phone_number_id=' + i.json.phoneNumberId } }));", [1540, 40]),
   meta('Media Info', 'GET', [1760, 40]), code('Check Media', check_media, [1980, 40]), iff('Media OK?', '={{ $json.ok === true }}', [2200, 40]),
   meta('Download Media', 'GET', [2420, -40], fmt='file'), code('Attach Media', attach_media, [2640, -40]), code('Prepare Call', prepare_call, [2860, 120]),
   # Vor dem Start vermerken: Bricht n8n während des Laufs ab, bleibt der Vermerk auf der Plugin-Seite sichtbar.
   write('Mark Running', 'upsert', '{{PLUGIN_TABLE:Numbers}}', {'phoneNumberId': '={{ $json.routeKey }}'}, {'phoneNumberId': '={{ $json.routeKey }}', 'lastMessageAt': '={{ $now.toUTC().toISO() }}', 'lastResult': 'running'}, [3080, -80], onError='continueRegularOutput'),
-  {'name': 'Start Agent', 'type': 'n8n-nodes-base.executeWorkflow', 'typeVersion': 1.3, 'position': [3080, 120], 'onError': 'continueRegularOutput',
-   'parameters': {'source': 'database', 'workflowId': ref('{{WORKFLOW:Plugin Ingress}}'), 'workflowInputs': {'mappingMode': 'autoMapInputData', 'value': {}, 'matchingColumns': [], 'schema': [], 'attemptToConvertTypes': False, 'convertFieldsToString': False}, 'mode': 'each', 'options': {'waitForSubWorkflow': True}}},
+  ingress('Start Agent', [3080, 120]),
   code('Plan Reply', plan_reply, [3300, 120]),
   # 24-Stunden-Fenster: nur Absender, die der Kern angenommen hat (Whitelist), und nur eingetragene Empfänger von Whatsapp_Send.
   iff('Accepted?', '={{ $json.accepted === true }}', [3520, -120]),
@@ -174,12 +204,18 @@ hook += [
   iff('Reply?', '={{ $json.reply === true }}', [3520, 120]),
   code('Reply Chunks', reply_chunks, [3740, 40]), meta('Send Reply', 'POST', [3960, 40], one=True), code('Reply Result', reply_result, [4180, 40]),
   write('Save Status', 'upsert', '{{PLUGIN_TABLE:Numbers}}', {'phoneNumberId': '={{ $json.phoneNumberId }}'}, {'phoneNumberId': '={{ $json.phoneNumberId }}', 'lastMessageAt': '={{ $json.lastMessageAt }}', 'lastResult': '={{ $json.lastResult }}'}, [4400, 120], onError='continueRegularOutput'),
-  sticky("## 💬 WhatsApp - Auslöser\n**Funktion:** Öffentlicher Webhook der WhatsApp Cloud API (`" + HOOK_PATH + "`). GET beantwortet die Prüfung von Meta mit dem Verify-Token, POST nimmt Nachrichten an, startet über *Plugin Ingress* den zugeordneten KI-Mitarbeiter und schickt dessen Antwort an den Absender zurück.\n\n**Echtheit:** `X-Hub-Signature-256` über den Rohinhalt (Crypto-Knoten, App-Secret im Zugang *plugin whatsapp · App Secret*). Ohne Signaturkopf oder über 1 MB entsteht gar kein Lauf (*Only Run If*); ohne gültige Signatur oder ohne Einrichtung endet er still. Meta bekommt sofort 200; Wiederholungen fängt der Duplikatschutz im Kern ab.\n\n**Inhalt:** Text, Sprachnachrichten (Umwandlung erst im Kern nach dessen Prüfungen), Bilder und PDF bis 20 MB. Video, Sticker, Standort, Gruppen und Reaktionen werden ignoriert.\n\n**Rechte:** Welcher KI-Mitarbeiter läuft, wer schreiben darf und wie oft, entscheidet nur der Kern (*Agent Triggers*, Whitelist, Mengenbremse). Feste Hinweise gehen nur an angenommene Absender.\n\n**Daten:** Läufe werden nicht gespeichert. *Numbers* hält je Telefonnummer-ID Zeitpunkt und Ergebnis der letzten Nachricht, ohne Inhalt und Absender; *Recipients* den Zeitpunkt der letzten vom Kern angenommenen Nachricht eingetragener Empfänger (24-Stunden-Fenster)."),
+  # Abgebrochene Läufe: Meta hat die Nachricht schon quittiert bekommen und schickt sie nicht erneut.
+  {'name': 'Instance Start', 'type': 'n8n-nodes-base.n8nTrigger', 'typeVersion': 1, 'position': [2640, 420], 'parameters': {'events': ['init']}},
+  # Unterhalb der Sofortprüfung: n8n arbeitet Zweige von oben nach unten ab, Warten hält den ganzen Lauf an.
+  {'name': 'Wait 10 Minutes', 'type': 'n8n-nodes-base.wait', 'typeVersion': 1.1, 'position': [2860, 780], 'parameters': {'amount': 10, 'unit': 'minutes'}},
+  {'name': 'Every 30 Minutes', 'type': 'n8n-nodes-base.scheduleTrigger', 'typeVersion': 1.2, 'position': [2860, 600], 'parameters': {'rule': {'interval': [{'field': 'minutes', 'minutesInterval': 30}]}}},
+  code('Interrupted Request', interrupted_request, [3080, 500]), ingress('Close Interrupted', [3300, 500]), code('Interrupted Replies', interrupted_replies, [3520, 420]),
+  sticky("## 💬 WhatsApp - Auslöser\n**Funktion:** Öffentlicher Webhook der WhatsApp Cloud API (`" + HOOK_PATH + "`). GET beantwortet die Prüfung von Meta mit dem Verify-Token, POST nimmt Nachrichten an, startet über *Plugin Ingress* den zugeordneten KI-Mitarbeiter und schickt dessen Antwort an den Absender zurück.\n\n**Echtheit:** `X-Hub-Signature-256` über den Rohinhalt (Crypto-Knoten, App-Secret im Zugang *plugin whatsapp · App Secret*). Ohne Signaturkopf oder über 1 MB entsteht gar kein Lauf (*Only Run If*); ohne gültige Signatur oder ohne Einrichtung endet er still. Meta bekommt sofort 200; Wiederholungen fängt der Duplikatschutz im Kern ab.\n\n**Medien:** erst nach der Vorprüfung im Kern laden (*Check Sender*); von nicht freigegebenen Absendern wird nichts heruntergeladen.\n\n**Neustart:** Bricht n8n einen Lauf ab, bittet das Plugin den Absender, neu zu schreiben (gleich nach dem Start, zehn Minuten später und alle 30 Minuten, *Close Interrupted*).\n\n**Inhalt:** Text, Sprachnachrichten (Umwandlung erst im Kern nach dessen Prüfungen), Bilder und PDF bis 20 MB. Video, Sticker, Standort, Gruppen und Reaktionen werden ignoriert.\n\n**Rechte:** Welcher KI-Mitarbeiter läuft, wer schreiben darf und wie oft, entscheidet nur der Kern (*Agent Triggers*, Whitelist, Mengenbremse). Feste Hinweise gehen nur an angenommene Absender.\n\n**Daten:** Läufe werden nicht gespeichert. *Numbers* hält je Telefonnummer-ID Zeitpunkt und Ergebnis der letzten Nachricht, ohne Inhalt und Absender; *Recipients* den Zeitpunkt der letzten vom Kern angenommenen Nachricht eingetragener Empfänger (24-Stunden-Fenster)."),
 ]
 for a, b in [('Meta Verify (GET)', 'Read Verify Token'), ('Read Verify Token', 'Check Verify'), ('Check Verify', 'Respond Verify'), ('Meta Event (POST)', 'Read Raw'), ('Read Raw', 'Sign Raw'), ('Sign Raw', 'Read Settings'), ('Read Settings', 'Verify Event'),
-             ('Verify Event', ['Failed Deliveries', 'Messages']), ('Failed Deliveries', 'Save Status'), ('Messages', 'Has Media?'), ('Media Request', 'Media Info'), ('Media Info', 'Check Media'), ('Check Media', 'Media OK?'),
-             ('Download Media', 'Attach Media'), ('Attach Media', 'Prepare Call'), ('Prepare Call', ['Mark Running', 'Start Agent']), ('Start Agent', 'Plan Reply'), ('Plan Reply', ['Accepted?', 'Reply?']), ('Reply Chunks', 'Send Reply'), ('Send Reply', 'Reply Result'), ('Reply Result', 'Save Status')]: link(hc, a, b)
-link(hc, 'Has Media?', 'Media Request', 'Prepare Call'); link(hc, 'Media OK?', 'Download Media', 'Prepare Call'); link(hc, 'Reply?', 'Reply Chunks', 'Save Status'); link(hc, 'Accepted?', 'Touch Window')
+             ('Verify Event', ['Failed Deliveries', 'Messages']), ('Failed Deliveries', 'Save Status'), ('Messages', 'Has Media?'), ('Check Request', 'Check Sender'), ('Check Sender', 'Check Result'), ('Check Result', 'Load Media?'), ('Media Request', 'Media Info'), ('Media Info', 'Check Media'), ('Check Media', 'Media OK?'),
+             ('Download Media', 'Attach Media'), ('Attach Media', 'Prepare Call'), ('Prepare Call', ['Mark Running', 'Start Agent']), ('Start Agent', 'Plan Reply'), ('Plan Reply', ['Accepted?', 'Reply?']), ('Instance Start', ['Interrupted Request', 'Wait 10 Minutes']), ('Wait 10 Minutes', 'Interrupted Request'), ('Every 30 Minutes', 'Interrupted Request'), ('Interrupted Request', 'Close Interrupted'), ('Close Interrupted', 'Interrupted Replies'), ('Interrupted Replies', 'Reply Chunks'), ('Reply Chunks', 'Send Reply'), ('Send Reply', 'Reply Result'), ('Reply Result', 'Save Status')]: link(hc, a, b)
+link(hc, 'Has Media?', 'Check Request', 'Prepare Call'); link(hc, 'Load Media?', 'Media Request', 'Prepare Call'); link(hc, 'Media OK?', 'Download Media', 'Prepare Call'); link(hc, 'Reply?', 'Reply Chunks', 'Save Status'); link(hc, 'Accepted?', 'Touch Window')
 hook_wf = {'name': '💬 WhatsApp - Auslöser', 'description': 'Nimmt WhatsApp-Nachrichten von Meta an, startet den zugeordneten KI-Mitarbeiter und schickt die Antwort zurück (Plugin whatsapp).', 'nodes': hook, 'connections': hc, 'settings': {**QUIET, 'callerPolicy': 'none'}}
 
 # ---------------- Werkzeug Whatsapp_Send ----------------
@@ -283,7 +319,7 @@ const when = v => Number.isFinite(Date.parse(v || '')) ? new Date(v).toLocaleStr
 const set = settings?.configured === true, res = $('List Numbers').isExecuted ? $('List Numbers').first().json : null, problem = set ? graphError(res) : null;
 const numbers = set && !problem && Array.isArray(res.body?.data) ? res.body.data.filter(n => /^[0-9]{5,25}$/.test(String(n?.id ?? ''))).slice(0, 100) : [];
 const label = n => String(n.display_phone_number || n.id) + (n.verified_name ? ' · ' + n.verified_name : ''), byId = id => numbers.find(n => String(n.id) === String(id));
-const RESULT = { answered: ['Beantwortet', 'ok'], no_output: ['Ohne Antwort', 'warn'], failed: ['Lauf fehlgeschlagen', 'error'], not_assigned: ['Kein KI-Mitarbeiter zugeordnet', 'error'], not_allowed: ['Absender nicht in der Whitelist', 'warn'],
+const RESULT = { answered: ['Beantwortet', 'ok'], no_output: ['Ohne Antwort', 'warn'], failed: ['Lauf fehlgeschlagen', 'error'], interrupted: ['Durch Neustart abgebrochen', 'warn'], not_assigned: ['Kein KI-Mitarbeiter zugeordnet', 'error'], not_allowed: ['Absender nicht in der Whitelist', 'warn'],
   no_sender: ['Absender ohne Nummer', 'warn'], paused: ['Auslöser pausiert', 'warn'], empty: ['Leere Nachricht', 'neutral'], rate_limit: ['Mengenbremse', 'warn'], rate_limit_sender: ['Mengenbremse', 'warn'], duplicate: ['Doppelte Zustellung von Meta', 'neutral'] };
 const result = r => { if (!r) return ['Noch keine Nachricht', 'neutral']; const m = String(r.lastResult ?? ''); if (m === 'running') return Date.now() - Date.parse(r.lastMessageAt || '') > 9e5 ? ['Keine Rückmeldung, bitte neu schreiben', 'warn'] : ['In Bearbeitung', 'neutral']; if (m === 'send_error:0') return ['Zustellung unklar', 'warn']; if (m.startsWith('send_error:')) return ['Antwort nicht zugestellt (' + m.slice(11) + ')', 'error']; return RESULT[m] ?? ['Ignoriert', 'neutral']; };
 // Nummern, die Meta noch nicht für die Cloud API freigeschaltet hat (Registrierung geht nur über die API), und die zuletzt genutzte Nummer.
