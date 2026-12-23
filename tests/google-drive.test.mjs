@@ -41,7 +41,7 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 4);
-  assert.equal(p.version, "1.9.0");
+  assert.equal(p.version, "1.9.1");
   assert.ok(p.requires.includes("WORKFLOW:Plugin Files"), "Smart Files nur über den Kern");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
@@ -469,6 +469,17 @@ test("Bilder lesen: kurze Marker statt Bilddaten, Trennlinien und Platzhalter bl
   assert.ok(o.literalMidWordUnderscores && o.tables && o.strikethrough && o.disableForced4SpacesIndentedSublists, "{{first_name}} … {{last_name}} darf nicht kursiv werden");
 });
 
+test("Listen und Tabellen: Unterlisten aus Googles flachem Export, Tabellen ohne Kopfbereich", () => {
+  const html = (body) => run("Drive", "Clean Export", [{ statusCode: 200, body: "<html><body>" + body + "</body></html>" }], { Evaluate: [{ route: "export", file: { name: "X" } }] })[0].html;
+  const l = (tag, id, start, ...items) => `<${tag} class="lst-kix_${id}${start === 1 ? " start" : ""}"${start ? ` start="${start}"` : ""} style="padding:0">` + items.map((x) => `<li class="c1" style="margin:0"><span style="font-weight:400">${x}</span></li>`).join("") + `</${tag}>`;
+  assert.equal(html("<p>v</p>" + l("ol", "list_1-0", 1, "a", "b") + l("ol", "list_2-1", 1, "b1") + l("ul", "list_3-2", 1, "tief") + l("ol", "list_1-0", 3, "c") + "<p>n</p>"),
+    "<p>v</p><ol><li>a</li><li>b<ol><li>b1<ul><li>tief</li></ul></li></ol></li><li>c</li></ol><p>n</p>");
+  assert.equal(html(l("ul", "a-0", 1, "x") + l("ol", "b-0", 1, "y") + l("ol", "c-0", 1, "z") + "<p>m</p>" + l("ol", "c-0", 2, "w")), '<ul><li>x</li></ul><ol><li>y</li></ol><ol><li>z</li></ol><p>m</p><ol start="2"><li>w</li></ol>', "getrennte Listen bleiben getrennt");
+  const create = plan({ tool: "Google_Drive_Doc", action: "create", title: "T", content: "x" });
+  const up = run("Drive", "Build Upload", [{}], { Plan: [create], "Content to HTML": [{ html: "<table>\n<thead>\n<tr>\n<th id=\"a\">A</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1 <em>x</em></td>\n</tr>\n</tbody>\n</table>" }] })[0];
+  assert.ok(up.raw.includes("<body><table><tr><td>A</td></tr><tr><td>1 <em>x</em></td></tr></table></body>"), up.raw);
+});
+
 test("Bilder schreiben: nur Smart Files und vorhandene Bilder, fremde Adressen werden abgelehnt", () => {
   const over = plan({ tool: "Google_Drive_Doc", action: "overwrite", fileId: FILE, fileName: "Konzept", content: "x" });
   const app = { ...over, action: "append" }, create = plan({ tool: "Google_Drive_Doc", action: "create", title: "T", content: "x" });
@@ -579,6 +590,25 @@ test("Docs ändern: nur die genannten Stellen, erst zählen, alles oder nichts, 
   const w = wf("Doc");
   assert.deepEqual(w.connections["Plan Doc Replace"].main[0][0].node, "Doc Append OK?");
   assert.equal(w.connections["Route File"].main.length, w.nodes.find((n) => n.name === "Route File").parameters.rules.values.length, "jede Route verbunden");
+});
+
+test("Datei-Uploads: vorher immer ein Google-Aufruf ohne Datei, damit ein abgelaufener Zugang erneuert ist", () => {
+  const { nodes, connections } = wf("Drive");
+  const isGoogle = (n) => n.parameters.nodeCredentialType === "googleOAuth2Api", byName = Object.fromEntries(nodes.map((n) => [n.name, n]));
+  // Alle Wege vom Start: Wer einen Upload mit Datei erreicht, war vorher bei Google.
+  const reached = new Set(), seen = new Set(), stack = [["Start", false]];
+  while (stack.length) {
+    const [name, warm] = stack.pop(), key = name + warm;
+    if (seen.has(key)) continue; seen.add(key);
+    const n = byName[name];
+    if (n.parameters.contentType === "binaryData") { reached.add(name); assert.ok(warm, name + " ohne vorherigen Google-Aufruf"); }
+    for (const o of connections[name]?.main ?? []) for (const x of o) stack.push([x.node, warm || isGoogle(n)]);
+  }
+  assert.deepEqual([...reached].sort(), ["Google Image Upload", "Google Upload File"]);
+  const about = /drive\/v3\/about\?fields=kind$/;
+  assert.match(plan({ tool: "Google_Drive", action: "save", assetId: "asset:" + ASSET, ablage: "Belege" }).url, about);
+  const create = plan({ tool: "Google_Drive_Doc", action: "create", title: "T", content: "x" });
+  assert.match(run("Drive", "Plan Images", [{ html: `<img src="asset:${ASSET}">` }], { Plan: [create], Configuration: [cfg] })[0].url, about);
 });
 
 test("Freigabekarte: Namen im Klartext, und nur der echte Name bei Google zählt", () => {

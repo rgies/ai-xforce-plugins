@@ -3,7 +3,7 @@ import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools'))
 import google_oauth as G
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '1.9.0'
+VERSION = '1.9.1'
 MAX_ABLAGEN = 10  # je KI-Mitarbeiter
 # Eigene Google-Verbindung des Plugins (OAuth, Einrichtung auf der Plugin-Seite); das System Setup bleibt anbieterneutral.
 SCOPE = 'https://www.googleapis.com/auth/drive'
@@ -134,7 +134,7 @@ if (action === 'save') {
   if (parent) return [{ json: { ...base, route: 'list', assetId: asset.toLowerCase(), name, url: fileUrl(parent) } }];
   const t = targetLink();
   if (!t) return out(hit ? 'In der Ablage „' + hit.name + '“ darf ich nur lesen.' : 'Bitte die Ablage oder einen Ordner (folderId) angeben.');
-  return [{ json: { ...base, route: 'store', assetId: asset.toLowerCase(), name, folder: t.folderId, ablage: t.name } }];
+  return [{ json: { ...base, route: 'store', assetId: asset.toLowerCase(), name, folder: t.folderId, ablage: t.name, url: '""" + DRIVE + r"""/about?fields=kind' } }];
 }
 if (action === 'folder_create') {
   if (!name || name.length > 200) return out('Ordnername fehlt oder ist zu lang (höchstens 200 Zeichen).');
@@ -357,7 +357,24 @@ const marked = body.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, '')
     const lead = inner.match(/^(?:&nbsp;|\s)*/)[0], rest = inner.slice(lead.length), text = rest.replace(/(?:&nbsp;|\s)+$/, '');
     return lead + (bold ? '<strong>' : '') + (italic ? '<em>' : '') + text + (italic ? '</em>' : '') + (bold ? '</strong>' : '') + rest.slice(text.length);
   }).replace(/<\/em><\/strong><strong><em>|<\/strong><strong>|<\/em><em>/g, '');
-const html = marked.replace(/\s(style|class|id)="[^"]*"/gi, '');
+// Google exportiert Unterlisten als eigene Listen nebeneinander; die Ebene steht in der Klasse (lst-…-0, -1 …). Wieder ineinander setzen.
+const nested = marked.replace(/(?:<(ol|ul)\b[^>]*\blst-[^"\s]*-\d+[^>]*>[\s\S]*?<\/\1>\s*)+/gi, run => {
+  const open = [];
+  let out = '';
+  const pop = () => { out += '</li></' + open.pop().tag + '>'; };
+  for (const m of run.matchAll(/<(ol|ul)\b([^>]*)>([\s\S]*?)<\/\1>/gi)) {
+    const tag = m[1].toLowerCase(), level = Number(m[2].match(/\blst-[^"\s]*-(\d+)/i)[1]), first = /\bclass="[^"]*\sstart\b/i.test(m[2]), from = m[2].match(/\sstart="(\d+)"/i)?.[1];
+    while (open.length && open[open.length - 1].level > level) pop();
+    let top = open[open.length - 1];
+    if (top?.level === level && (top.tag !== tag || first)) { pop(); top = open[open.length - 1]; }
+    let fresh = top?.level !== level;
+    if (fresh) { out += '<' + tag + (tag === 'ol' && from > 1 ? ' start="' + from + '"' : '') + '>'; open.push({ tag, level }); }
+    for (const li of m[3].matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) { out += (fresh ? '' : '</li>') + '<li>' + li[1]; fresh = false; }
+  }
+  while (open.length) pop();
+  return out;
+});
+const html = nested.replace(/\s(style|class|id)="[^"]*"/gi, '');
 return [{ json: { route: 'ok', html, images } }];
 """
 format_read = r"""
@@ -408,10 +425,12 @@ build_upload = r"""
 // Neues Doc (create) oder Inhalt ersetzen (overwrite): Google wandelt HTML beim Hochladen in ein Google Doc um. Anhängen läuft über die Docs-API (Plan Doc Append).
 const p = $('Plan').first().json, h = $('Content to HTML').first().json;
 """ + CLEAN + r"""
-const add = clean(h.html ?? '', (src, alt) => { const i = images[src]; return '<img src="' + quote(i.uri) + '" alt="' + quote(alt) + '" style="width:' + i.width + 'px;height:' + i.height + 'px">'; }).trim();
+const add = clean(h.html ?? '', (src, alt) => { const i = images[src]; return '<img src="' + quote(i.uri) + '" alt="' + quote(alt) + '" style="width:' + i.width + 'px;height:' + i.height + 'px">'; })
+  // Tabellen ohne Kopfbereich und Zwischenraum: Google macht daraus sonst einen leeren Absatz in der Kopfzeile.
+  .replace(/<\/?(?:thead|tbody)>/g, '').replace(/<(\/?)th>/g, '<$1td>').replace(/>\s+(?=<\/?(?:table|tr|td)>)/g, '>').trim();
 if (!add) return [{ json: { route: 'failed', ok: false, error: 'Der Inhalt ließ sich nicht umwandeln.' } }];
 // Lesbares Grundformat (fest, nie aus dem Inhalt).
-const STYLE = 'body{font-family:Arial,sans-serif;line-height:1.6;color:#000000}h1,h2,h3,h4,h5,h6{color:#111111;margin-top:24px;margin-bottom:12px}p{margin-bottom:16px}li{margin-bottom:4px}td,th{padding:5pt;vertical-align:top}td p,th p{margin-bottom:0}';
+const STYLE = 'body{font-family:Arial,sans-serif;line-height:1.6;color:#000000}h1,h2,h3,h4,h5,h6{color:#111111;margin-top:24px;margin-bottom:12px}p{margin-bottom:16px}li{margin-bottom:4px}td{padding:3pt;vertical-align:top}td p{margin-bottom:0}';
 let html = '<html><head><meta charset="utf-8"><style>' + STYLE + '</style></head><body>' + add + '</body></html>', meta;
 if (p.action === 'create') {
   meta = { name: p.title, mimeType: '""" + DOC_MIME + r"""', parents: [p.folderId], description: 'Angelegt von AI-XForce (' + (p.agentName || 'KI-Mitarbeiter') + ')' };
@@ -443,7 +462,7 @@ if (refs.length > cfg.maxImages) return fail('Zu viele Bilder (höchstens ' + cf
 const url = $('Evaluate').isExecuted ? $('Evaluate').first().json.url : undefined;
 if (!refs.length) return [{ json: { route: next, images: {}, url } }];
 if (refs.some(r => r.startsWith('image:'))) return [{ json: { route: 'export', refs, url: '""" + DRIVE + r"""/files/' + encodeURIComponent($('Evaluate').first().json.file.id) + '/export?mimeType=text%2Fhtml' } }];
-return [{ json: { route: 'assets', refs } }];
+return [{ json: { route: 'assets', refs, url: '""" + DRIVE + r"""/about?fields=kind' } }];
 """
 plan_assets = r"""
 // Smart Files holen: ein Auftrag je Bild; ohne neue Bilder direkt weiter.
@@ -845,6 +864,10 @@ core_nodes.append(google('Google Upload File', [3520, 300], method='POST', body=
 core_nodes.append(code('Plan Images', plan_images, [2640, 900]))
 core_nodes.append(switch('Route Images', ['failed', 'upload', 'docappend', 'export', 'assets'], [2860, 900]))
 core_nodes.append(google('Google Image Export', [3080, 1000], text=True, timeout=120000))
+# Ist der Google-Zugang abgelaufen, erneuert n8n ihn erst nach einer Absage (401) und kann einen Datei-Upload danach nicht wiederholen
+# (die Datei ist ein einmal lesbarer Datenstrom). Darum geht jedem Upload ein kleiner Google-Aufruf voraus; auf allen anderen Wegen gab es schon einen.
+core_nodes.append(google('Refresh Google Images', [3080, 1200]))
+core_nodes.append(google('Refresh Google Save', [1100, 300]))
 core_nodes.append(code('Plan Assets', plan_assets, [3300, 1100]))
 core_nodes.append(iff('New Images?', '={{ $json.fetch === true }}', [3520, 1100]))
 core_nodes.append(files_call('Fetch Images', [3740, 1000], each=True))
@@ -861,7 +884,7 @@ core_nodes.append(google('Google Image Cleanup', [5060, -700], method='PATCH', b
 core_nodes.append(code('After Cleanup', after_cleanup, [5280, -700]))
 core_nodes.append(code('Result', "return $input.all().map(x => { const { route, ...rest } = x.json; return { json: rest }; });", [5500, -300]))
 link(cc, 'Start', 'Configuration'); link(cc, 'Configuration', 'Read Links'); link(cc, 'Read Links', 'Plan'); link(cc, 'Plan', 'Route Plan')
-link(cc, 'Route Plan', 'Result', 'Google Find', 'Content to HTML', 'Google Create File', 'Plan Fetch')
+link(cc, 'Route Plan', 'Result', 'Google Find', 'Content to HTML', 'Google Create File', 'Refresh Google Save'); link(cc, 'Refresh Google Save', 'Plan Fetch')
 link(cc, 'Google Find', 'Collect'); link(cc, 'Collect', 'Walk?'); link(cc, 'Walk?', 'Next Parents', 'Result')
 link(cc, 'Next Parents', 'Resolved?'); link(cc, 'Resolved?', 'Evaluate', 'Google Parent'); link(cc, 'Google Parent', 'Merge Parents'); link(cc, 'Merge Parents', 'Next Parents')
 link(cc, 'Evaluate', 'Route File')
@@ -873,7 +896,7 @@ link(cc, 'Plan Fetch', 'Fetch Smart File'); link(cc, 'Fetch Smart File', 'Build 
 link(cc, 'Google Modify', 'Format Write'); link(cc, 'Google Create File', 'Initial Rows?'); link(cc, 'Initial Rows?', 'Plan Initial Rows', 'Format Write'); link(cc, 'Plan Initial Rows', 'Google Append Rows')
 link(cc, 'Google Export', 'Clean Export'); link(cc, 'Clean Export', 'Export OK?'); link(cc, 'Export OK?', 'HTML to Markdown', 'Result')
 link(cc, 'HTML to Markdown', 'Format Read'); link(cc, 'Google Rows', 'Format Read'); link(cc, 'Google Media', 'Format Read'); link(cc, 'Format Read', 'Result')
-link(cc, 'Content to HTML', 'Plan Images'); link(cc, 'Plan Images', 'Route Images'); link(cc, 'Route Images', 'Result', 'Build Upload', 'Google Doc Get', 'Google Image Export', 'Plan Assets')
+link(cc, 'Content to HTML', 'Plan Images'); link(cc, 'Plan Images', 'Route Images'); link(cc, 'Route Images', 'Result', 'Build Upload', 'Google Doc Get', 'Google Image Export', 'Refresh Google Images'); link(cc, 'Refresh Google Images', 'Plan Assets')
 link(cc, 'Google Image Export', 'Plan Assets'); link(cc, 'Plan Assets', 'New Images?'); link(cc, 'New Images?', 'Fetch Images', 'Build Image Doc'); link(cc, 'Fetch Images', 'Build Image Doc')
 link(cc, 'Build Image Doc', 'Images Ready?'); link(cc, 'Images Ready?', 'Google Image Upload', 'Result'); link(cc, 'Google Image Upload', 'Plan Image Doc'); link(cc, 'Plan Image Doc', 'Google Image Doc')
 link(cc, 'Google Image Doc', 'Image Addresses'); link(cc, 'Image Addresses', 'Route Write'); link(cc, 'Route Write', 'Image Doc Left?', 'Build Upload', 'Google Doc Get')
