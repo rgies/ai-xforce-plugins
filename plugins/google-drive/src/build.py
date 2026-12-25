@@ -110,19 +110,22 @@ if (action === 'create' && tool === 'Google_Drive_Sheet') {
   if (rows === null) return out(ROWS_HINT);
   return [{ json: { ...base, route: 'folder', title, rows, ablage: writable[0].name, url: '""" + DRIVE + r"""/files?supportsAllDrives=true&fields=id,name,webViewLink', body: { name: title, mimeType: '""" + SHEET_MIME + r"""', parents: [writable[0].folderId] } } }];
 }
-if (action === 'create') {
-  const writable = (hit ? [hit] : mine).filter(l => l.allow === 'write');
-  if (hit && hit.allow !== 'write') return out('In der Ablage „' + hit.name + '“ darf ich nur lesen.');
-  if (writable.length !== 1) return out(writable.length ? 'Bitte die Ablage angeben: ' + names(writable) + '.' : 'Ich darf in keiner meiner Ablagen Dateien anlegen.');
-  const title = text(i.title, 201), content = typeof i.content === 'string' ? i.content : '';
-  if (!title || title.length > 200) return out('Titel fehlt oder ist zu lang (höchstens 200 Zeichen).');
-  if (!content.trim() || content.length > cfg.maxWriteChars) return out('Inhalt fehlt oder ist zu lang (höchstens ' + cfg.maxWriteChars + ' Zeichen Markdown).');
-  return [{ json: { ...base, route: 'create', title, content, ablage: writable[0].name, folderId: writable[0].folderId } }];
-}
 // ID aus id oder Link (Datei- oder Ordnerlink).
 const idOf = v => { const r = text(v, 500); return (r.match(/[-\w]{25,}/) ?? [])[0] ?? (/^[-\w]{10,}$/.test(r) ? r : ''); };
 const name = text(i.name, 201).replace(/[\u0000-\u001f]/g, '');
 const fileUrl = id => '""" + DRIVE + r"""/files/' + encodeURIComponent(id) + '?fields=id,name,mimeType,modifiedTime,webViewLink,parents,size&supportsAllDrives=true';
+if (action === 'create') {
+  const title = text(i.title, 201), content = typeof i.content === 'string' ? i.content : '';
+  if (!title || title.length > 200) return out('Titel fehlt oder ist zu lang (höchstens 200 Zeichen).');
+  if (!content.trim() || content.length > cfg.maxWriteChars) return out('Inhalt fehlt oder ist zu lang (höchstens ' + cfg.maxWriteChars + ' Zeichen Markdown).');
+  // Unterordner direkt als Ziel: spart das spätere Verschieben. Evaluate prüft Ablage, Schreibrecht und Ordnername.
+  const parent = idOf(i.folderId);
+  if (parent) return [{ json: { ...base, route: 'list', title, content, url: fileUrl(parent) } }];
+  const writable = (hit ? [hit] : mine).filter(l => l.allow === 'write');
+  if (hit && hit.allow !== 'write') return out('In der Ablage „' + hit.name + '“ darf ich nur lesen.');
+  if (writable.length !== 1) return out(writable.length ? 'Bitte die Ablage angeben: ' + names(writable) + '.' : 'Ich darf in keiner meiner Ablagen Dateien anlegen.');
+  return [{ json: { ...base, route: 'create', title, content, ablage: writable[0].name, folderId: writable[0].folderId } }];
+}
 // Ziel für move/folder_create ohne folderId: die angegebene Ablage bzw. die einzige beschreibbare.
 const targetLink = () => { const w = (hit ? [hit] : mine).filter(l => l.allow === 'write'); return hit && hit.allow !== 'write' ? null : w.length === 1 ? w[0] : null; };
 if (action === 'save') {
@@ -257,21 +260,21 @@ if (p.action === 'search') {
 const c = st.candidates[0];
 // Ordner, die selbst eine Ablage sind, zählen als in der Ablage (Ziel von move und folder_create).
 const inside = x => byFolder.has(x.id) ? [byFolder.get(x.id)] : within(x);
-const a = c ? (['folder_create', 'rename', 'move', 'delete', 'save'].includes(p.action) ? inside(c) : within(c)) : [];
+const a = c ? (['folder_create', 'rename', 'move', 'delete', 'save', 'create'].includes(p.action) ? inside(c) : within(c)) : [];
 // Außerhalb der Ablagen nur lesen und nur über read_outside/fetch_outside (Freigabe im Autonomy Gate); ändern nur in Ablagen.
 const readOnly = ['read', 'read_rows', 'tabs', 'fetch'].includes(p.action);
 if (!a.length && readOnly && p.outside !== true) return out('„' + (c?.name ?? 'Diese Datei') + '“ liegt außerhalb meiner Ablagen. Rufe jetzt sofort Google_Drive mit action=' + (p.action === 'fetch' ? 'fetch_outside' : 'read_outside') + ' und derselben fileId auf. Nicht im Chat um Erlaubnis fragen: Die Freigabe fragt das System selbst ab (Freigabekarte).');
-if (!a.length && !readOnly) return out(['folder_create', 'save'].includes(p.action) ? 'Dieser Ordner liegt in keiner meiner Ablagen.' : 'Diese Datei liegt in keiner meiner Ablagen.');
+if (!a.length && !readOnly) return out(['folder_create', 'save', 'create'].includes(p.action) ? 'Dieser Ordner liegt in keiner meiner Ablagen.' : 'Diese Datei liegt in keiner meiner Ablagen.');
 const right = a.some(l => l.allow === 'write') ? 'write' : 'read';
 const file = { id: c.id, name: c.name, type: kind(c.mimeType), ablage: a.length ? (a.find(l => l.allow === 'write') ?? a[0]).name : null, link: c.link };
-const write = ['append', 'replace', 'overwrite', 'append_rows', 'rename', 'move', 'delete', 'folder_create', 'save'].includes(p.action);
+const write = ['append', 'replace', 'overwrite', 'append_rows', 'rename', 'move', 'delete', 'folder_create', 'save', 'create'].includes(p.action);
 if (write && right !== 'write') return out('In der Ablage „' + a[0].name + '“ darf ich nur lesen.');
 // Freigabekarten zeigen Namen statt IDs. Der KI-Mitarbeiter nennt sie, hier zählt der echte Name bei Google: Abweichung = nichts ändern.
 // Bei einer Ablage selbst gilt auch der Name, unter dem sie zugeordnet ist.
 const same = v => String(v ?? '').normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 500).toLowerCase();
 const misnamed = (x, given, param) => [x.name, byFolder.get(x.id)?.name].some(n => n && same(n) === same(given)) ? null
   : (given ? param + ' „' + given + '“ passt nicht zur ID' : param + ' fehlt') + ': Sie gehört zu „' + x.name + '“. Nichts ausgeführt. Prüfe, ob das gemeint ist, und rufe das Werkzeug dann mit dem richtigen Namen erneut auf.';
-const target = ['folder_create', 'save'].includes(p.action);
+const target = ['folder_create', 'save', 'create'].includes(p.action);
 const wrong = write || p.outside === true && p.fileName ? misnamed(c, target ? p.folderName : p.fileName, target ? 'folderName' : 'fileName') : null;
 if (wrong) return out(wrong);
 const FILES = '""" + DRIVE + r"""/files/' + encodeURIComponent(c.id) + '?supportsAllDrives=true&fields=id,name,webViewLink';
@@ -282,6 +285,10 @@ if (p.action === 'delete') return [{ json: { route: 'modify', file, url: FILES, 
 if (p.action === 'save') {
   if (c.mimeType !== '""" + FOLDER_MIME + r"""') return out('„' + c.name + '“ ist kein Ordner.');
   return [{ json: { route: 'store', file, folder: c.id, ablage: file.ablage } }];
+}
+if (p.action === 'create') {
+  if (c.mimeType !== '""" + FOLDER_MIME + r"""') return out('„' + c.name + '“ ist kein Ordner.');
+  return [{ json: { route: 'write', file, folder: c.id } }];
 }
 if (p.action === 'folder_create') {
   if (c.mimeType !== '""" + FOLDER_MIME + r"""') return out('„' + c.name + '“ ist kein Ordner.');
@@ -435,7 +442,7 @@ if (!add) return [{ json: { route: 'failed', ok: false, error: 'Der Inhalt ließ
 const STYLE = 'body{font-family:Arial,sans-serif;line-height:1.6;color:#000000}h1,h2,h3,h4,h5,h6{color:#111111;margin-top:24px;margin-bottom:12px}p{margin-bottom:16px}li{margin-bottom:4px}td{padding:3pt;vertical-align:top}td p{margin-bottom:0}';
 let html = '<html><head><meta charset="utf-8"><style>' + STYLE + '</style></head><body>' + add + '</body></html>', meta;
 if (p.action === 'create') {
-  meta = { name: p.title, mimeType: '""" + DOC_MIME + r"""', parents: [p.folderId], description: 'Angelegt von AI-XForce (' + (p.agentName || 'KI-Mitarbeiter') + ')' };
+  meta = { name: p.title, mimeType: '""" + DOC_MIME + r"""', parents: [$('Evaluate').isExecuted ? $('Evaluate').first().json.folder : p.folderId], description: 'Angelegt von AI-XForce (' + (p.agentName || 'KI-Mitarbeiter') + ')' };
 } else {
   meta = { mimeType: '""" + DOC_MIME + r"""' };
 }
@@ -1064,11 +1071,12 @@ tools = [
      'fields': [{'label': 'Datei oder Ordner', 'path': 'fileName'}, {'label': 'Neuer Name', 'path': 'name'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Zielordner', 'path': 'folderName'}, {'label': 'Format', 'path': 'format'},
                 {'label': 'Smart File', 'path': 'assetId'}, {'label': 'Datei-ID', 'path': 'fileId'}, {'label': 'Zielordner-ID', 'path': 'folderId'}]}},
   {'name': 'Google_Drive_Doc', 'workflow': 'Doc', 'effect': {'field': 'action', 'map': {'read': 'read', 'create': 'internal', 'append': 'internal', 'replace': 'internal', 'overwrite': 'internal'}, 'default': 'read'},
-   'description': 'Liest Google Docs und schreibt sie in den Google-Drive-Ablagen.\n\naction=read: Google Doc als Markdown lesen (fileId: id oder Link); Bilder stehen darin als ![Alt](image:N). action=create: neues Google Doc aus Markdown (title, content) in der Ablage ablage (leer, wenn nur eine beschreibbar ist); liefert id und Link. action=append: Markdown ans Ende eines Google Docs anhängen (fileId, fileName, content). action=replace: einzelne Textstellen ändern, auch in Tabellen (fileId, fileName, replacements); alles andere samt Formatierung, Bildern und Kommentaren bleibt. Für jede Änderung an einem bestehenden Doc nehmen, vorher read; passt eine Stelle nicht, wird nichts geändert. action=overwrite: nur für eine komplette Neufassung eines Docs, das der Auftrag nennt oder das du in diesem Auftrag selbst angelegt hast, sonst create (auch wenn ein ähnliches Doc existiert); fileId, fileName, content; vorhandene Bilder bleiben, wenn ![Alt](image:N) aus read an der gewünschten Stelle steht, Farben und Schriften gehen verloren, der vorige Stand bleibt im Versionsverlauf von Google. Neue Bilder (create, append, overwrite): ![Alt](asset:UUID) aus einem Smart File; andere Bildadressen werden abgelehnt. War das Lesen gekürzt (truncated), nie overwrite, sondern append oder replace – sonst geht der Rest verloren. Nur in Ablagen mit Recht Lesen und Schreiben, ohne Freigaben an andere.' + SHARED,
+   'description': 'Liest Google Docs und schreibt sie in den Google-Drive-Ablagen.\n\naction=read: Google Doc als Markdown lesen (fileId: id oder Link); Bilder stehen darin als ![Alt](image:N). action=create: neues Google Doc aus Markdown (title, content) in der Ablage ablage (leer, wenn nur eine beschreibbar ist) oder direkt in einem Unterordner (folderId, folderName); liefert id und Link. action=append: Markdown ans Ende eines Google Docs anhängen (fileId, fileName, content). action=replace: einzelne Textstellen ändern, auch in Tabellen (fileId, fileName, replacements); alles andere samt Formatierung, Bildern und Kommentaren bleibt. Für jede Änderung an einem bestehenden Doc nehmen, vorher read; passt eine Stelle nicht, wird nichts geändert. action=overwrite: nur für eine komplette Neufassung eines Docs, das der Auftrag nennt oder das du in diesem Auftrag selbst angelegt hast, sonst create (auch wenn ein ähnliches Doc existiert); fileId, fileName, content; vorhandene Bilder bleiben, wenn ![Alt](image:N) aus read an der gewünschten Stelle steht, Farben und Schriften gehen verloren, der vorige Stand bleibt im Versionsverlauf von Google. Neue Bilder (create, append, overwrite): ![Alt](asset:UUID) aus einem Smart File; andere Bildadressen werden abgelehnt. War das Lesen gekürzt (truncated), nie overwrite, sondern append oder replace – sonst geht der Rest verloren. Nur in Ablagen mit Recht Lesen und Schreiben, ohne Freigaben an andere.' + SHARED,
    'params': [param('action', 'read, create, append, replace oder overwrite', True), param('ablage', 'create: Name der Ablage; leer, wenn nur eine beschreibbar ist'), param('fileId', 'read/append/replace/overwrite: id oder Link des Google Docs'),
               param('title', 'create: Titel des Dokuments'), param('content', 'create/append/overwrite: Inhalt als Markdown (Überschriften, Listen, Tabellen, Links, Trennlinien ---, Bilder als ![Alt](asset:UUID); bei overwrite auch ![Alt](image:N))'),
               param('replacements', 'replace: JSON-Array [{"old":"900 €","new":"1.000 €","count":1}]; old genau wie im Doc, reiner Text ohne Markdown-Zeichen, aus einem Absatz oder einer Tabellenzelle; count = Zahl der Stellen, an denen old vorkommt (Standard 1)'),
-              param('fileName', 'Pflicht bei append/replace/overwrite: jetziger Name des Google Docs')],
+              param('fileName', 'Pflicht bei append/replace/overwrite: jetziger Name des Google Docs'),
+              param('folderId', 'create: Zielordner (id oder Link), sonst leer'), param('folderName', 'Pflicht zu folderId: Name dieses Ordners')],
    'display': {'version': 1, 'action': {'path': 'action', 'default': 'ein Google Doc schreiben', 'map': {
        'create': 'ein Google Doc anlegen', 'append': 'ein Google Doc ergänzen', 'replace': 'Textstellen in einem Google Doc ändern', 'overwrite': 'ein Google Doc komplett neu schreiben'}},
      'fields': [{'label': 'Dokument', 'path': 'fileName'}, {'label': 'Titel', 'path': 'title'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Inhalt', 'path': 'content'}, {'label': 'Änderungen', 'path': 'replacements'}, {'label': 'Dokument-ID', 'path': 'fileId'}]}},

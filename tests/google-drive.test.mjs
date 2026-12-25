@@ -480,6 +480,21 @@ test("Listen und Tabellen: Unterlisten aus Googles flachem Export, Tabellen ohne
   assert.ok(up.raw.includes("<body><table><tr><td>A</td></tr><tr><td>1 <em>x</em></td></tr></table></body>"), up.raw);
 });
 
+test("Google Doc direkt in einem Unterordner anlegen", () => {
+  const sub = { id: "Y2026_00000000000000000001", name: "Marketing", mimeType: FOLDER, parents: ["FOLDER_BELEGE_0000000001"] };
+  const at = (more, folder = sub) => { const p1 = plan({ tool: "Google_Drive_Doc", action: "create", title: "T", content: "x", folderId: sub.id, ...more }); return [p1, walk(p1, [folder])]; };
+  const [p1, ev] = at({ folderName: "marketing" });
+  assert.deepEqual([p1.route, ev.route, ev.folder, ev.file.ablage], ["list", "write", sub.id, "Belege"]);
+  const up = run("Drive", "Build Upload", [{}], { Plan: [p1], Evaluate: [ev], "Content to HTML": [{ html: "<p>x</p>" }] })[0];
+  assert.equal(up.route, "create");
+  assert.ok(up.raw.includes(`"parents":["${sub.id}"]`));
+  assert.match(at({ folderName: "Vertrieb" })[1].error, /folderName „Vertrieb“ passt nicht/);
+  assert.match(at({})[1].error, /folderName fehlt/);
+  assert.match(at({ folderName: "Marketing" }, { ...sub, parents: ["FREMD"] })[1].error, /in keiner meiner Ablagen/);
+  assert.match(at({ folderName: "Marketing" }, { ...sub, mimeType: DOC })[1].error, /kein Ordner/);
+  assert.equal(plan({ tool: "Google_Drive_Doc", action: "create", title: "T", content: "x" }).route, "create");
+});
+
 test("Links lesen: echtes Ziel statt Googles Weiterleitung", () => {
   const html = (href) => run("Drive", "Clean Export", [{ statusCode: 200, body: `<html><body><p><a href="${href}">x</a></p></body></html>` }], { Evaluate: [{ route: "export", file: { name: "X" } }] })[0].html;
   const via = (q) => "https://www.google.com/url?q=" + q + "&amp;sa=D&amp;source=editors&amp;ust=1798212877405952&amp;usg=AOvVaw2323";
