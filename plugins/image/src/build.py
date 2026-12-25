@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.0.2'
+VERSION = '1.0.3'
 SHARED = open(os.path.join(HERE, 'shared.js'), encoding='utf-8').read()
 PORTAL = {'httpHeaderAuth': {'id': '{{CREDENTIAL:Portal Header Auth}}', 'name': 'AI-XForce Portal Auth account'}}
 MAX_STYLES = 30
@@ -39,14 +39,15 @@ const out = error => [{ json: { route: 'error', error } }];
 if (!x || typeof x !== 'object' || x.version !== 1) return out('Kein gültiger Laufkontext.');
 const s = loadSettings($('Read Settings').all().map(r => r.json)), styles = loadStyles($('Read Styles').all().map(r => r.json), s.saved);
 const prompt = typeof i.prompt === 'string' ? i.prompt : '';
-if (!prompt.trim()) return out('prompt fehlt: das Motiv beschreiben.');
-if (prompt.length > 4000) return out('prompt ist zu lang (höchstens 4000 Zeichen).');
 if (!styles.length) return out('Es ist keine Stilvorlage eingerichtet (Plugin-Seite Bildgenerator).');
 const wanted = typeof i.style === 'string' ? i.style.trim().toLowerCase() : '';
+// Vor prompt geprüft: Der Aufruf ganz ohne Angaben liefert die Auswahl, wie es die Werkzeugbeschreibung verspricht.
 // Keine stille Vorgabe: ohne (gültige) Stilvorlage bekommt der Agent die Auswahl, ohne dass ein Bild entsteht.
 const v = wanted ? styles.find(t => t.name === wanted) : styles.length === 1 ? styles[0] : null;
 if (!v) return [{ json: { route: 'error', error: (wanted ? 'Stilvorlage „' + wanted.slice(0, 40) + '“ unbekannt. ' : 'style fehlt. ') + 'Es wurde kein Bild generiert (keine Kosten). Die zum Verwendungszweck passende Stilvorlage aus styles wählen und erneut aufrufen.',
   styles: styles.map(t => ({ name: t.name, format: t.format, branding: t.branding, fixedImage: !!t.image, style: t.style.replace(/^Vollflächiges Bild \{Format\}\.[^\n]*\n*/, '').replace(/\s+/g, ' ').slice(0, 160) })) } }];
+if (!prompt.trim()) return out('prompt fehlt: das Motiv beschreiben.');
+if (prompt.length > 4000) return out('prompt ist zu lang (höchstens 4000 Zeichen).');
 const fmt = typeof i.format === 'string' ? i.format.trim() : '';
 if (v.format === 'agent' && fmt && !FORMATS.includes(fmt)) return out('format ungültig. Erlaubt: ' + FORMATS.join(', ') + '.');
 const headline = typeof i.headline === 'string' ? i.headline.trim() : '';

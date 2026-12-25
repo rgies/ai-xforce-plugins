@@ -70,7 +70,8 @@ test("Werkzeug: Stilvorlage, Ausgangsbild, Modellwahl, verständliche Fehler", (
   assert.deepEqual([c.route, c.assetId], ["agent", "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"]);
   assert.ok(!c.prompt.includes("photo_preservation"));
   assert.equal(plan({ prompt: "x", style: "frei", format: "1:1", branding: true }).format, "1:1");
-  assert.match(plan({ prompt: " " }).error, /prompt fehlt/);
+  assert.deepEqual(plan({ prompt: "", style: "" }).styles.map((t) => t.name), ["frei", "portrait", "social"], "Aufruf ganz ohne Angaben liefert die Auswahl");
+  assert.match(plan({ prompt: " ", style: "frei" }).error, /prompt fehlt/);
   const unknown = plan({ prompt: "x", style: "gibtsnicht" });
   assert.match(unknown.error, /unbekannt/); assert.deepEqual(unknown.styles.map((t) => t.name), ["frei", "portrait", "social"]);
   assert.match(plan({ prompt: "x", style: "frei", format: "7:3" }).error, /format ungültig/);

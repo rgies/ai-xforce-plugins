@@ -41,7 +41,7 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 4);
-  assert.equal(p.version, "1.9.1");
+  assert.equal(p.version, "1.9.2");
   assert.ok(p.requires.includes("WORKFLOW:Plugin Files"), "Smart Files nur über den Kern");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
@@ -478,6 +478,30 @@ test("Listen und Tabellen: Unterlisten aus Googles flachem Export, Tabellen ohne
   const create = plan({ tool: "Google_Drive_Doc", action: "create", title: "T", content: "x" });
   const up = run("Drive", "Build Upload", [{}], { Plan: [create], "Content to HTML": [{ html: "<table>\n<thead>\n<tr>\n<th id=\"a\">A</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1 <em>x</em></td>\n</tr>\n</tbody>\n</table>" }] })[0];
   assert.ok(up.raw.includes("<body><table><tr><td>A</td></tr><tr><td>1 <em>x</em></td></tr></table></body>"), up.raw);
+});
+
+test("Google Doc direkt in einem Unterordner anlegen", () => {
+  const sub = { id: "Y2026_00000000000000000001", name: "Marketing", mimeType: FOLDER, parents: ["FOLDER_BELEGE_0000000001"] };
+  const at = (more, folder = sub) => { const p1 = plan({ tool: "Google_Drive_Doc", action: "create", title: "T", content: "x", folderId: sub.id, ...more }); return [p1, walk(p1, [folder])]; };
+  const [p1, ev] = at({ folderName: "marketing" });
+  assert.deepEqual([p1.route, ev.route, ev.folder, ev.file.ablage], ["list", "write", sub.id, "Belege"]);
+  const up = run("Drive", "Build Upload", [{}], { Plan: [p1], Evaluate: [ev], "Content to HTML": [{ html: "<p>x</p>" }] })[0];
+  assert.equal(up.route, "create");
+  assert.ok(up.raw.includes(`"parents":["${sub.id}"]`));
+  assert.match(at({ folderName: "Vertrieb" })[1].error, /folderName „Vertrieb“ passt nicht/);
+  assert.match(at({})[1].error, /folderName fehlt/);
+  assert.match(at({ folderName: "Marketing" }, { ...sub, parents: ["FREMD"] })[1].error, /in keiner meiner Ablagen/);
+  assert.match(at({ folderName: "Marketing" }, { ...sub, mimeType: DOC })[1].error, /kein Ordner/);
+  assert.equal(plan({ tool: "Google_Drive_Doc", action: "create", title: "T", content: "x" }).route, "create");
+});
+
+test("Links lesen: echtes Ziel statt Googles Weiterleitung", () => {
+  const html = (href) => run("Drive", "Clean Export", [{ statusCode: 200, body: `<html><body><p><a href="${href}">x</a></p></body></html>` }], { Evaluate: [{ route: "export", file: { name: "X" } }] })[0].html;
+  const via = (q) => "https://www.google.com/url?q=" + q + "&amp;sa=D&amp;source=editors&amp;ust=1798212877405952&amp;usg=AOvVaw2323";
+  assert.equal(html(via("https://a.example/b/")), '<p><a href="https://a.example/b/">x</a></p>');
+  assert.equal(html(via("https://a.example/?x%3D1%26y%3D%2522").replaceAll("&amp;", "&")), '<p><a href="https://a.example/?x=1&amp;y=%22">x</a></p>');
+  assert.equal(html(via("https://a.example/%22%3E%3Cscript%3E")), '<p><a href="https://a.example/%22%3E%3Cscript%3E">x</a></p>');
+  for (const same of ["https://a.example/?q=1&amp;sa=D", "https://www.google.com/url?q=https://a.example/%E0%A4%A&amp;sa=D&amp;usg=1"]) assert.equal(html(same), `<p><a href="${same}">x</a></p>`);
 });
 
 test("Bilder schreiben: nur Smart Files und vorhandene Bilder, fremde Adressen werden abgelehnt", () => {
