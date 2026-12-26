@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
 const BASE = "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/";
-const PLUGIN_API = 7; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
+const PLUGIN_API = 8; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
 const meta = JSON.parse(readFileSync(join(root, "plugins.json"), "utf8"));
 const fail = (m) => { console.error("FEHLER: " + m); process.exit(1); };
 const ID = /^[a-z][a-z0-9-]{1,39}$/, VER = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/, TOOL = /^[A-Z][A-Za-z0-9]*(_[A-Z][A-Za-z0-9]*)*$/, KEY = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
@@ -18,6 +18,7 @@ const LEGACY = ["CREDENTIAL:Portal PostgreSQL"]; // nur Plugin-Vertrag 1
 const FILES = ["WORKFLOW:Plugin Files"]; // ab Plugin-Vertrag 4: Smart Files des Auftrags
 const MODELS = ["WORKFLOW:Model Image"]; // ab Plugin-Vertrag 5: Bilder über die Anbieter des System Setup
 const INGRESS = ["WORKFLOW:Plugin Ingress", "WORKFLOW:Model Transcribe"]; // ab Plugin-Vertrag 6: eigene Auslöser, Sprache zu Text
+const TEXT = ["WORKFLOW:Model Text"]; // ab Plugin-Vertrag 8: Texte mit dem Systemmodell Schnell auswerten
 const CHANNELS = ["email", "internalchat", "portalchat", "portalchatrestricted", "portalhumanchat", "teamdelegation", "teamplan", "mcp"]; // Kanäle des Kerns
 // Plugin-Vertrag 5 (alle Verträge): Modelle nur über Kern-Workflows, keine Modell-Knoten und keine eigenen Zugänge zu Modellanbietern.
 const MODEL_NODE = /^@n8n\/n8n-nodes-langchain\.(lmChat|lmOpenAi|lmCohere|embeddings|openAi$|googleGemini|anthropic|mistralAi|ollama|perplexity|xAiGrok|deepSeek|groq|agent|chainLlm|chainSummarization|chainRetrievalQa|informationExtractor|textClassifier|sentimentAnalysis)/;
@@ -46,7 +47,7 @@ export function validate(p, id) {
   const used = [...new Set([...text.matchAll(/\{\{(TABLE|WORKFLOW|CREDENTIAL|CONFIG):([^{}]+)\}\}/g)].map((x) => x[1] + ":" + x[2]))];
   const undeclared = used.filter((k) => !requires.includes(k));
   need(!undeclared.length, "Kernbezug nicht in requires: " + undeclared.join(", "));
-  const allowed = [...PUBLIC, ...(p.pluginApi < 2 ? LEGACY : []), ...(p.pluginApi >= 4 ? FILES : []), ...(p.pluginApi >= 5 ? MODELS : []), ...(p.pluginApi >= 6 ? INGRESS : [])];
+  const allowed = [...PUBLIC, ...(p.pluginApi < 2 ? LEGACY : []), ...(p.pluginApi >= 4 ? FILES : []), ...(p.pluginApi >= 5 ? MODELS : []), ...(p.pluginApi >= 6 ? INGRESS : []), ...(p.pluginApi >= 8 ? TEXT : [])];
   const notPublic = requires.filter((k) => !allowed.includes(k));
   need(!notPublic.length, "kein öffentlicher Kernbaustein: " + notPublic.join(", "));
   const own = [...text.matchAll(/\{\{PLUGIN_(TABLE|WORKFLOW|CREDENTIAL):([^{}]+)\}\}/g)].filter((x) => !{ TABLE: tables, WORKFLOW: wfs, CREDENTIAL: creds }[x[1]].some((y) => y.key === x[2]));
@@ -60,8 +61,14 @@ export function validate(p, id) {
     for (const c of Object.values(n.credentials ?? {})) need(placeholder(c?.id), `${w.key}/${n.name}: Zugang ohne Platzhalter`);
     for (const k of ["dataTableId", "workflowId"]) if (n.parameters?.[k]) need(placeholder(n.parameters[k].value ?? n.parameters[k]), `${w.key}/${n.name}: ${k} ohne Platzhalter`);
   }
-  // Die Plugins API veröffentlicht alle Workflows eines Plugins gleichzeitig; n8n lehnt Aufrufe unveröffentlichter Workflows ab.
-  need(!JSON.stringify(wfs).includes("{{PLUGIN_WORKFLOW:"), "Plugin-Workflows dürfen einander nicht aufrufen (sie werden gleichzeitig veröffentlicht)");
+  // Die Plugins API veröffentlicht alle Workflows eines Plugins gleichzeitig; n8n lehnt feste Verweise auf unveröffentlichte Workflows ab.
+  // Deshalb eigene Workflows nur als Ausdruck aufrufen ("={{ '{{PLUGIN_WORKFLOW:<key>}}' }}"); den prüft n8n erst beim Aufruf.
+  need(!wfs.some((w) => (w.workflow?.nodes ?? []).some((n) => /^\{\{PLUGIN_WORKFLOW:/.test(String(n.parameters?.workflowId?.value ?? "")))), "Plugin-Workflows rufen einander nur über einen Ausdruck auf (sie werden gleichzeitig veröffentlicht)");
+  // Selbst angelegte Workflows und Zugänge (ab Vertrag 8): Tabelle und Textspalten mit den IDs, damit der Kern sie beim Entfernen aufräumt.
+  if (p.managed !== undefined) {
+    const t = tables.find((x) => x.key === p.managed?.table), cols = [p.managed?.workflow, p.managed?.credential].filter((x) => x !== undefined);
+    need(p.pluginApi >= 8 && t && cols.length > 0 && cols.every((c) => t.columns.some((x) => x.name === c && x.type === "string")), "managed: erst ab Plugin-Vertrag 8, mit eigener Tabelle und Textspalten");
+  }
   // Webhooks: genau ai-xforce/plugin/<id> ist die Plugin-Seite (Header-Auth des Portals), öffentliche Endpunkte nur unter …/public/ und in access.public genannt.
   const page = "ai-xforce/plugin/" + id;
   for (const w of wfs) for (const n of (w.workflow?.nodes ?? []).filter((x) => TRIGGER.test(x.type))) {

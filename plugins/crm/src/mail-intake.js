@@ -1,0 +1,41 @@
+// Eingang eines Postfachs: aussortieren, was nie Kundensache ist, und den Rest bis zum nächtlichen Abgleich vormerken. Ohne Sprachmodell.
+const rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);
+const boxes = rows('Read Mailboxes'), contacts = rows('Read Contacts'), known = new Set(rows('Read Mails').map(m => m.messageId)), isOwn = ownership(boxes);
+const people = new Set(contacts.map(c => String(c.email ?? '').toLowerCase()).filter(Boolean));
+const entity = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', auml: 'ä', ouml: 'ö', uuml: 'ü', Auml: 'Ä', Ouml: 'Ö', Uuml: 'Ü', szlig: 'ß', euro: '€' };
+const code = n => { try { return String.fromCodePoint(n); } catch { return ' '; } };
+const fromHtml = h => String(h ?? '').slice(0, 200000).replace(/<(style|script|head|title)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<(br|\/p|\/div|\/tr|\/li|\/h\d)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ')
+  .replace(/&#(\d+);/g, (m, n) => code(Number(n))).replace(/&#x([0-9a-f]+);/gi, (m, n) => code(parseInt(n, 16))).replace(/&(\w+);/g, (m, n) => entity[n] ?? ' ');
+const tidy = t => t.slice(0, 200000).replace(/[ \t\u00a0]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+/** Nur das Neue: Zitierte Vorgänger stehen schon in ihren eigenen E-Mails. Weiterleitungen bleiben ganz. */
+const fresh = (text, subject) => {
+  if (/^\s*(wg|fwd?|weitergeleitet)\s*:/i.test(subject)) return text;
+  const marks = [/^[ \t]*(?:Am|On)\b[^\n]{5,200}(?:\n[^\n]{0,120})?\b(?:schrieb|wrote)\b[^\n]{0,80}:[ \t]*$/m, /^[ \t]*-{2,}[ \t]*(?:Ursprüngliche Nachricht|Originalnachricht|Original Message)/im, /^[ \t]*\*?(?:Von|From):\*?[^\n]+\n[ \t]*\*?(?:Gesendet|Sent|Datum|Date|An|To):/m, /^[ \t]*>/m];
+  const at = Math.min(...marks.map(r => { const i = text.search(r); return i < 0 ? Infinity : i; }));
+  const head = Number.isFinite(at) ? text.slice(0, at).trim() : text;
+  return head.length >= 3 ? head : text.slice(0, 1500);
+};
+const first = v => Array.isArray(v) ? String(v[0] ?? '') : String(v ?? '');
+const out = [], last = new Map();
+for (const { json: m } of $('Start').all()) {
+  const box = boxes.find(b => Number(b.id) === Number(m.mailboxId)); if (!box) continue;
+  const head = m.metadata ?? {}, h = k => first(head[k]).trim(), subject = line(first(m.subject), 200);
+  const from = addresses(first(m.from))[0], all = [from, ...addresses(first(m.to)), ...addresses(first(m.cc))].filter(Boolean), sent = new Date(first(m.date)), now = Date.now();
+  const at = new Date(Number.isFinite(sent.getTime()) ? Math.min(sent.getTime(), now) : now).toISOString();
+  const messageId = line(h('message-id').replace(/[<>]/g, ''), 300) || 'uid-' + box.id + '-' + (m.attributes?.uid ?? at);
+  if (known.has(messageId)) continue; known.add(messageId); last.set(Number(box.id), new Date(now).toISOString());
+  const outside = [...new Map(all.filter(a => !isOwn(a.email)).map(a => [a.email, a])).values()].slice(0, 20), emails = outside.map(a => a.email);
+  const bulk = /^(bulk|list|junk)$/i.test(h('precedence')) || h('list-unsubscribe') || h('list-id') || /^(no-?reply|do-?not-?reply|noreply.*|newsletter|mailer-daemon|postmaster|bounces?|notifications?)([+._-]|@)/i.test(from?.email ?? '');
+  const reason = !from ? 'ohne Absender'
+    : (h('auto-submitted') && !/^no\b/i.test(h('auto-submitted'))) || h('x-autoreply') || h('x-autorespond') ? 'automatische Antwort'
+    : /\bdmarc=fail\b/i.test(h('authentication-results')) ? 'Absender nicht vertrauenswürdig'
+    : !outside.length ? 'intern'
+    : bulk && !people.has(from.email) ? 'Newsletter oder automatische Nachricht'
+    : box.unknown === 'ignore' && !contactsFor(contacts, emails).length ? 'unbekannter Kontakt' : '';
+  const base = { mailboxId: Number(box.id), messageId, receivedAt: at, attempts: 0 };
+  // Aussortiertes nur zählen: weder Absender noch Betreff noch Text speichern.
+  if (reason) { out.push({ json: { ...base, sender: '', senderName: '', participants: '[]', direction: '', subject: '', text: '', status: 'ignored', result: reason } }); continue; }
+  const text = block(fresh(tidy(first(m.textPlain).trim() ? first(m.textPlain) : fromHtml(first(m.textHtml))), subject), 3000);
+  out.push({ json: { ...base, sender: from.email, senderName: from.name, participants: JSON.stringify(outside), direction: isOwn(from.email) ? 'out' : 'in', subject, text, status: 'pending', result: '' } });
+}
+return out.map(({ json }) => ({ json: { id: -1, row: json } }));

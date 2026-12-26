@@ -12,12 +12,35 @@ const running = state.deals.filter(d => !isClosed(d));
 const counts = { questions: questions.length };
 const openCount = id => state.entriesOf(id).filter(isOpenQuestion).length;
 
-if (b.page === undefined) return page({ title: 'CRM', status: { label: 'Bereit', tone: 'ok' }, subtitle: 'Kontakte, Vorgänge und offene Fragen an einem Ort.', links: [{ label: 'Anleitung', url: DOC }], sections: [
-  { type: 'text', id: 'users', title: 'Benutzer berechtigen', icon: 'users', eyebrow: 'Schritt 1', portal: { label: 'Zu den Benutzern', to: 'users' },
-    body: 'Lege unter Berechtigungen fest, wer das CRM lesen, bearbeiten oder verwalten darf. Administratoren und Systembetreuer dürfen alles.' },
-  { type: 'text', id: 'agents', title: 'KI-Mitarbeiter einbinden', icon: 'bot', eyebrow: 'Schritt 2 · freiwillig', portal: { label: 'Zu den Teams', to: 'teams' },
-    body: 'Gib in der Personalakte die Fähigkeit „Crm“ frei. Dann pflegt der KI-Mitarbeiter Vorgänge mit und stellt offene Fragen.', hint: 'Wer mit ihm arbeitet, kann über ihn auch Kundendaten erfragen.' },
-] });
+if (b.page === undefined) {
+  const boxes = rows('Read Mailboxes').sort((a, c) => String(a.address).localeCompare(String(c.address))), runs = rows('Read MailRuns').filter(r => r.startedAt).sort((a, c) => String(c.startedAt).localeCompare(String(a.startedAt)));
+  // Einen falschen Ordnernamen meldet n8n nicht: Liefert ein Postfach über einen Tag lang gar nichts, danach fragen.
+  const silent = x => x.status === 'ok' && !x.lastMailAt && Date.now() - Date.parse(x.createdAt ?? '') > 86400000;
+  const broken = boxes.filter(x => x.status !== 'ok' || silent(x)).length, when = v => v ? new Date(v).toLocaleString('de-DE', { timeZone: $now.zoneName, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–', n = v => String(Number(v ?? 0));
+  const busy = r => !r.finishedAt && Date.now() - Date.parse(r.startedAt) < 3600000;
+  return page({ title: 'CRM', status: broken ? { label: 'Postfach prüfen', tone: 'warn' } : { label: 'Bereit', tone: 'ok' }, subtitle: 'Kontakte, Vorgänge und offene Fragen an einem Ort.', links: [{ label: 'Anleitung', url: DOC }], sections: [
+    { type: 'text', id: 'users', title: 'Benutzer berechtigen', icon: 'users', eyebrow: 'Schritt 1', portal: { label: 'Zu den Benutzern', to: 'users' },
+      body: 'Lege unter Berechtigungen fest, wer das CRM lesen, bearbeiten oder verwalten darf. Administratoren und Systembetreuer dürfen alles.' },
+    { type: 'text', id: 'agents', title: 'KI-Mitarbeiter einbinden', icon: 'bot', eyebrow: 'Schritt 2 · freiwillig', portal: { label: 'Zu den Teams', to: 'teams' },
+      body: 'Gib in der Personalakte die Fähigkeit „Crm“ frei. Dann pflegt der KI-Mitarbeiter Vorgänge mit und stellt offene Fragen.', hint: 'Wer mit ihm arbeitet, kann über ihn auch Kundendaten erfragen.' },
+    { type: 'text', id: 'mail', title: 'E-Mail-Abgleich', icon: 'mail', eyebrow: 'Schritt 3 · freiwillig',
+      body: 'Verbinde ein oder mehrere Postfächer. Jede Nacht trägt das CRM daraus ein, was sich bei Kunden getan hat: Verlauf, Stufe, nächster Schritt und neue Anfragen. Die Postfächer werden nur gelesen, nichts wird verändert oder verschickt.',
+      hint: 'Newsletter, interne und automatische E-Mails werden vorher aussortiert. Den Text der übrigen wertet das Systemmodell „Schnell“ aus (Kosten je Lauf), danach wird er hier gelöscht.' },
+    { type: 'form', id: 'mailbox', title: 'Postfach verbinden', collapsed: boxes.length > 0, submit: { label: 'Prüfen und verbinden', action: 'mailbox-save' },
+      text: 'Die Daten stehen in der Anleitung deines E-Mail-Anbieters unter „IMAP“. Neues Passwort? Dasselbe Postfach mit gleichen Angaben noch einmal verbinden.', fields: [
+      { name: 'address', label: 'E-Mail-Adresse', type: 'email', half: true, required: true, placeholder: 'info@example.org' }, { name: 'password', label: 'Passwort', type: 'secret', half: true, help: 'Bei Google ein App-Passwort. Es wird nur in n8n gespeichert und nie wieder angezeigt.' },
+      { name: 'host', label: 'IMAP-Server', type: 'text', half: true, required: true, placeholder: 'imap.example.org' }, { name: 'port', label: 'Port', type: 'text', half: true, default: '993' },
+      { name: 'login', label: 'Benutzername', type: 'text', half: true, help: 'Leer = E-Mail-Adresse' }, { name: 'folder', label: 'Ordner', type: 'text', half: true, default: 'INBOX', help: 'Auch gesendete E-Mails abgleichen: dasselbe Postfach ein zweites Mal verbinden, mit dem Namen des Ordners für Gesendetes.' },
+      { name: 'unknown', label: 'E-Mails von Unbekannten', type: 'select', required: true, default: 'check', options: [{ value: 'check', label: 'Prüfen, neue Anfragen anlegen' }, { value: 'ignore', label: 'Nicht auswerten, nur bekannte Kontakte' }] }] },
+    ...(boxes.length ? [{ type: 'rows', id: 'mailboxes', title: 'Verbundene Postfächer', text: runs.length ? undefined : 'Der erste Abgleich läuft heute Nacht um 1:45 Uhr.', columns: [{ key: 'address', label: 'Postfach' }, { key: 'unknown', label: 'Unbekannte' }, { key: 'last', label: 'Zuletzt gelesen' }],
+      rows: boxes.map(x => ({ id: String(x.id), status: x.status !== 'ok' ? 'Gestört' : silent(x) ? 'Prüfen' : 'Verbunden', tone: x.status !== 'ok' ? 'error' : silent(x) ? 'warn' : 'ok', note: cut(x.status !== 'ok' ? x.statusText : silent(x) ? 'Noch keine E-Mail gelesen. Stimmt der Ordner „' + x.folder + '“?' : x.folder === 'INBOX' ? '' : 'Ordner ' + x.folder, 200) || undefined, cells: { address: x.address, unknown: x.unknown === 'ignore' ? 'nicht auswerten' : 'prüfen', last: x.lastMailAt ? when(x.lastMailAt) : 'noch nichts Neues' } })),
+      actions: [{ label: 'Jetzt abgleichen', action: 'mailbox-sync' }, { label: 'Entfernen', action: 'mailbox-remove', danger: true }] }] : []),
+    ...(runs.length ? [{ type: 'rows', id: 'runs', title: 'Letzte Abgleiche', columns: [{ key: 'at', label: 'Wann' }, { key: 'read', label: 'Gelesen' }, { key: 'ignored', label: 'Aussortiert' }, { key: 'logged', label: 'Eingetragen' }, { key: 'created', label: 'Neue Vorgänge' }],
+      rows: runs.slice(0, 10).map(r => ({ id: String(r.id), status: r.finishedAt ? (Number(r.failed) ? 'Teilweise' : 'Fertig') : busy(r) ? 'Läuft' : 'Abgebrochen', tone: r.finishedAt && !Number(r.failed) ? 'ok' : busy(r) ? 'neutral' : 'warn',
+        note: [Number(r.failed) && plural(Number(r.failed), 'E-Mail wird', 'E-Mails werden') + ' erneut versucht', Number(r.waiting) && plural(Number(r.waiting), 'E-Mail folgt', 'E-Mails folgen') + ' in der nächsten Nacht'].filter(Boolean).join(' · ') || undefined,
+        cells: { at: when(r.startedAt), read: n(r.read), ignored: n(r.ignored), logged: n(r.logged), created: n(r.created) } })), actions: [] }] : []),
+  ] });
+}
 
 // Kopf aller Listen: Kennzahlen, die offenen Fragen führen auf ihre Seite.
 const overdue = running.filter(isOverdue).length;
