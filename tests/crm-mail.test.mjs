@@ -15,18 +15,24 @@ const CONTACTS = [{ id: 1, name: "Erika Muster", company: "Beispiel GmbH", role:
 const DEALS = [{ id: 10, title: "Workshop", contactId: 1, stage: "Angebot", nextStep: "Nachfassen", dueDate: "2027-01-08", owner: "Erik" }, { id: 11, title: "Vortrag", contactId: 1, stage: "Bezahlt", nextStep: "", dueDate: "", owner: "" }, { id: 12, title: "Coaching", contactId: 2, stage: "Kontakt", nextStep: "", dueDate: "", owner: "" }];
 
 const mail = (over = {}, meta = {}) => ({ mailboxId: 1, from: "Erika Muster <Erika@Beispiel.de>", to: "info@firma.de", subject: "Workshop", date: "Mon, 04 Jan 2027 10:00:00 +0100", textPlain: "Hallo, passt so.", metadata: { "message-id": "<m" + Math.random() + "@x>", ...meta }, attributes: { uid: 5 }, ...over });
-const intake = (mails, { boxes = [BOX], known = [], contacts = CONTACTS } = {}) => run("Mail Intake", "Sort Mails", { Start: mails, "Read Mailboxes": boxes, "Read Contacts": contacts, "Read Mails": known }).map((x) => x.row);
+const STAFF = [{ id: 1, email: "pia@ki-team.de", profile: '{"employeeType":"AI"}' }, { id: 2, email: "kunde@mensch.de", profile: '{"employeeType":"Human"}' }, { id: 3, email: "", profile: "kaputt" }];
+const intake = (mails, { boxes = [BOX], known = [], contacts = CONTACTS } = {}) => run("Mail Intake", "Sort Mails", { Start: mails, "Read Mailboxes": boxes, "Read Contacts": contacts, "Read Mails": known, "Read Personnel": STAFF }).map((x) => x.row);
 
 test("Lesen heißt lesen: Der Lese-Workflow markiert, verschiebt und verschickt nichts, Läufe bleiben ungespeichert", () => {
   const reader = (got, box = BOX, route = "check") => run("Mailbox", "Plan Reader", { Plan: [{ route, box }], Configuration: [{ n8nApiBaseUrl: "http://n8n/api/v1/" }], "Save Mailbox": [box], Access: [{ credentialId: "CR1" }] }, [got])[0];
   const fresh = reader({ statusCode: 404 });
   assert.deepEqual([fresh.write, fresh.method, fresh.url], [true, "POST", "http://n8n/api/v1/workflows"]);
-  const [trigger, add, store] = fresh.body.nodes;
+  const [trigger, add, store] = fresh.body.nodes; assert.equal(trigger.name, "Folder: INBOX");
   assert.deepEqual([trigger.type, trigger.parameters.postProcessAction, trigger.parameters.downloadAttachments, trigger.parameters.options.customEmailConfig, trigger.parameters.options.trackLastMessageId], ["n8n-nodes-base.emailReadImap", "nothing", false, '["ALL"]', true]);
   assert.equal(add.parameters.assignments.assignments[0].value, 1); assert.equal(store.parameters.workflowId.value, "{{PLUGIN_WORKFLOW:Mail Intake}}");
   assert.deepEqual([fresh.body.settings.saveDataSuccessExecution, fresh.body.settings.saveDataErrorExecution, fresh.body.settings.errorWorkflow], ["none", "none", "MB1"]);
   const live = { statusCode: 200, body: { ...fresh.body, id: "RD1", active: true } };
   assert.equal(reader(live).write, false, "unverändert und verbunden: nicht anfassen");
+  // Mehrere Ordner: je Ordner ein Auslöser; ein weiterer Ordner schreibt neu und behält den Namen (Lesestand) der vorhandenen.
+  const two = reader(live, { ...BOX, folder: "INBOX, Gesendete Objekte" });
+  assert.deepEqual([two.write, two.method, two.body.nodes.filter((n) => n.type.endsWith("emailReadImap")).map((n) => [n.name, n.parameters.mailbox, n.credentials.imap.id])], [true, "PUT", [["Folder: INBOX", "INBOX", "CR1"], ["Folder: Gesendete Objekte", "Gesendete Objekte", "CR1"]]]);
+  assert.deepEqual(Object.keys(two.body.connections), ["Folder: INBOX", "Folder: Gesendete Objekte", "Add Mailbox"]); assert.equal(new Set(two.body.nodes.map((n) => n.id)).size, two.body.nodes.length);
+  assert.equal(reader({ statusCode: 200, body: { ...two.body, id: "RD1", active: true } }).write, true, "Ordner entfernt");
   assert.deepEqual([reader(live, { ...BOX, status: "failed" }).method, reader({ ...live, body: { ...live.body, active: false } }).write], ["PUT", true], "nach einer Störung neu verbinden");
   for (const w of ["Mailbox", "Mail Intake", "Mail Sync", "Page"]) assert.deepEqual([wf(w).settings.saveDataSuccessExecution, wf(w).settings.saveDataErrorExecution, wf(w).settings.saveManualExecutions], ["none", "none", false], w);
   assert.ok(!p.workflows.some((w) => w.workflow.nodes.some((n) => /emailSend|gmail|outlook/i.test(n.type))), "das Plugin kann keine E-Mail verschicken");
@@ -35,13 +41,14 @@ test("Lesen heißt lesen: Der Lese-Workflow markiert, verschiebt und verschickt 
 
 test("Eingang: sortiert ohne Sprachmodell aus und behält davon keinen Inhalt", () => {
   const reasons = [
-    [mail({ from: "Kollege <erik@firma.de>" }), "intern"],
+    [mail({ from: "Kollege <erik@firma.de>" }), "intern"], [mail({ from: "Pia <pia@ki-team.de>" }), "intern"], [mail({ from: "berichte@ki-team.de" }), "intern"],
     [mail({ from: "news@werbung.de" }, { "list-unsubscribe": "<https://x>" }), /Newsletter/], [mail({ from: "no-reply@shop.de" }), /Newsletter/], [mail({ from: "a@b.de" }, { precedence: "bulk" }), /Newsletter/],
     [mail({}, { "auto-submitted": "auto-replied" }), "automatische Antwort"], [mail({}, { "authentication-results": "mx; spf=pass; dmarc=fail header.from=beispiel.de" }), /vertrauenswürdig/], [mail({ from: "" }), "ohne Absender"]];
   for (const [m, reason] of reasons) {
     const [r] = intake([m]); assert.equal(r.status, "ignored"); typeof reason === "string" ? assert.equal(r.result, reason) : assert.match(r.result, reason);
     assert.deepEqual([r.sender, r.senderName, r.participants, r.subject, r.text], ["", "", "[]", "", ""], r.result);
   }
+  assert.equal(intake([mail({ from: "kunde@mensch.de" })])[0].status, "pending", "menschliche Personalakten machen niemanden intern");
   assert.equal(intake([mail({}, { "list-unsubscribe": "<https://x>", "auto-submitted": "no" })])[0].status, "pending", "bekannter Kontakt über ein Versandwerkzeug");
   const ignore = [{ ...BOX, unknown: "ignore" }];
   assert.equal(intake([mail({ from: "neu@unbekannt.de" })], { boxes: ignore })[0].result, "unbekannter Kontakt");
@@ -144,7 +151,13 @@ test("Postfach verwalten: Angaben prüfen, Passwort nur in den n8n-Zugang, nur a
   assert.ok(!JSON.stringify(a.box).includes("geheim")); assert.equal(a.box.unknown, "check");
   for (const [over, re] of [[{ address: "x" }, /Adresse/], [{ host: "https://x" }, /IMAP-Server/], [{ port: "abc" }, /Port/], [{ password: undefined }, /Passwort fehlt/]]) assert.match(plan({ action: "save", values: { ...v, ...over } }).body.error, re);
   const again = plan({ action: "save", values: v }, [BOX]); assert.deepEqual([again.method, again.url, again.box.id, again.created], ["PATCH", "http://n8n/api/v1/credentials/CR1", 1, false]);
-  assert.equal(plan({ action: "save", values: { ...v, folder: "Sent" } }, [BOX]).box.id, -1, "anderer Ordner = eigenes Postfach");
+  const folders = (folder, boxes) => plan({ action: "save", values: { ...v, password: undefined, folder } }, boxes ?? [BOX]).box;
+  assert.deepEqual([folders("inbox , Gesendete Objekte,, INBOX; Archiv").folder, folders("inbox, x").id, folders(undefined).folder], ["INBOX, Gesendete Objekte, Archiv", 1, "INBOX"], "Ordner ändern ohne Passwort, dasselbe Postfach");
+  assert.equal(folders("Sent", [BOX, { ...BOX, id: 2, folder: "Sent" }]).id, 2, "doppelt angelegtes Postfach aus 1.2.0"); assert.match(plan({ action: "save", values: { ...v, folder: "a,b,c,d,e,f,g,h,i,j,k" } }).body.error, /10 Ordner/);
+  assert.equal(plan({ action: "save", values: { ...v, login: "anders" } }, [BOX]).box.id, -1);
+  const row = (box) => JSON.parse(run("Mailbox", "Mailbox Row", { Plan: [{ box: { ...BOX, ...box } }], Login: [{ ok: true, statusText: "" }], Access: [{ credentialId: "CR1" }] })[0].row.folderState);
+  const kept = row({ folder: "INBOX, Neu", folderState: '{"INBOX":{"since":"2027-01-01","last":"2027-01-02"},"Weg":{"since":"x"}}' }); assert.deepEqual([kept.INBOX.last, Object.keys(kept), !!kept.Neu.since], ["2027-01-02", ["INBOX", "Neu"], true]);
+  const seen = run("Mail Intake", "Last Mail", { Start: [{ mailboxId: 1, folder: "Folder: Neu" }, { mailboxId: 1 }, { mailboxId: 9 }], "Read Mailboxes": [{ ...BOX, status: "failed", folderState: JSON.stringify(kept) }, { ...BOX, id: 2 }] }); assert.deepEqual([seen.length, seen[0].id, seen[0].row.status, !!JSON.parse(seen[0].row.folderState).Neu.last, JSON.parse(seen[0].row.folderState).INBOX.last], [1, 1, "ok", true, "2027-01-02"]);
   assert.equal(plan({ action: "remove", mailboxId: "9" }, [BOX]).status, 404);
   const login = (created, r) => run("Mailbox", "Login", { Plan: [{ created }] }, [r])[0];
   assert.deepEqual([login(true, { statusCode: 200, body: { status: "Error", message: "nein" } }).undo, login(false, { statusCode: 200, body: { status: "Error" } }).undo], [true, false]);
@@ -158,10 +171,10 @@ test("Einrichtungsseite: Zustände der Postfächer und Läufe, nie Zugangsdaten"
   const ago = (h) => new Date(Date.now() - h * 3600000).toISOString();
   const show = (boxes, runs) => run("Page", "Describe", { Webhook: [{ body: { action: "describe" } }], "Read Contacts": [], "Read Deals": [], "Read Entries": [], "Read Mailboxes": boxes, "Read MailRuns": runs })[0].body;
   assert.deepEqual(show([], []).sections.map((s) => s.id), ["users", "agents", "mail", "mailbox"]);
-  const s = show([{ ...BOX, createdAt: ago(48), lastMailAt: ago(1) }, { ...BOX, id: 2, address: "b@firma.de", folder: "Sennt", createdAt: ago(48), lastMailAt: null }, { ...BOX, id: 3, address: "c@firma.de", status: "failed", statusText: "Anmeldung fehlgeschlagen", createdAt: ago(48) }, { ...BOX, id: 4, address: "d@firma.de", createdAt: ago(1) }],
+  const s = show([{ ...BOX, createdAt: ago(48), lastMailAt: ago(1) }, { ...BOX, id: 2, address: "b@firma.de", folder: "INBOX, Sennt", createdAt: ago(90), lastMailAt: ago(1), folderState: JSON.stringify({ INBOX: { since: ago(90), last: ago(1) }, Sennt: { since: ago(90) }, Neu: { since: ago(2) } }) }, { ...BOX, id: 3, address: "c@firma.de", status: "failed", statusText: "Anmeldung fehlgeschlagen", createdAt: ago(48) }, { ...BOX, id: 4, address: "d@firma.de", createdAt: ago(1) }],
     [{ id: 1, startedAt: ago(30), finishedAt: ago(30), read: 5, logged: 2 }, { id: 2, startedAt: ago(5), finishedAt: "" }, { id: 3, startedAt: ago(0.1), finishedAt: "" }, { id: 4, startedAt: ago(40), finishedAt: ago(40), failed: 1, waiting: 2 }]);
   const rows = (id) => s.sections.find((x) => x.id === id).rows;
-  assert.deepEqual(rows("mailboxes").map((r) => r.status), ["Prüfen", "Gestört", "Verbunden", "Verbunden"]); assert.match(rows("mailboxes")[0].note, /„Sennt“/); assert.equal(s.status.tone, "warn");
+  assert.deepEqual(rows("mailboxes").map((r) => r.status), ["Prüfen", "Gestört", "Verbunden", "Verbunden"]); assert.equal(rows("mailboxes")[0].note, "Noch nichts gelesen aus „Sennt“. Stimmt der Name?"); assert.equal(s.status.tone, "warn");
   assert.deepEqual(rows("runs").map((r) => r.status), ["Läuft", "Abgebrochen", "Fertig", "Teilweise"]); assert.equal(rows("runs")[3].note, "1 E-Mail wird erneut versucht · 2 E-Mails folgen in der nächsten Nacht");
   assert.ok(!/CR1|RD1/.test(JSON.stringify(s)));
 });

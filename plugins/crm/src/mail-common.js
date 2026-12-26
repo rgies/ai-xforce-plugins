@@ -6,9 +6,10 @@ const addresses = v => (String(v ?? '').match(/(?:"[^"]*"|<[^>]*>|[^,;])+/g) ?? 
   const mail = (part.match(/<\s*([^\s<>"'(),;:]+@[^\s<>"'(),;:]+\.[^\s<>"'(),;:]+)\s*>/) ?? part.match(/([^\s<>"'(),;:]+@[^\s<>"'(),;:]+\.[^\s<>"'(),;:]+)/) ?? [])[1];
   return mail ? { email: mail.toLowerCase().slice(0, 200), name: line(part.replace(/<[^>]*>/g, ' ').replace(mail, ' ').replace(/["']/g, ' '), 120) } : null;
 }).filter(Boolean);
-/** Eigene Adressen: die Postfächer selbst und alle Kollegen derselben Firmen-Domain (nie bei Freemail). */
-const ownership = boxes => {
-  const own = new Set(boxes.map(b => String(b.address ?? '').toLowerCase()).filter(Boolean)), domains = new Set([...own].map(domainOf).filter(d => d && !FREE.has(d)));
+/** Eigene Adressen: die Postfächer selbst, die KI-Mitarbeiter und alle Kollegen derselben Firmen-Domains (nie bei Freemail). */
+const ownership = (boxes, staff) => {
+  const ai = staff.filter(p => { try { return JSON.parse(p.profile || '{}').employeeType !== 'Human'; } catch { return false; } });
+  const own = new Set([...boxes.map(b => b.address), ...ai.map(p => p.email)].map(a => String(a ?? '').trim().toLowerCase()).filter(Boolean)), domains = new Set([...own].map(domainOf).filter(d => d && !FREE.has(d)));
   return email => own.has(email) || domains.has(domainOf(email));
 };
 /** Kontakte zu fremden Adressen: zuerst genau die Adresse, sonst dieselbe Firmen-Domain. */

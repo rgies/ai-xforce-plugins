@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.2.0'
+VERSION = '1.2.1'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
 CORE = src('core.js')
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
@@ -15,7 +15,7 @@ ENTRIES = [('dealId', 'number'), ('kind', 'string'), ('text', 'string'), ('date'
 # E-Mail-Abgleich: Beleg je Eintrag (mailId), Postfächer, vorgemerkte E-Mails und Protokoll der Läufe.
 MAIL_ENTRIES = [e for e in ENTRIES if e[0] not in ('answer', 'answeredBy', 'answeredAt')] + [('mailId', 'string')]
 MAILBOX = [('address', 'string'), ('host', 'string'), ('port', 'number'), ('login', 'string'), ('folder', 'string'), ('unknown', 'string')]
-MAILBOX_STATE = [('credentialId', 'string'), ('workflowId', 'string'), ('status', 'string'), ('statusText', 'string'), ('checkedAt', 'string')]
+MAILBOX_STATE = [('credentialId', 'string'), ('workflowId', 'string'), ('status', 'string'), ('statusText', 'string'), ('checkedAt', 'string'), ('folderState', 'string')]
 MAILS = [('mailboxId', 'number'), ('messageId', 'string'), ('receivedAt', 'string'), ('sender', 'string'), ('senderName', 'string'), ('participants', 'string'), ('direction', 'string'), ('subject', 'string'), ('text', 'string'), ('status', 'string'), ('result', 'string'), ('attempts', 'number')]
 MAIL_DONE = [m for m in MAILS if m[0] in ('sender', 'senderName', 'participants', 'subject', 'text', 'status', 'result', 'attempts')]
 RUNS = [('startedAt', 'string'), ('finishedAt', 'string'), ('read', 'number'), ('ignored', 'number'), ('logged', 'number'), ('created', 'number'), ('failed', 'number'), ('waiting', 'number'), ('calls', 'number'), ('tokens', 'number')]
@@ -24,6 +24,8 @@ def code(name, js, p): return {'name': name, 'type': 'n8n-nodes-base.code', 'typ
 def tid(key): return {'__rl': True, 'mode': 'id', 'value': '{{PLUGIN_TABLE:' + key + '}}'}
 def read(key, p): return {'name': 'Read ' + key, 'type': 'n8n-nodes-base.dataTable', 'typeVersion': 1.1, 'position': p, 'alwaysOutputData': True, 'executeOnce': True,
                           'parameters': {'operation': 'get', 'dataTableId': tid(key), 'returnAll': True}}
+# KI-Mitarbeiter (nur lesen): Ihre Adressen und deren Domains gelten als intern.
+def personnel(p): return {**read('Mailboxes', p), 'name': 'Read Personnel', 'parameters': {'operation': 'get', 'dataTableId': {'__rl': True, 'mode': 'id', 'value': '{{TABLE:Personnel}}'}, 'returnAll': True}}
 def iff(name, expr, p):
     return {'name': name, 'type': 'n8n-nodes-base.if', 'typeVersion': 2.2, 'position': p, 'parameters': {'conditions': {'options': {'caseSensitive': True, 'leftValue': '', 'typeValidation': 'strict', 'version': 2},
             'conditions': [{'leftValue': expr, 'rightValue': True, 'operator': {'type': 'boolean', 'operation': 'true', 'singleValue': True}}], 'combinator': 'and'}, 'options': {}}}
@@ -158,8 +160,10 @@ const p = $('Plan').first().json, r = $input.first().json, ok = Number(r.statusC
 return [{ json: { ok, write: ok || !p.created, undo: !ok && p.created, statusText: ok ? '' : 'Anmeldung fehlgeschlagen' + (detail ? ': ' + detail : '') } }];""", [1980, -100]),
        iff('Keep?', '={{ $json.write === true }}', [2200, -100]),
        http('Undo Access', 'DELETE', "={{ $('Access').first().json.base + '/credentials/' + $('Access').first().json.credentialId }}", [2420, 120]),
-       code('Mailbox Row', """const p = $('Plan').first().json, l = $('Login').first().json, b = p.box;
-return [{ json: { id: Number(b.id), row: { address: b.address, host: b.host, port: Number(b.port), login: b.login, folder: b.folder, unknown: b.unknown || 'check', credentialId: $('Access').first().json.credentialId, workflowId: b.workflowId || '', status: l.ok ? 'ok' : 'failed', statusText: l.statusText, checkedAt: new Date().toISOString() } } }];""", [2420, -200]),
+       code('Mailbox Row', """const p = $('Plan').first().json, l = $('Login').first().json, b = p.box, now = new Date().toISOString(); let s; try { s = JSON.parse(b.folderState || '{}') ?? {}; } catch { s = {}; }
+// Je Ordner: seit wann er gelesen wird und wann zuletzt etwas kam.
+const folderState = JSON.stringify(Object.fromEntries(String(b.folder || 'INBOX').split(',').map(x => x.trim()).filter(Boolean).map(f => [f, s[f] ?? { since: now }])));
+return [{ json: { id: Number(b.id), row: { address: b.address, host: b.host, port: Number(b.port), login: b.login, folder: b.folder, unknown: b.unknown || 'check', credentialId: $('Access').first().json.credentialId, workflowId: b.workflowId || '', status: l.ok ? 'ok' : 'failed', statusText: l.statusText, checkedAt: now, folderState } } }];""", [2420, -200]),
        upsert('Save Mailbox', 'Mailboxes', MAILBOX + MAILBOX_STATE, [2640, -200]),
        code('Reader Needed?', "return [{ json: { write: $('Login').first().json.ok } }];", [2860, -200]), iff('Login OK?', '={{ $json.write === true }}', [3080, -200]),
        http('Get Reader', 'GET', "={{ $('Plan').first().json.workflowUrl }}", [3300, -300]), code('Plan Reader', src('mailbox-reader.js'), [3520, -300]), iff('Write Reader?', '={{ $json.write === true }}', [3740, -300]),
@@ -192,21 +196,24 @@ chain(mc, 'Write Reader', 'Reader Id', 'Activate Reader', 'Reader State', 'Save 
 mn.append(note("""## 📇 CRM - Postfach
 **Funktion:** legt ein Lesekonto für den E-Mail-Abgleich an, prüft oder entfernt es. Aufrufer: *CRM - Seite* (Einrichtung) und *CRM - E-Mail-Abgleich* (jede Nacht).
 
-**Ablauf:** Zugang (IMAP) in n8n speichern → Anmeldung prüfen → Zeile in *plugin crm · Mailboxes* → eigener Lese-Workflow je Postfach. n8n kann Postfächer nur über einen Auslöser mit fest eingetragenem Zugang lesen, daher ein Workflow je Postfach. Fehlt er (z. B. nach einer Neuinstallation), legt ihn die nächste Prüfung wieder an. Fällt das Lesen aus, meldet n8n es hierher (*Reader Failed*), und die Einrichtungsseite zeigt „Gestört“.
+**Ablauf:** Zugang (IMAP) in n8n speichern → Anmeldung prüfen → Zeile in *plugin crm · Mailboxes* → eigener Lese-Workflow je Postfach. n8n kann Postfächer nur über einen Auslöser mit fest eingetragenem Zugang lesen, daher ein Workflow je Postfach und darin ein Auslöser je Ordner. Fehlt er (z. B. nach einer Neuinstallation), legt ihn die nächste Prüfung wieder an. Fällt das Lesen aus, meldet n8n es hierher (*Reader Failed*), und die Einrichtungsseite zeigt „Gestört“.
 
 **Schutz:** Das Passwort steht nur im n8n-Zugang. Scheitert die erste Anmeldung, bleibt nichts zurück. Beim Entfernen des Plugins räumt der Kern Lese-Workflows und Zugänge mit auf (`managed`).""", 380))
 mailbox_wf = {'name': '📇 CRM - Postfach', 'description': 'Legt Lesekonten für den E-Mail-Abgleich des CRM an, prüft und entfernt sie (Plugin crm).', 'nodes': mn, 'connections': mc, 'settings': OWN}
 
 # Eingang: von den Lese-Workflows aufgerufen
 i_n, i_c = [], {}
-i_n += [passthrough('Start', [0, 0]), read('Mailboxes', [220, 0]), read('Contacts', [440, 0]), read('Mails', [660, 0]), code('Sort Mails', MAIL + src('mail-intake.js').replace("const rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);\n", ''), [880, 0]),
-        upsert('Save Mails', 'Mails', MAILS, [1100, 0]),
-        code('Last Mail', "return [...new Set($('Sort Mails').all().map(x => x.json.row.mailboxId))].map(id => ({ json: { id, row: { lastMailAt: new Date().toISOString(), status: 'ok', statusText: '' } } }));", [1320, 0]), upsert('Save Last Mail', 'Mailboxes', [('lastMailAt', 'string'), ('status', 'string'), ('statusText', 'string')], [1540, 0])]
-chain(i_c, 'Start', 'Read Mailboxes', 'Read Contacts', 'Read Mails', 'Sort Mails', 'Save Mails', 'Last Mail', 'Save Last Mail')
+i_n += [passthrough('Start', [0, 0]), read('Mailboxes', [220, 0]), read('Contacts', [440, 0]), read('Mails', [660, 0]), personnel([880, 0]), code('Sort Mails', MAIL + src('mail-intake.js').replace("const rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);\n", ''), [1540, 0]),
+        upsert('Save Mails', 'Mails', MAILS, [1760, 0]),
+        code('Last Mail', """// Zuerst festhalten, dass gelesen wurde (auch wenn alles schon bekannt ist): je Postfach und Ordner.
+const now = new Date().toISOString(), seen = new Map(); for (const { json: m } of $('Start').all()) { const id = Number(m.mailboxId); if (!seen.has(id)) seen.set(id, new Set()); const f = String(m.folder ?? '').replace(/^Folder: /, ''); if (f) seen.get(id).add(f); }
+return $('Read Mailboxes').all().map(x => x.json).filter(b => seen.has(Number(b.id))).map(b => { let s; try { s = JSON.parse(b.folderState || '{}') ?? {}; } catch { s = {}; } for (const f of seen.get(Number(b.id))) s[f] = { ...(s[f] ?? { since: now }), last: now };
+  return { json: { id: Number(b.id), row: { lastMailAt: now, status: 'ok', statusText: '', folderState: JSON.stringify(s) } } }; });""", [1100, 0]), upsert('Save Last Mail', 'Mailboxes', [('lastMailAt', 'string'), ('status', 'string'), ('statusText', 'string'), ('folderState', 'string')], [1320, 0])]
+chain(i_c, 'Start', 'Read Mailboxes', 'Read Contacts', 'Read Mails', 'Read Personnel', 'Last Mail', 'Save Last Mail', 'Sort Mails', 'Save Mails')
 i_n.append(note("""## 📇 CRM - E-Mail-Eingang
 **Funktion:** nimmt neue E-Mails der Lese-Workflows an und merkt sie für den nächtlichen Abgleich vor.
 
-**Aussortiert ohne Sprachmodell:** interne E-Mails, Newsletter und automatische Nachrichten (außer von bekannten Kontakten), automatische Antworten, gefälschte Absender (DMARC) und, je Postfach einstellbar, unbekannte Kontakte. Davon bleiben nur Zeitpunkt und Grund, nie Absender oder Inhalt.
+**Aussortiert ohne Sprachmodell:** interne E-Mails (eigene Postfächer, KI-Mitarbeiter und deren Domains), Newsletter und automatische Nachrichten (außer von bekannten Kontakten), automatische Antworten, gefälschte Absender (DMARC) und, je Postfach einstellbar, unbekannte Kontakte. Davon bleiben nur Zeitpunkt und Grund, nie Absender oder Inhalt.
 
 **Vorgemerkt:** Absender, Beteiligte, Betreff und der neue Text ohne Zitate (höchstens 3.000 Zeichen), Anhänge nie. Nach dem Abgleich wird der Inhalt gelöscht. Dieselbe E-Mail in zwei Postfächern zählt einmal (Message-ID).
 
@@ -300,8 +307,8 @@ page_wf = {'name': '📇 CRM - Seite', 'description': 'Seiten des Plugins crm im
 
 bundle = {'format': 1, 'id': 'crm', 'name': 'CRM', 'version': VERSION, 'pluginApi': 8,
   'description': 'Einfaches CRM im Hauptmenü: Kontakte, Vorgänge mit Stufe und nächstem Schritt, Verlauf und offene Fragen zum Beantworten. Hält sich auf Wunsch jede Nacht aus E-Mail-Postfächern aktuell. Rechte je Benutzer; KI-Mitarbeiter arbeiten über das Werkzeug Crm mit.',
-  'requires': ['WORKFLOW:Autonomy Gate', 'WORKFLOW:Model Text', 'CREDENTIAL:Portal Header Auth', 'CREDENTIAL:n8n API', 'CONFIG:n8n API Base URL'],
-  'access': {'internet': ['IMAP-Server der verbundenen Postfächer (nur lesend)'], 'coreData': ['Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)', 'Name und Recht des angemeldeten Benutzers (vom Portal)', 'n8n-API: Zugang und Lese-Workflow je Postfach anlegen'],
+  'requires': ['WORKFLOW:Autonomy Gate', 'WORKFLOW:Model Text', 'TABLE:Personnel', 'CREDENTIAL:Portal Header Auth', 'CREDENTIAL:n8n API', 'CONFIG:n8n API Base URL'],
+  'access': {'internet': ['IMAP-Server der verbundenen Postfächer (nur lesend)'], 'coreData': ['Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)', 'Name und Recht des angemeldeten Benutzers (vom Portal)', 'n8n-API: Zugang und Lese-Workflow je Postfach anlegen', 'E-Mail-Adressen der KI-Mitarbeiter (gelten beim Abgleich als intern)'],
              'notes': ['Speichert Kontaktdaten und Kundenverlauf in eigenen Tabellen dieser Installation.', 'E-Mail-Abgleich nur mit verbundenem Postfach: Text möglicher Kunden-E-Mails geht nachts an das Systemmodell Schnell (Kosten je Lauf); danach wird er hier gelöscht.', 'Läufe werden nicht gespeichert.']},
   'menu': {'label': 'CRM', 'pages': [{'key': 'deals', 'label': 'Vorgänge'}, {'key': 'questions', 'label': 'Offene Fragen'}, {'key': 'contacts', 'label': 'Kontakte'}],
            'levels': {'reader': 'Vorgänge, Fragen und Kontakte ansehen.', 'editor': 'Zusätzlich anlegen, ändern und Fragen beantworten.', 'manager': 'Zusätzlich Vorgänge und Kontakte endgültig löschen.'}},

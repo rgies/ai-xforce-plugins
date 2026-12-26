@@ -31,7 +31,7 @@ In der Personalakte unter *Fähigkeiten* **Crm** freigeben. Lesen braucht keine 
 Das CRM hält sich jede Nacht um 1:45 Uhr selbst aus deinen E-Mails aktuell: Es trägt Ereignisse in den Verlauf ein, rückt Stufe und nächsten Schritt nach, legt neue Anfragen mit Kontakt an und stellt eine Frage, wenn etwas Wichtiges fehlt.
 
 1. *Einstellungen → Plugins → CRM → Postfach verbinden*: Adresse, Passwort und IMAP-Server eintragen (Anleitung des Anbieters, Stichwort „IMAP“), dann **Prüfen und verbinden**. Bei Google (Gmail, Workspace) ein [App-Passwort](https://support.google.com/accounts/answer/185833) anlegen, Server `imap.gmail.com`.
-2. Weitere Postfächer genauso, bis zu 20. Sollen auch **gesendete** E-Mails zählen, dasselbe Postfach ein zweites Mal mit dem Ordner für Gesendetes verbinden, z. B. `Sent`, `Gesendete Objekte` oder `[Gmail]/Gesendet`.
+2. Weitere Postfächer genauso, bis zu 20. Unter **Ordner** mehrere mit Komma trennen. Nimm den Ordner für Gesendetes dazu, dann kennt das CRM auch deine Antworten und Angebote, z. B. `INBOX, Gesendete Objekte` oder `INBOX, [Gmail]/Gesendet`. Der Name muss genau stimmen. Ordner oder Passwort später ändern: dasselbe Postfach noch einmal eintragen, ohne Passwort gilt das gespeicherte.
 3. *E-Mails von Unbekannten:* „Prüfen“ legt neue Anfragen an. „Nicht auswerten“ beachtet nur Kontakte, die schon im CRM stehen; das passt für Postfächer mit viel Privatem.
 
 Gelesen wird ab dem Tag der Verbindung. **Jetzt abgleichen** in der Liste der Postfächer startet sofort einen Lauf; *Letzte Abgleiche* zeigt, was dabei herauskam.
@@ -43,7 +43,7 @@ Gelesen wird ab dem Tag der Verbindung. **Jetzt abgleichen** in der Liste der Po
 - Jeder Eintrag nennt seine E-Mail als Quelle, Autor ist „E-Mail-Abgleich“. Dieselbe E-Mail wird nie zweimal eingetragen, auch nicht aus zwei Postfächern.
 
 **Datenschutz und Kosten**
-- Interne E-Mails, Newsletter, automatische Antworten und Absender mit gescheiterter Echtheitsprüfung sortiert das Plugin ohne Sprachmodell aus. Davon bleiben nur Zeitpunkt und Grund.
+- Interne E-Mails (eigene Postfächer, alle KI-Mitarbeiter und Adressen derselben Firmen-Domains), Newsletter, automatische Antworten und Absender mit gescheiterter Echtheitsprüfung sortiert das Plugin ohne Sprachmodell aus. Davon bleiben nur Zeitpunkt und Grund.
 - Von den übrigen speichert es Absender, Betreff und den neuen Text ohne Zitate (höchstens 3.000 Zeichen, nie Anhänge) bis zum nächsten Abgleich. Dann geht der Text an das Systemmodell *Schnell* und wird hier gelöscht. Vermerke ohne Inhalt verschwinden nach 30 Tagen.
 - Ein Aufruf je Firma mit neuen E-Mails, höchstens 40 je Nacht; der Rest folgt in der nächsten.
 - E-Mails sind fremder Inhalt. Das Modell hat keine Werkzeuge, es macht nur Vorschläge, die das Plugin prüft. Eine gefälschte E-Mail kann trotzdem einen falschen Eintrag auslösen: Vor Zahlungen oder Zusagen die Quelle ansehen.
@@ -70,7 +70,7 @@ Gelesen wird ab dem Tag der Verbindung. **Jetzt abgleichen** in der Liste der Po
 | „Dafür fehlt die Berechtigung.“ | Recht wurde inzwischen geändert | Seite neu laden |
 | Postfach: „Anmeldung fehlgeschlagen“ | Server, Benutzername oder Passwort falsch; oft ist ein App-Passwort nötig | Dasselbe Postfach mit gleichen Angaben und richtigem Passwort noch einmal verbinden |
 | Postfach „Gestört“: Verbindung unterbrochen | Mailserver nicht erreichbar oder Passwort geändert | Der nächste Abgleich versucht es erneut und holt Versäumtes nach; sofort mit *Jetzt abgleichen* |
-| Postfach „Prüfen“: noch keine E-Mail gelesen | meist ein falscher Ordnername | Postfach entfernen und mit dem genauen Namen neu verbinden |
+| Postfach „Prüfen“: noch nichts gelesen aus einem Ordner | nach drei Tagen ohne E-Mail, meist ein falscher Ordnername | Dasselbe Postfach mit dem genauen Namen noch einmal eintragen; die übrigen Ordner laufen weiter |
 | Abgleich „Teilweise“ | Das Sprachmodell hat für einzelne Firmen nicht geantwortet | nichts zu tun, bis zu drei Versuche |
 | KI-Mitarbeiter: „Mehrere Kontakte passen“ | Name mehrfach vorhanden | Person mit Firma oder E-Mail nennen |
 | KI-Mitarbeiter: „in Läufen von außen nicht verfügbar“ | Lauf kam von einem fremden Absender | gewollt; intern beauftragen |

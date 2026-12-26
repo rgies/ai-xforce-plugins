@@ -7,15 +7,18 @@ if (j.action === 'check' || j.action === 'remove') {
   return [{ json: { route: j.action, box, created: false, ...urls } }];
 }
 if (j.action !== 'save') return fail(400, 'Ungültige Aktion.');
-const v = j.values && typeof j.values === 'object' ? j.values : {}, address = text(v.address, 200).toLowerCase(), host = text(v.host, 253).toLowerCase(), port = Number(text(v.port, 5) || 993), login = text(v.login, 254) || address, folder = text(v.folder, 200) || 'INBOX', password = typeof v.password === 'string' ? v.password : '';
+const v = j.values && typeof j.values === 'object' ? j.values : {}, address = text(v.address, 200).toLowerCase(), host = text(v.host, 253).toLowerCase(), port = Number(text(v.port, 5) || 993), login = text(v.login, 254) || address, password = typeof v.password === 'string' ? v.password : '';
 if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) return fail(400, 'E-Mail-Adresse ungültig.');
 if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(host)) return fail(400, 'IMAP-Server ungültig: nur der Name, z. B. imap.example.org.');
 if (!Number.isInteger(port) || port < 1 || port > 65535) return fail(400, 'Port ungültig (üblich: 993).');
-const old = boxes.find(b => String(b.address).toLowerCase() === address && String(b.host) === host && String(b.login) === login && String(b.folder) === folder);
+// Mehrere Ordner mit Komma; INBOX heißt überall gleich, alle anderen Namen gibt der Anbieter vor.
+const folders = [...new Map(String(v.folder ?? '').split(/[,;\n]/).map(x => text(x, 120)).filter(Boolean).map(x => /^inbox$/i.test(x) ? 'INBOX' : x).map(x => [x.toLowerCase(), x])).values()], folder = folders.join(', ') || 'INBOX';
+if (folders.length > 10) return fail(400, 'Höchstens 10 Ordner je Postfach.');
+const twins = boxes.filter(b => String(b.address).toLowerCase() === address && String(b.host) === host && String(b.login) === login), old = twins.find(b => b.folder === folder) ?? twins[0];
 if (!old && !password) return fail(400, 'Passwort fehlt.');
 if (!old && boxes.length >= 20) return fail(409, 'Höchstens 20 Postfächer.');
 if (password.length > 1024) return fail(400, 'Passwort zu lang.');
 const row = { address, host, port, login, folder, unknown: v.unknown === 'ignore' ? 'ignore' : 'check' }, data = { host, port, user: login, ...(password ? { password } : {}), secure: port === 993, allowUnauthorizedCerts: false };
 const reuse = old && ID.test(old.credentialId);
-return [{ json: { route: 'save', box: { ...(old ?? { id: -1, credentialId: '', workflowId: '', status: '', lastMailAt: '' }), ...row }, created: !reuse, workflowUrl: base + '/workflows/' + (old && ID.test(old.workflowId) ? old.workflowId : 'none'),
+return [{ json: { route: 'save', box: { ...(old ?? { id: -1, credentialId: '', workflowId: '', status: '', lastMailAt: '', folderState: '' }), ...row }, created: !reuse, workflowUrl: base + '/workflows/' + (old && ID.test(old.workflowId) ? old.workflowId : 'none'),
   method: reuse ? 'PATCH' : 'POST', url: base + '/credentials' + (reuse ? '/' + old.credentialId : ''), request: reuse ? { data, isPartialData: true } : { name: 'plugin crm · Postfach ' + address, type: 'imap', data } } }];
