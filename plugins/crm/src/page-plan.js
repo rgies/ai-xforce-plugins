@@ -36,8 +36,10 @@ const plan = () => {
     may(2);
     const e = state.entries.find(x => String(x.id) === String(answered ? answered[1] : b.rowId) && x.kind === 'Frage') ?? no(404, 'Frage nicht gefunden.');
     if (!isOpenQuestion(e)) no(409, 'Diese Frage ist schon beantwortet.');
-    const old = deal(e.dealId), given = Object.fromEntries(['nextStep', 'dueDate'].filter(k => v[k]).map(k => [k, v[k]]));
-    return save({ deal: { id: Number(old.id), row: Object.keys(given).length ? dealRow(old, given, author, '').row : null }, entries: [answerRow(e, v.text, author)], message: 'Antwort gespeichert.' });
+    const old = deal(e.dealId);
+    // Das Formular in der Akte zeigt nächsten Schritt und Termin vorbelegt: geleert heißt leeren. Das Antwortfeld der Listen kennt nur den Text.
+    const d = answered ? dealRow(old, all('nextStep', 'dueDate'), author, '') : null;
+    return save({ deal: { id: Number(old.id), row: d?.changed ? d.row : null }, entries: [answerRow(e, v.text, author)], message: 'Antwort gespeichert.' });
   }
   if (b.action === 'contact-new') { may(2); const row = contactRow(null, all('name', 'company', 'role', 'email', 'phone', 'note')); return save({ contact: { id: -1, row }, message: 'Kontakt angelegt.', open: 'contact' }); }
   if (b.action === 'contact-edit') { may(2); const c = contact(b.item); return save({ contact: { id: Number(c.id), row: contactRow(c, all('name', 'company', 'role', 'email', 'phone', 'note')) }, message: 'Gespeichert.' }); }

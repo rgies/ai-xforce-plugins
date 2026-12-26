@@ -50,7 +50,7 @@ const actions = (r) => r.sections.flatMap((s) => [s.submit?.action, ...(s.action
 
 test("Seiten: jede Stufe bekommt nur ihre Aktionen; Einrichtungsseite ohne Betrachter", () => {
   const d = db(SEED);
-  assert.deepEqual(d.page(null, { action: "describe" }).sections.map((s) => s.id), ["overview", "next"]);
+  assert.deepEqual(d.page(null, { action: "describe" }).sections.map((s) => s.id), ["users", "agents"]);
   for (const b of [{ page: "deals" }, { page: "deals", item: "1" }, { page: "questions" }, { page: "contacts" }, { page: "contacts", item: "1" }]) assert.deepEqual(actions(d.page("reader", { action: "describe", ...b })), [], JSON.stringify(b));
   assert.deepEqual(actions(d.page("editor", { action: "describe", page: "deals" })), ["deal-new"]);
   assert.deepEqual(actions(d.page("manager", { action: "describe", page: "contacts" })), ["contact-new", "contact-delete"]);
@@ -87,13 +87,28 @@ test("Vorgang anlegen: neuer Kontakt, vorhandener Kontakt, fehlende und falsche 
 test("Frage beantworten: Antwort, nächster Schritt und Termin in einem; nur einmal", () => {
   const d = db(SEED);
   assert.equal(d.page("editor", { action: "describe", page: "questions" }).counts.questions, 1);
-  const r = d.page("editor", { action: "answer-2", page: "deals", item: "1", values: { text: "Entscheiden im Januar.", dueDate: "2027-01-15" } });
+  const r = d.page("editor", { action: "answer-2", page: "deals", item: "1", values: { text: "Entscheiden im Januar.", nextStep: "Nachfassen", dueDate: "2027-01-15" } });
   assert.equal(r.message, "Antwort gespeichert.");
   assert.deepEqual([d.t.Entries[1].answer, d.t.Entries[1].answeredBy, d.t.Entries[1].answeredAt, d.t.Entries[1].source], ["Entscheiden im Januar.", "Erik", TODAY, "Kalender"]);
-  assert.deepEqual([d.t.Deals[0].nextStep, d.t.Deals[0].dueDate], ["Nachfassen", "2027-01-15"], "leer = unverändert");
+  assert.deepEqual([d.t.Deals[0].nextStep, d.t.Deals[0].dueDate], ["Nachfassen", "2027-01-15"]);
   assert.equal(d.page("editor", { action: "answer", page: "questions", rowId: "2", values: { text: "anders" } }).status, 409);
   const entry = section(d.page("reader", { action: "describe", page: "deals", item: "1" }), "history").entries[0];
-  assert.deepEqual([entry.title, entry.text, entry.status], ["Was kam heraus?", "Antwort: Entscheiden im Januar.", "Beantwortet"]);
+  assert.deepEqual([entry.title, entry.text, entry.status], ["Was kam heraus?", "Entscheiden im Januar.", "Beantwortet"]);
+});
+
+test("Antwort: Formular in der Akte leert geleerte Felder, das Antwortfeld der Liste ändert den Vorgang nie", () => {
+  let d = db(SEED); d.page("editor", { action: "answer", page: "questions", rowId: "2", values: { text: "Ja." } }); assert.deepEqual([d.t.Deals[0].nextStep, d.t.Deals[0].dueDate], ["Nachfassen", "2027-01-02"]);
+  d = db(SEED); const f = section(d.page("editor", { action: "describe", page: "deals", item: "1" }), "q2"); assert.deepEqual([f.title, f.text, f.fields[1].default, f.fields[2].default], ["Was kam heraus?", "Offene Frage von Bea · 20.12.2026", "Nachfassen", "2027-01-02"]);
+  d.page("editor", { action: "answer-2", page: "deals", item: "1", values: { text: "Ja." } }); assert.deepEqual([d.t.Deals[0].nextStep, d.t.Deals[0].dueDate], ["", ""]);
+});
+
+test("Kopf und Stufenleiste: Kennzahlen auf den Listen, „Beendet“ ohne Leiste", () => {
+  const d = db(SEED), m = d.page("reader", { action: "describe", page: "contacts" }).metrics;
+  assert.deepEqual(m.map((x) => [x.label, x.value, x.tone]), [["Laufend", "1", undefined], ["Überfällig", "1", "warn"], ["Offene Fragen", "1", "warn"]]);
+  assert.deepEqual(d.page("reader", { action: "describe", page: "deals", item: "1" }).steps, { labels: ["Kontakt", "Interesse", "Angebot", "Beauftragt", "Geleistet", "Abgerechnet", "Bezahlt"], current: 2 });
+  d.page("editor", { action: "deal-edit", page: "deals", item: "1", values: { title: "Workshop", stage: "Beendet" } });
+  const r = d.page("reader", { action: "describe", page: "deals", item: "1" }); assert.equal(r.steps, undefined); assert.equal(r.status.label, "Beendet");
+  assert.equal(section(d.page("reader", { action: "describe", page: "deals" }), "deals").rows.find((x) => x.id === "1").progress, undefined);
 });
 
 test("Bearbeiten leert geleerte Felder, Stufenwechsel steht im Verlauf", () => {
@@ -117,7 +132,7 @@ test("Löschen: Kontakt mit Vorgängen und Verlauf, nichts Fremdes", () => {
 
 test("Liste: Überfällige zuerst und markiert, Beendete zuletzt; Grenzen der Portalbausteine", () => {
   const d = db(SEED), rows = section(d.page("reader", { action: "describe", page: "deals" }), "deals").rows;
-  assert.deepEqual(rows.map((r) => [r.id, r.tone, r.cells.due]), [["1", "warn", "02.01.2027 · überfällig"], ["2", "neutral", "01.11.2026"]]);
+  assert.deepEqual(rows.map((r) => [r.id, r.tone, r.hints.nextStep.text, r.progress.value]), [["1", "warn", "02.01.2027 · überfällig", 3], ["2", "neutral", "01.11.2026", 7]]);
   const big = db({ Contacts: Array.from({ length: 700 }, (_, i) => ({ id: i + 1, name: "Person " + i, company: "F".repeat(120) })), Deals: Array.from({ length: 700 }, (_, i) => ({ id: i + 1, title: "T".repeat(160), contactId: i + 1, stage: "Kontakt" })),
     Entries: Array.from({ length: 900 }, (_, i) => ({ id: i + 1, dealId: 1, kind: i % 3 ? "Notiz" : "Frage", text: "Lang ".repeat(790), date: "2026-12-01", author: "A".repeat(120), source: "Q".repeat(200) })) });
   let r = big.page("editor", { action: "describe", page: "deals" }); assert.equal(section(r, "deals").rows.length, 500); assert.ok(section(r, "new").fields[1].options.length <= 200); assert.ok(section(r, "deals").rows.every((x) => x.note.length <= 200));

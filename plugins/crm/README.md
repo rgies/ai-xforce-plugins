@@ -6,6 +6,7 @@ Ein einfaches CRM im Hauptmenü des Portals: Wer ist der Kontakt, worum geht es,
 
 ## Voraussetzungen
 - AI-XForce mit Plugin-Vertrag 7, Rolle Administrator.
+- Ab Version 1.1 zuerst das Portal aktualisieren, dann das Plugin: Ein älteres Portal zeigt die Seiten schlichter und in der Liste keine Termine.
 
 ## Installieren
 *Einstellungen → Plugins → Verfügbar → CRM → Installieren*, Zugriffe bestätigen. Danach steht **CRM** im Hauptmenü (Administratoren und Systembetreuer sofort, alle anderen nach Schritt 1).
@@ -26,8 +27,8 @@ In der Personalakte unter *Fähigkeiten* **Crm** freigeben. Lesen braucht keine 
 **Achtung:** Das Recht am Menüpunkt gilt für Menschen im Portal, nicht für Fragen an einen KI-Mitarbeiter. Wer mit einem KI-Mitarbeiter arbeiten darf, der *Crm* nutzt, kann über ihn Kundendaten erfragen. *Crm* deshalb nur KI-Mitarbeitern in Teams geben, deren Mitglieder die Kundendaten sehen dürfen.
 
 ## So arbeitest du damit
-- **Vorgänge:** ein Thema mit einem Kontakt, einer Stufe, einem nächsten Schritt und einem Termin. Überfällige Termine sind markiert, beendete Vorgänge stehen am Ende; Suche und Statusfilter stehen über der Liste.
-- **Akte** (Klick auf einen Vorgang): offene Fragen oben, darunter der Verlauf, rechts das Wichtigste auf einen Blick. *Eintrag hinzufügen* hält Telefonate, E-Mails, Termine, Notizen und neue Fragen fest.
+- **Vorgänge:** ein Thema mit einem Kontakt, einer Stufe, einem nächsten Schritt und einem Termin. Oben stehen die Kennzahlen, der Balken zeigt die Stufe. Überfällige Termine sind markiert, beendete Vorgänge stehen am Ende; suchen und nach Stufe filtern geht über der Liste.
+- **Akte** (Klick auf einen Vorgang): oben die Stufenleiste, darunter offene Fragen und Verlauf, rechts nächster Schritt und Kontakt. Beim Antworten lassen sich nächster Schritt und Termin gleich mit ändern. *Eintrag hinzufügen* hält Telefonate, E-Mails, Termine, Notizen und neue Fragen fest.
 - **Offene Fragen:** alle unbeantworteten Fragen an einem Ort, die Zahl steht am Reiter. Eine Antwort landet mit Name und Datum im Verlauf des Vorgangs.
 - **Kontakte:** Personen und Firmen mit ihren Vorgängen.
 - **Stufen:** Kontakt, Interesse, Angebot, Beauftragt, Geleistet, Abgerechnet, Bezahlt, Beendet. Jeder Wechsel steht im Verlauf. *Bezahlt* und *Beendet* gelten als abgeschlossen.
