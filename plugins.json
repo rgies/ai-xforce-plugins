@@ -4,6 +4,7 @@
   "ics-calendar": { "author": "AI-XForce", "license": "Apache-2.0", "tier": "official" },
   "google-drive": { "author": "AI-XForce", "license": "Apache-2.0", "tier": "official" },
   "image": { "author": "AI-XForce", "license": "Apache-2.0", "tier": "official" },
+  "crm": { "author": "AI-XForce", "license": "Apache-2.0", "tier": "official" },
   "whatsapp": { "author": "AI-XForce", "license": "Apache-2.0", "tier": "official" }
  }
 }

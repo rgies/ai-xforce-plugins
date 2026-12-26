@@ -1,0 +1,2426 @@
+{
+ "format": 1,
+ "id": "crm",
+ "name": "CRM",
+ "version": "1.0.0",
+ "pluginApi": 7,
+ "description": "Einfaches CRM im Hauptmenü: Kontakte, Vorgänge mit Stufe und nächstem Schritt, Verlauf und offene Fragen zum Beantworten. Rechte je Benutzer; KI-Mitarbeiter arbeiten über das Werkzeug Crm mit.",
+ "requires": [
+  "WORKFLOW:Autonomy Gate",
+  "CREDENTIAL:Portal Header Auth"
+ ],
+ "access": {
+  "internet": [],
+  "coreData": [
+   "Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)",
+   "Name und Recht des angemeldeten Benutzers (vom Portal)"
+  ],
+  "notes": [
+   "Speichert Kontaktdaten und Kundenverlauf in eigenen Tabellen dieser Installation.",
+   "Kein Sprachmodell und keine Kosten; Läufe werden nicht gespeichert."
+  ]
+ },
+ "menu": {
+  "label": "CRM",
+  "pages": [
+   {
+    "key": "deals",
+    "label": "Vorgänge"
+   },
+   {
+    "key": "questions",
+    "label": "Offene Fragen"
+   },
+   {
+    "key": "contacts",
+    "label": "Kontakte"
+   }
+  ],
+  "levels": {
+   "reader": "Vorgänge, Fragen und Kontakte ansehen.",
+   "editor": "Zusätzlich anlegen, ändern und Fragen beantworten.",
+   "manager": "Zusätzlich Vorgänge und Kontakte endgültig löschen."
+  }
+ },
+ "tables": [
+  {
+   "key": "Contacts",
+   "columns": [
+    {
+     "name": "name",
+     "type": "string"
+    },
+    {
+     "name": "company",
+     "type": "string"
+    },
+    {
+     "name": "role",
+     "type": "string"
+    },
+    {
+     "name": "email",
+     "type": "string"
+    },
+    {
+     "name": "phone",
+     "type": "string"
+    },
+    {
+     "name": "note",
+     "type": "string"
+    }
+   ]
+  },
+  {
+   "key": "Deals",
+   "columns": [
+    {
+     "name": "title",
+     "type": "string"
+    },
+    {
+     "name": "contactId",
+     "type": "number"
+    },
+    {
+     "name": "stage",
+     "type": "string"
+    },
+    {
+     "name": "nextStep",
+     "type": "string"
+    },
+    {
+     "name": "dueDate",
+     "type": "string"
+    },
+    {
+     "name": "owner",
+     "type": "string"
+    }
+   ]
+  },
+  {
+   "key": "Entries",
+   "columns": [
+    {
+     "name": "dealId",
+     "type": "number"
+    },
+    {
+     "name": "kind",
+     "type": "string"
+    },
+    {
+     "name": "text",
+     "type": "string"
+    },
+    {
+     "name": "date",
+     "type": "string"
+    },
+    {
+     "name": "author",
+     "type": "string"
+    },
+    {
+     "name": "source",
+     "type": "string"
+    },
+    {
+     "name": "answer",
+     "type": "string"
+    },
+    {
+     "name": "answeredBy",
+     "type": "string"
+    },
+    {
+     "name": "answeredAt",
+     "type": "string"
+    }
+   ]
+  }
+ ],
+ "workflows": [
+  {
+   "key": "Tool",
+   "workflow": {
+    "name": "📇 CRM",
+    "description": "Sucht, liest und schreibt Vorgänge, Verlauf und offene Fragen im CRM für KI-Mitarbeiter (Plugin crm).",
+    "nodes": [
+     {
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+       0,
+       0
+      ],
+      "parameters": {
+       "workflowInputs": {
+        "values": [
+         {
+          "name": "action"
+         },
+         {
+          "name": "query"
+         },
+         {
+          "name": "deal",
+          "type": "number"
+         },
+         {
+          "name": "question",
+          "type": "number"
+         },
+         {
+          "name": "title"
+         },
+         {
+          "name": "contact"
+         },
+         {
+          "name": "company"
+         },
+         {
+          "name": "role"
+         },
+         {
+          "name": "email"
+         },
+         {
+          "name": "phone"
+         },
+         {
+          "name": "stage"
+         },
+         {
+          "name": "nextStep"
+         },
+         {
+          "name": "dueDate"
+         },
+         {
+          "name": "owner"
+         },
+         {
+          "name": "kind"
+         },
+         {
+          "name": "text"
+         },
+         {
+          "name": "date"
+         },
+         {
+          "name": "source"
+         },
+         {
+          "name": "mcpContextHeader"
+         },
+         {
+          "name": "xforce",
+          "type": "object"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "name": "Read Contacts",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       220,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Contacts}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Read Deals",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       440,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Deals}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Read Entries",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       660,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Entries}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Plan Call",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       880,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Gemeinsame Regeln von Seite und Werkzeug (Plugin crm): Menschen und KI-Mitarbeiter schreiben nach denselben Regeln.\nconst STAGES = ['Kontakt', 'Interesse', 'Angebot', 'Beauftragt', 'Geleistet', 'Abgerechnet', 'Bezahlt', 'Beendet'];\nconst CLOSED = ['Bezahlt', 'Beendet'];\nconst KINDS = ['Telefonat', 'E-Mail', 'Termin', 'Notiz', 'Frage'];\nconst STAGE_CHANGE = 'Stufenwechsel';\nconst line = (v, n) => String(v ?? '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst block = (v, n) => String(v ?? '').replace(/\\r\\n?/g, '\\n').replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/g, '').trim().slice(0, n);\nconst norm = v => line(v, 4000).toLowerCase().replace(/[\\s?!.,;:„“\"'–-]+/g, ' ').trim();\nconst today = $now.toFormat('yyyy-MM-dd');\nconst german = d => /^\\d{4}-\\d{2}-\\d{2}$/.test(String(d ?? '')) ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4) : '';\n/** Datum als JJJJ-MM-TT; '' = kein Datum, null = ungültig. Versteht auch TT.MM.JJJJ und Zeitstempel. */\nconst day = v => {\n  const s = String(v ?? '').trim(); if (!s) return '';\n  const g = s.match(/^(\\d{1,2})\\.(\\d{1,2})\\.(\\d{4})$/), iso = g ? g[3] + '-' + g[2].padStart(2, '0') + '-' + g[1].padStart(2, '0') : (s.match(/^(\\d{4}-\\d{2}-\\d{2})(?:$|[T ])/) ?? [])[1];\n  const t = iso ? new Date(iso + 'T00:00:00Z') : null;\n  return t && Number.isFinite(t.getTime()) && t.toISOString().startsWith(iso) ? iso : null;\n};\nconst stageOf = v => STAGES.find(s => s.toLowerCase() === line(v, 40).toLowerCase()) ?? null;\nconst kindOf = v => KINDS.find(k => k.toLowerCase() === line(v, 40).toLowerCase()) ?? null;\nclass Refusal extends Error { constructor(status, message, extra) { super(message); this.status = status; this.extra = extra ?? {}; } }\nconst no = (status, message, extra) => { throw new Refusal(status, message, extra); };\n\nconst rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);\nconst load = () => {\n  // Die Tabellen sind auch direkt in n8n pflegbar: Lücken und fremde Datumsformate dürfen keine Seite unbrauchbar machen.\n  const contacts = rows('Read Contacts').map(c => c.name || c.company ? c : { ...c, name: 'Kontakt ' + c.id });\n  const deals = rows('Read Deals').map(d => ({ ...d, title: line(d.title, 160) || 'Vorgang ' + d.id, stage: line(d.stage, 60) || 'Kontakt', dueDate: day(d.dueDate) ?? '' }));\n  const entries = rows('Read Entries').map(e => ({ ...e, kind: line(e.kind, 60) || 'Notiz', text: String(e.text ?? '').trim() || '–', date: day(e.date) ?? '' }));\n  const contactById = new Map(contacts.map(c => [Number(c.id), c])), dealById = new Map(deals.map(d => [Number(d.id), d])), byDeal = new Map();\n  for (const e of entries) { const k = Number(e.dealId); if (!byDeal.has(k)) byDeal.set(k, []); byDeal.get(k).push(e); }\n  // Neueste zuerst; am selben Tag die zuletzt eingetragenen.\n  for (const l of byDeal.values()) l.sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')) || Number(b.id) - Number(a.id));\n  return { contacts, deals, entries, contactById, dealById, entriesOf: id => byDeal.get(Number(id)) ?? [] };\n};\nconst isOpenQuestion = e => e.kind === 'Frage' && !String(e.answer ?? '').trim();\nconst isClosed = d => CLOSED.includes(d.stage);\nconst isOverdue = d => !isClosed(d) && !!d.dueDate && d.dueDate < today;\nconst who = c => c ? [c.company, c.name].filter(Boolean).join(' · ') : '';\n/** Laufende vor beendeten, dann nach Termin (ohne Termin zuletzt), dann zuletzt angelegt. */\nconst dealOrder = (a, b) => Number(isClosed(a)) - Number(isClosed(b)) || (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || Number(b.id) - Number(a.id);\n\nconst CONTACT = { name: 120, company: 120, role: 120, email: 200, phone: 60 };\nconst contactRow = (old, v) => {\n  const row = {};\n  for (const [k, n] of Object.entries(CONTACT)) row[k] = v[k] === undefined ? String(old?.[k] ?? '') : line(v[k], n);\n  row.note = v.note === undefined ? String(old?.note ?? '') : block(v.note, 4000);\n  if (!row.name && !row.company) no(400, 'Name oder Firma fehlt.');\n  if (row.email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(row.email)) no(400, 'E-Mail-Adresse ungültig.');\n  return row;\n};\n/** Vorhandenen Kontakt finden: E-Mail, sonst Name (und Firma, wenn beide sie nennen), sonst nur die Firma. Mehrere Treffer entscheidet der Aufrufer. */\nconst findContacts = (state, v) => {\n  const mail = line(v.email, 200).toLowerCase(), name = norm(v.name), company = norm(v.company);\n  const byMail = mail ? state.contacts.filter(c => String(c.email ?? '').toLowerCase() === mail) : [];\n  if (byMail.length) return byMail;\n  if (name) return state.contacts.filter(c => norm(c.name) === name && (!company || !norm(c.company) || norm(c.company) === company));\n  return company ? state.contacts.filter(c => norm(c.company) === company) : [];\n};\n/** Angaben zum Vorgang übernehmen; undefined = unverändert, '' = leeren. Ein Stufenwechsel steht immer im Verlauf. */\nconst dealRow = (old, v, author, source) => {\n  const row = { title: String(old?.title ?? ''), contactId: Number(old?.contactId ?? 0), stage: String(old?.stage ?? 'Kontakt'), nextStep: String(old?.nextStep ?? ''), dueDate: String(old?.dueDate ?? ''), owner: String(old?.owner ?? '') };\n  if (v.title !== undefined) row.title = line(v.title, 160);\n  if (!row.title) no(400, 'Titel des Vorgangs fehlt.');\n  if (v.contactId !== undefined) row.contactId = Number(v.contactId);\n  if (v.stage !== undefined) row.stage = stageOf(v.stage) ?? no(400, 'Stufe unbekannt. Möglich: ' + STAGES.join(', ') + '.');\n  if (v.nextStep !== undefined) row.nextStep = line(v.nextStep, 300);\n  if (v.dueDate !== undefined) row.dueDate = day(v.dueDate) ?? no(400, 'Termin ungültig (JJJJ-MM-TT).');\n  if (v.owner !== undefined) row.owner = line(v.owner, 120);\n  const changed = old ? Object.keys(row).some(k => String(old[k] ?? '') !== String(row[k])) : true;\n  const entries = old && old.stage !== row.stage ? [entryRow({ kind: STAGE_CHANGE, text: old.stage + ' → ' + row.stage, date: today }, author, source)] : [];\n  return { row, changed, entries };\n};\nconst entryRow = (v, author, source) => {\n  const text = block(v.text, 4000), date = v.date === undefined || v.date === '' ? today : day(v.date) ?? no(400, 'Datum ungültig (JJJJ-MM-TT).');\n  if (!text) no(400, 'Text fehlt.');\n  return { id: -1, row: { dealId: 0, kind: v.kind, text, date, author: line(author, 120), source: line(source, 200), answer: '', answeredBy: '', answeredAt: '' } };\n};\nconst answerRow = (e, text, author) => {\n  const answer = block(text, 4000); if (!answer) no(400, 'Antwort fehlt.');\n  return { id: Number(e.id), row: { dealId: Number(e.dealId), kind: 'Frage', text: String(e.text ?? ''), date: String(e.date ?? ''), author: String(e.author ?? ''), source: String(e.source ?? ''), answer, answeredBy: line(author, 120), answeredAt: today } };\n};\n/** Schreibauftrag für die folgenden Knoten: Kontakt, dann Vorgang, dann Verlauf; id -1 = neu. */\nconst save = (o) => ({ route: 'save', contact: null, deal: null, entries: [], message: '', ...o });\n// Werkzeug Crm: Aufrufer und Herkunft liefert das Autonomy Gate in xforce. Gelöscht wird hier nie.\nconst i = $('Start').first().json, x = i.xforce, state = load();\nconst brief = d => { const c = state.contactById.get(Number(d.contactId)), last = state.entriesOf(d.id)[0], open = state.entriesOf(d.id).filter(isOpenQuestion).length;\n  return { deal: Number(d.id), title: d.title, contact: who(c), stage: d.stage, ...(d.nextStep ? { nextStep: d.nextStep } : {}), ...(d.dueDate ? { dueDate: d.dueDate } : {}), ...(isOverdue(d) ? { overdue: true } : {}), ...(d.owner ? { owner: d.owner } : {}), ...(open ? { openQuestions: open } : {}), ...(last?.date ? { lastEntry: last.date } : {}) }; };\nconst card = c => ({ contactId: Number(c.id), ...Object.fromEntries(['name', 'company', 'role', 'email', 'phone', 'note'].filter(k => c[k]).map(k => [k, c[k]])) });\nconst done = o => ({ route: 'respond', result: { ok: true, ...o } });\nconst plan = () => {\n  if (!x || typeof x !== 'object' || x.version !== 1) no(400, 'Kein gültiger Laufkontext.');\n  // Läufe, die jemand von außen angestoßen hat (z. B. eine fremde E-Mail), sehen und ändern keine Kundendaten.\n  if (x.external !== false) no(403, 'Das CRM ist in Läufen von außen nicht verfügbar.');\n  const author = line(x.agentName, 120) || 'KI-Mitarbeiter', source = line(i.source, 200), action = line(i.action, 20).toLowerCase();\n  // Leer = nicht angegeben, „-“ = Feld leeren.\n  const given = keys => Object.fromEntries(keys.filter(k => typeof i[k] === 'string' && i[k].trim()).map(k => [k, i[k].trim() === '-' ? '' : i[k]]));\n  const deal = () => state.dealById.get(Number(i.deal)) ?? no(404, Number(i.deal) ? 'Vorgang ' + Number(i.deal) + ' gibt es nicht. Mit search suchen.' : 'deal (Nummer des Vorgangs) fehlt. Mit search suchen.');\n  const DEAL = ['title', 'stage', 'nextStep', 'dueDate', 'owner'];\n  if (action === 'search') {\n    const words = norm(i.query).split(' ').filter(Boolean), stage = line(i.stage, 40) ? stageOf(i.stage) ?? no(400, 'Stufe unbekannt. Möglich: ' + STAGES.join(', ') + '.') : null;\n    const hit = t => words.every(w => norm(t).includes(w));\n    // Ohne Suchwort und Stufe nur laufende Vorgänge; mit Suchwort auch beendete.\n    const deals = state.deals.filter(d => (stage ? d.stage === stage : words.length || !isClosed(d)) && hit([d.title, who(state.contactById.get(Number(d.contactId))), d.nextStep, d.owner].join(' '))).sort(dealOrder);\n    const contacts = words.length ? state.contacts.filter(c => hit(who(c) + ' ' + (c.email ?? '')) && !deals.some(d => Number(d.contactId) === Number(c.id))) : [];\n    return done({ total: deals.length, deals: deals.slice(0, 40).map(brief), ...(contacts.length ? { contactsWithoutDeal: contacts.slice(0, 10).map(card) } : {}) });\n  }\n  if (action === 'read') {\n    const d = deal(), c = state.contactById.get(Number(d.contactId)), all = state.entriesOf(d.id);\n    return done({ ...brief(d), contact: c ? card(c) : null, total: all.length, entries: all.slice(0, 30).map(e => ({ entry: Number(e.id), kind: e.kind, date: e.date, text: e.text, author: e.author, ...(e.source ? { source: e.source } : {}),\n      ...(e.kind === 'Frage' ? (isOpenQuestion(e) ? { open: true } : { answer: e.answer, answeredBy: e.answeredBy, answeredAt: e.answeredAt }) : {}) })) });\n  }\n  if (action === 'questions') {\n    const open = state.entries.filter(e => isOpenQuestion(e) && state.dealById.has(Number(e.dealId)) && (!Number(i.deal) || Number(e.dealId) === Number(i.deal)));\n    return done({ total: open.length, questions: open.slice(0, 50).map(e => ({ question: Number(e.id), text: e.text, date: e.date, author: e.author, deal: Number(e.dealId), title: state.dealById.get(Number(e.dealId)).title })) });\n  }\n  if (action === 'create') {\n    const c = given(['company', 'role', 'email', 'phone']); if (line(i.contact, 120)) c.name = i.contact;\n    const wanted = contactRow(null, c), byId = /^\\d{1,15}$/.test(line(i.contact, 120)) ? state.contactById.get(Number(i.contact)) ?? no(404, 'Kontakt ' + Number(i.contact) + ' gibt es nicht.') : null, hits = byId ? [byId] : findContacts(state, wanted);\n    if (hits.length > 1) no(409, 'Mehrere Kontakte passen. contact = contactId des richtigen Kontakts angeben.', { contacts: hits.slice(0, 10).map(card) });\n    const found = hits.length && (byId || wanted.name || !hits[0].name) ? hits[0] : null;\n    const twin = found && state.deals.find(d => Number(d.contactId) === Number(found.id) && !isClosed(d) && norm(d.title) === norm(i.title));\n    if (twin) return done({ existed: true, note: 'Dieser Vorgang läuft schon; nichts angelegt.', ...brief(twin) });\n    // Bei einem vorhandenen Kontakt nur leere Felder ergänzen, nie überschreiben.\n    const fill = found ? Object.fromEntries(['company', 'role', 'email', 'phone'].filter(k => !found[k] && wanted[k]).map(k => [k, wanted[k]])) : {};\n    const d = dealRow(null, { title: '', ...given(DEAL), contactId: found ? Number(found.id) : 0 }, author, source);\n    return save({ contact: found ? (Object.keys(fill).length ? { id: Number(found.id), row: contactRow(found, fill) } : null) : { id: -1, row: wanted }, deal: { id: -1, row: d.row }, entries: line(i.text, 10) ? [entryRow({ kind: kindOf(i.kind) ?? 'Notiz', text: i.text, date: i.date }, author, source)] : [], message: 'Vorgang angelegt.' });\n  }\n  if (action === 'update') {\n    const old = deal(), d = dealRow(old, given(DEAL), author, source), c = state.contactById.get(Number(old.contactId)), cv = given(['company', 'role', 'email', 'phone']);\n    const contact = c && Object.keys(cv).length ? { id: Number(c.id), row: contactRow(c, cv) } : null;\n    if (!d.changed && !contact) no(400, 'Keine Änderung angegeben.');\n    return save({ contact, deal: { id: Number(old.id), row: d.changed ? d.row : null }, entries: d.entries, message: 'Gespeichert.' });\n  }\n  if (action === 'log') {\n    const old = deal(), kind = kindOf(i.kind) ?? no(400, 'kind fehlt oder ist unbekannt. Möglich: ' + KINDS.join(', ') + '.'), e = entryRow({ kind, text: i.text, date: i.date }, author, source), d = dealRow(old, given(DEAL.slice(1)), author, source);\n    // Dieselbe Frage nicht zweimal stellen, auch wenn sie schon beantwortet ist; ebenso kein doppelter Eintrag desselben Tages.\n    const twin = state.entriesOf(old.id).find(y => y.kind === kind && norm(y.text) === norm(e.row.text) && (kind === 'Frage' || y.date === e.row.date));\n    if (twin && !d.changed) return done({ existed: true, entry: Number(twin.id), deal: Number(old.id), note: 'Steht schon im Verlauf; nichts eingetragen.', ...(twin.answer ? { answer: twin.answer } : {}) });\n    return save({ deal: { id: Number(old.id), row: d.changed ? d.row : null }, entries: [...(twin ? [] : [e]), ...d.entries], message: twin ? 'Eintrag stand schon im Verlauf; Vorgang gespeichert.' : kind === 'Frage' ? 'Frage gestellt.' : 'Eingetragen.' });\n  }\n  if (action === 'answer') {\n    const e = state.entries.find(y => Number(y.id) === Number(i.question) && y.kind === 'Frage') ?? no(404, 'Frage nicht gefunden. question = Nummer aus questions oder read.');\n    if (!isOpenQuestion(e)) return done({ existed: true, note: 'Schon beantwortet; nichts geändert.', answer: e.answer });\n    const old = state.dealById.get(Number(e.dealId)) ?? no(404, 'Vorgang nicht gefunden.'), d = dealRow(old, given(DEAL.slice(1)), author, source);\n    return save({ deal: { id: Number(old.id), row: d.changed ? d.row : null }, entries: [answerRow(e, i.text, author), ...d.entries], message: 'Antwort gespeichert.' });\n  }\n  no(400, 'action unbekannt. Möglich: search, read, questions, create, update, log, answer.');\n};\ntry { return [{ json: plan() }]; }\ncatch (e) { if (!(e instanceof Refusal)) throw e; return [{ json: { route: 'respond', result: { ok: false, error: e.message, ...e.extra } } }]; }"
+      }
+     },
+     {
+      "name": "Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+       1100,
+       0
+      ],
+      "parameters": {
+       "rules": {
+        "values": [
+         {
+          "outputKey": "save",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "save",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "respond",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "respond",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Direct Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1320,
+       240
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "return [{ json: $('Plan Call').first().json.result }];"
+      }
+     },
+     {
+      "name": "Prepare Contact",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1320,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "const p = $('Plan Call').first().json;\nreturn [{ json: p.contact ? { write: true, ...p.contact } : { write: false } }];"
+      }
+     },
+     {
+      "name": "Write Contact?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       1540,
+       0
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.write === true }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Save Contact",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1760,
+       -120
+      ],
+      "parameters": {
+       "operation": "upsert",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Contacts}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $json.id }}"
+         }
+        ]
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "name": "={{ $json.row.name }}",
+         "company": "={{ $json.row.company }}",
+         "role": "={{ $json.row.role }}",
+         "email": "={{ $json.row.email }}",
+         "phone": "={{ $json.row.phone }}",
+         "note": "={{ $json.row.note }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "name",
+          "displayName": "name",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "company",
+          "displayName": "company",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "role",
+          "displayName": "role",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "email",
+          "displayName": "email",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "phone",
+          "displayName": "phone",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "note",
+          "displayName": "note",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Prepare Deal",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1980,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Neuer Kontakt: seine Nummer steht erst nach dem Speichern fest.\nconst p = $('Plan Call').first().json, contactId = $('Save Contact').isExecuted ? Number($('Save Contact').first().json.id) : null;\nif (!p.deal?.row) return [{ json: { write: false } }];\nreturn [{ json: { write: true, id: p.deal.id, row: { ...p.deal.row, contactId: p.contact?.id === -1 ? contactId : p.deal.row.contactId } } }];"
+      }
+     },
+     {
+      "name": "Write Deal?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       2200,
+       0
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.write === true }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Save Deal",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       2420,
+       -120
+      ],
+      "parameters": {
+       "operation": "upsert",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Deals}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $json.id }}"
+         }
+        ]
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "title": "={{ $json.row.title }}",
+         "contactId": "={{ $json.row.contactId }}",
+         "stage": "={{ $json.row.stage }}",
+         "nextStep": "={{ $json.row.nextStep }}",
+         "dueDate": "={{ $json.row.dueDate }}",
+         "owner": "={{ $json.row.owner }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "title",
+          "displayName": "title",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "contactId",
+          "displayName": "contactId",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "number",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "stage",
+          "displayName": "stage",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "nextStep",
+          "displayName": "nextStep",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "dueDate",
+          "displayName": "dueDate",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "owner",
+          "displayName": "owner",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Prepare Entries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       2640,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "const p = $('Plan Call').first().json, dealId = $('Save Deal').isExecuted ? Number($('Save Deal').first().json.id) : p.deal?.id;\nreturn p.entries.length ? p.entries.map(e => ({ json: { write: true, id: e.id, row: { ...e.row, dealId } } })) : [{ json: { write: false } }];"
+      }
+     },
+     {
+      "name": "Write Entries?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       2860,
+       0
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.write === true }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Save Entries",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       3080,
+       -120
+      ],
+      "parameters": {
+       "operation": "upsert",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Entries}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $json.id }}"
+         }
+        ]
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "dealId": "={{ $json.row.dealId }}",
+         "kind": "={{ $json.row.kind }}",
+         "text": "={{ $json.row.text }}",
+         "date": "={{ $json.row.date }}",
+         "author": "={{ $json.row.author }}",
+         "source": "={{ $json.row.source }}",
+         "answer": "={{ $json.row.answer }}",
+         "answeredBy": "={{ $json.row.answeredBy }}",
+         "answeredAt": "={{ $json.row.answeredAt }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "dealId",
+          "displayName": "dealId",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "number",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "kind",
+          "displayName": "kind",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "text",
+          "displayName": "text",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "date",
+          "displayName": "date",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "author",
+          "displayName": "author",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "source",
+          "displayName": "source",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "answer",
+          "displayName": "answer",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "answeredBy",
+          "displayName": "answeredBy",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "answeredAt",
+          "displayName": "answeredAt",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Saved",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       3300,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "const p = $('Plan Call').first().json, deal = $('Save Deal').isExecuted ? $('Save Deal').first().json : null, entries = $('Save Entries').isExecuted ? $('Save Entries').all().map(x => x.json) : [];\nreturn [{ json: { ok: true, message: p.message, deal: deal ? Number(deal.id) : p.deal.id, ...(deal ? { title: deal.title, stage: deal.stage, nextStep: deal.nextStep || undefined, dueDate: deal.dueDate || undefined } : {}), ...(entries.length ? { entry: Number(entries[0].id) } : {}) } }];"
+      }
+     },
+     {
+      "name": "Documentation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+       0,
+       -460
+      ],
+      "parameters": {
+       "width": 900,
+       "height": 380,
+       "content": "## 📇 CRM\n**Funktion:** Ziel des Werkzeugs `Crm` (Plugin crm), Aufruf nur über das Autonomy Gate. `search`, `read`, `questions` lesen; `create`, `update`, `log`, `answer` schreiben intern (Autonomiestufe entscheidet). Löschen gibt es hier nicht.\n\n**Regeln:** stehen im Knoten *Plan Call* (gemeinsamer Teil wortgleich in *CRM - Seite*): vorhandene Kontakte und laufende Vorgänge werden erkannt, dieselbe Frage wird nie zweimal gestellt, jeder Stufenwechsel steht im Verlauf.\n\n**Schutz:** Läufe von außen (`xforce.external`) bekommen keinen Zugriff. Autor ist der KI-Mitarbeiter aus dem geprüften Laufkontext. Läufe werden nicht gespeichert (Kundendaten). Kein Sprachmodell, keine Kosten.\n\n**Ablauf Schreiben:** Kontakt → Vorgang → Verlauf, jede Stufe nur bei Bedarf."
+      }
+     }
+    ],
+    "connections": {
+     "Start": {
+      "main": [
+       [
+        {
+         "node": "Read Contacts",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Contacts": {
+      "main": [
+       [
+        {
+         "node": "Read Deals",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Deals": {
+      "main": [
+       [
+        {
+         "node": "Read Entries",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Entries": {
+      "main": [
+       [
+        {
+         "node": "Plan Call",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Plan Call": {
+      "main": [
+       [
+        {
+         "node": "Route",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Prepare Contact": {
+      "main": [
+       [
+        {
+         "node": "Write Contact?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Save Contact": {
+      "main": [
+       [
+        {
+         "node": "Prepare Deal",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Prepare Deal": {
+      "main": [
+       [
+        {
+         "node": "Write Deal?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Save Deal": {
+      "main": [
+       [
+        {
+         "node": "Prepare Entries",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Prepare Entries": {
+      "main": [
+       [
+        {
+         "node": "Write Entries?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Save Entries": {
+      "main": [
+       [
+        {
+         "node": "Saved",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Write Contact?": {
+      "main": [
+       [
+        {
+         "node": "Save Contact",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Prepare Deal",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Write Deal?": {
+      "main": [
+       [
+        {
+         "node": "Save Deal",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Prepare Entries",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Write Entries?": {
+      "main": [
+       [
+        {
+         "node": "Save Entries",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Saved",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Route": {
+      "main": [
+       [
+        {
+         "node": "Prepare Contact",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Direct Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     }
+    },
+    "settings": {
+     "executionOrder": "v1",
+     "saveDataSuccessExecution": "none",
+     "saveDataErrorExecution": "none",
+     "saveManualExecutions": false,
+     "callerPolicy": "workflowsFromAList",
+     "callerIds": "{{WORKFLOW:Autonomy Gate}}"
+    }
+   }
+  },
+  {
+   "key": "Page",
+   "workflow": {
+    "name": "📇 CRM - Seite",
+    "description": "Seiten des Plugins crm im Hauptmenü des Portals: Vorgänge, offene Fragen und Kontakte ansehen und pflegen (Plugin-API).",
+    "nodes": [
+     {
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+       0,
+       0
+      ],
+      "credentials": {
+       "httpHeaderAuth": {
+        "id": "{{CREDENTIAL:Portal Header Auth}}",
+        "name": "AI-XForce Portal Auth account"
+       }
+      },
+      "parameters": {
+       "httpMethod": "POST",
+       "path": "ai-xforce/plugin/crm",
+       "authentication": "headerAuth",
+       "responseMode": "responseNode",
+       "options": {}
+      }
+     },
+     {
+      "name": "Read Contacts",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       220,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Contacts}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Read Deals",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       440,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Deals}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Read Entries",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       660,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Entries}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Plan Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       880,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Gemeinsame Regeln von Seite und Werkzeug (Plugin crm): Menschen und KI-Mitarbeiter schreiben nach denselben Regeln.\nconst STAGES = ['Kontakt', 'Interesse', 'Angebot', 'Beauftragt', 'Geleistet', 'Abgerechnet', 'Bezahlt', 'Beendet'];\nconst CLOSED = ['Bezahlt', 'Beendet'];\nconst KINDS = ['Telefonat', 'E-Mail', 'Termin', 'Notiz', 'Frage'];\nconst STAGE_CHANGE = 'Stufenwechsel';\nconst line = (v, n) => String(v ?? '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst block = (v, n) => String(v ?? '').replace(/\\r\\n?/g, '\\n').replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/g, '').trim().slice(0, n);\nconst norm = v => line(v, 4000).toLowerCase().replace(/[\\s?!.,;:„“\"'–-]+/g, ' ').trim();\nconst today = $now.toFormat('yyyy-MM-dd');\nconst german = d => /^\\d{4}-\\d{2}-\\d{2}$/.test(String(d ?? '')) ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4) : '';\n/** Datum als JJJJ-MM-TT; '' = kein Datum, null = ungültig. Versteht auch TT.MM.JJJJ und Zeitstempel. */\nconst day = v => {\n  const s = String(v ?? '').trim(); if (!s) return '';\n  const g = s.match(/^(\\d{1,2})\\.(\\d{1,2})\\.(\\d{4})$/), iso = g ? g[3] + '-' + g[2].padStart(2, '0') + '-' + g[1].padStart(2, '0') : (s.match(/^(\\d{4}-\\d{2}-\\d{2})(?:$|[T ])/) ?? [])[1];\n  const t = iso ? new Date(iso + 'T00:00:00Z') : null;\n  return t && Number.isFinite(t.getTime()) && t.toISOString().startsWith(iso) ? iso : null;\n};\nconst stageOf = v => STAGES.find(s => s.toLowerCase() === line(v, 40).toLowerCase()) ?? null;\nconst kindOf = v => KINDS.find(k => k.toLowerCase() === line(v, 40).toLowerCase()) ?? null;\nclass Refusal extends Error { constructor(status, message, extra) { super(message); this.status = status; this.extra = extra ?? {}; } }\nconst no = (status, message, extra) => { throw new Refusal(status, message, extra); };\n\nconst rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);\nconst load = () => {\n  // Die Tabellen sind auch direkt in n8n pflegbar: Lücken und fremde Datumsformate dürfen keine Seite unbrauchbar machen.\n  const contacts = rows('Read Contacts').map(c => c.name || c.company ? c : { ...c, name: 'Kontakt ' + c.id });\n  const deals = rows('Read Deals').map(d => ({ ...d, title: line(d.title, 160) || 'Vorgang ' + d.id, stage: line(d.stage, 60) || 'Kontakt', dueDate: day(d.dueDate) ?? '' }));\n  const entries = rows('Read Entries').map(e => ({ ...e, kind: line(e.kind, 60) || 'Notiz', text: String(e.text ?? '').trim() || '–', date: day(e.date) ?? '' }));\n  const contactById = new Map(contacts.map(c => [Number(c.id), c])), dealById = new Map(deals.map(d => [Number(d.id), d])), byDeal = new Map();\n  for (const e of entries) { const k = Number(e.dealId); if (!byDeal.has(k)) byDeal.set(k, []); byDeal.get(k).push(e); }\n  // Neueste zuerst; am selben Tag die zuletzt eingetragenen.\n  for (const l of byDeal.values()) l.sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')) || Number(b.id) - Number(a.id));\n  return { contacts, deals, entries, contactById, dealById, entriesOf: id => byDeal.get(Number(id)) ?? [] };\n};\nconst isOpenQuestion = e => e.kind === 'Frage' && !String(e.answer ?? '').trim();\nconst isClosed = d => CLOSED.includes(d.stage);\nconst isOverdue = d => !isClosed(d) && !!d.dueDate && d.dueDate < today;\nconst who = c => c ? [c.company, c.name].filter(Boolean).join(' · ') : '';\n/** Laufende vor beendeten, dann nach Termin (ohne Termin zuletzt), dann zuletzt angelegt. */\nconst dealOrder = (a, b) => Number(isClosed(a)) - Number(isClosed(b)) || (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || Number(b.id) - Number(a.id);\n\nconst CONTACT = { name: 120, company: 120, role: 120, email: 200, phone: 60 };\nconst contactRow = (old, v) => {\n  const row = {};\n  for (const [k, n] of Object.entries(CONTACT)) row[k] = v[k] === undefined ? String(old?.[k] ?? '') : line(v[k], n);\n  row.note = v.note === undefined ? String(old?.note ?? '') : block(v.note, 4000);\n  if (!row.name && !row.company) no(400, 'Name oder Firma fehlt.');\n  if (row.email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(row.email)) no(400, 'E-Mail-Adresse ungültig.');\n  return row;\n};\n/** Vorhandenen Kontakt finden: E-Mail, sonst Name (und Firma, wenn beide sie nennen), sonst nur die Firma. Mehrere Treffer entscheidet der Aufrufer. */\nconst findContacts = (state, v) => {\n  const mail = line(v.email, 200).toLowerCase(), name = norm(v.name), company = norm(v.company);\n  const byMail = mail ? state.contacts.filter(c => String(c.email ?? '').toLowerCase() === mail) : [];\n  if (byMail.length) return byMail;\n  if (name) return state.contacts.filter(c => norm(c.name) === name && (!company || !norm(c.company) || norm(c.company) === company));\n  return company ? state.contacts.filter(c => norm(c.company) === company) : [];\n};\n/** Angaben zum Vorgang übernehmen; undefined = unverändert, '' = leeren. Ein Stufenwechsel steht immer im Verlauf. */\nconst dealRow = (old, v, author, source) => {\n  const row = { title: String(old?.title ?? ''), contactId: Number(old?.contactId ?? 0), stage: String(old?.stage ?? 'Kontakt'), nextStep: String(old?.nextStep ?? ''), dueDate: String(old?.dueDate ?? ''), owner: String(old?.owner ?? '') };\n  if (v.title !== undefined) row.title = line(v.title, 160);\n  if (!row.title) no(400, 'Titel des Vorgangs fehlt.');\n  if (v.contactId !== undefined) row.contactId = Number(v.contactId);\n  if (v.stage !== undefined) row.stage = stageOf(v.stage) ?? no(400, 'Stufe unbekannt. Möglich: ' + STAGES.join(', ') + '.');\n  if (v.nextStep !== undefined) row.nextStep = line(v.nextStep, 300);\n  if (v.dueDate !== undefined) row.dueDate = day(v.dueDate) ?? no(400, 'Termin ungültig (JJJJ-MM-TT).');\n  if (v.owner !== undefined) row.owner = line(v.owner, 120);\n  const changed = old ? Object.keys(row).some(k => String(old[k] ?? '') !== String(row[k])) : true;\n  const entries = old && old.stage !== row.stage ? [entryRow({ kind: STAGE_CHANGE, text: old.stage + ' → ' + row.stage, date: today }, author, source)] : [];\n  return { row, changed, entries };\n};\nconst entryRow = (v, author, source) => {\n  const text = block(v.text, 4000), date = v.date === undefined || v.date === '' ? today : day(v.date) ?? no(400, 'Datum ungültig (JJJJ-MM-TT).');\n  if (!text) no(400, 'Text fehlt.');\n  return { id: -1, row: { dealId: 0, kind: v.kind, text, date, author: line(author, 120), source: line(source, 200), answer: '', answeredBy: '', answeredAt: '' } };\n};\nconst answerRow = (e, text, author) => {\n  const answer = block(text, 4000); if (!answer) no(400, 'Antwort fehlt.');\n  return { id: Number(e.id), row: { dealId: Number(e.dealId), kind: 'Frage', text: String(e.text ?? ''), date: String(e.date ?? ''), author: String(e.author ?? ''), source: String(e.source ?? ''), answer, answeredBy: line(author, 120), answeredAt: today } };\n};\n/** Schreibauftrag für die folgenden Knoten: Kontakt, dann Vorgang, dann Verlauf; id -1 = neu. */\nconst save = (o) => ({ route: 'save', contact: null, deal: null, entries: [], message: '', ...o });\n// Aktionen der CRM-Seiten. Person und Stufe hat der Portalserver geprüft (viewer); jede Schreibaktion prüft die Stufe hier erneut.\nconst b = $('Webhook').first().json.body ?? {}, state = load();\nconst LEVEL = { reader: 1, editor: 2, manager: 3 };\nconst plan = () => {\n  if (!b || typeof b !== 'object' || typeof b.action !== 'string') no(400, 'Ungültige Aktion.');\n  if (b.action === 'describe') return { route: 'describe' };\n  const level = LEVEL[b.viewer?.level] ?? 0, author = line(b.viewer?.name, 120) || 'Unbekannt', v = b.values && typeof b.values === 'object' ? b.values : {};\n  const may = n => { if (level < n) no(403, 'Dafür fehlt die Berechtigung.'); };\n  const deal = id => state.dealById.get(Number(id)) ?? no(404, 'Vorgang nicht gefunden.');\n  const contact = id => state.contactById.get(Number(id)) ?? no(404, 'Kontakt nicht gefunden.');\n  // Formulare schicken leere Felder nicht mit: Ein angezeigtes, geleertes Feld wird geleert.\n  const all = (...keys) => Object.fromEntries(keys.map(k => [k, v[k] ?? '']));\n  const answered = b.action.match(/^answer-(\\d{1,15})$/);\n  if (b.action === 'deal-new') {\n    may(2);\n    let found = v.contact && v.contact !== 'new' ? contact(v.contact) : null, create = null;\n    if (!found) {\n      const c = contactRow(null, all('name', 'company', 'email', 'phone')), hits = findContacts(state, c);\n      // Einen eindeutig vorhandenen Kontakt nicht doppelt anlegen. Nur eine Firma reicht dafür nicht, wenn dort schon Personen stehen.\n      if (hits.length === 1 && (c.name || !hits[0].name)) found = hits[0]; else create = { id: -1, row: c };\n    }\n    const d = dealRow(null, { ...all('title', 'nextStep', 'dueDate', 'owner'), stage: v.stage ?? 'Kontakt', contactId: found ? Number(found.id) : 0 }, author, 'CRM');\n    return save({ contact: create, deal: { id: -1, row: d.row }, entries: v.text ? [entryRow({ kind: 'Notiz', text: v.text }, author, '')] : [], message: 'Vorgang angelegt.', open: 'deal' });\n  }\n  if (b.action === 'deal-edit') {\n    may(2);\n    const old = deal(b.item), d = dealRow(old, { ...all('title', 'nextStep', 'dueDate', 'owner'), stage: v.stage, contactId: v.contact === undefined ? undefined : Number(contact(v.contact).id) }, author, '');\n    return save({ deal: { id: Number(old.id), row: d.row }, entries: d.entries, message: d.changed ? 'Gespeichert.' : 'Nichts geändert.' });\n  }\n  if (b.action === 'entry-new') {\n    may(2);\n    const d = deal(b.item), kind = kindOf(v.kind) ?? no(400, 'Art unbekannt.');\n    return save({ deal: { id: Number(d.id), row: null }, entries: [entryRow({ kind, text: v.text, date: v.date }, author, '')], message: kind === 'Frage' ? 'Frage gestellt.' : 'Eintrag gespeichert.' });\n  }\n  if (b.action === 'answer' || answered) {\n    may(2);\n    const e = state.entries.find(x => String(x.id) === String(answered ? answered[1] : b.rowId) && x.kind === 'Frage') ?? no(404, 'Frage nicht gefunden.');\n    if (!isOpenQuestion(e)) no(409, 'Diese Frage ist schon beantwortet.');\n    const old = deal(e.dealId), given = Object.fromEntries(['nextStep', 'dueDate'].filter(k => v[k]).map(k => [k, v[k]]));\n    return save({ deal: { id: Number(old.id), row: Object.keys(given).length ? dealRow(old, given, author, '').row : null }, entries: [answerRow(e, v.text, author)], message: 'Antwort gespeichert.' });\n  }\n  if (b.action === 'contact-new') { may(2); const row = contactRow(null, all('name', 'company', 'role', 'email', 'phone', 'note')); return save({ contact: { id: -1, row }, message: 'Kontakt angelegt.', open: 'contact' }); }\n  if (b.action === 'contact-edit') { may(2); const c = contact(b.item); return save({ contact: { id: Number(c.id), row: contactRow(c, all('name', 'company', 'role', 'email', 'phone', 'note')) }, message: 'Gespeichert.' }); }\n  if (b.action === 'deal-delete') { may(3); const d = deal(b.rowId); return { route: 'delete', dealIds: [Number(d.id)], contactId: -1, message: 'Vorgang mit Verlauf gelöscht.' }; }\n  if (b.action === 'contact-delete') {\n    may(3);\n    const c = contact(b.rowId), dealIds = state.deals.filter(d => Number(d.contactId) === Number(c.id)).map(d => Number(d.id));\n    return { route: 'delete', dealIds, contactId: Number(c.id), message: 'Kontakt gelöscht' + (dealIds.length ? ', dazu ' + dealIds.length + (dealIds.length === 1 ? ' Vorgang' : ' Vorgänge') + ' mit Verlauf.' : '.') };\n  }\n  no(400, 'Ungültige Aktion.');\n};\ntry { return [{ json: plan() }]; }\ncatch (e) { if (!(e instanceof Refusal)) throw e; return [{ json: { route: 'respond', status: e.status, body: { version: 1, error: e.message } } }]; }"
+      }
+     },
+     {
+      "name": "Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+       1100,
+       0
+      ],
+      "parameters": {
+       "rules": {
+        "values": [
+         {
+          "outputKey": "save",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "save",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "delete",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "delete",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "describe",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "describe",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "respond",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "respond",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Describe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       3080,
+       480
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Gemeinsame Regeln von Seite und Werkzeug (Plugin crm): Menschen und KI-Mitarbeiter schreiben nach denselben Regeln.\nconst STAGES = ['Kontakt', 'Interesse', 'Angebot', 'Beauftragt', 'Geleistet', 'Abgerechnet', 'Bezahlt', 'Beendet'];\nconst CLOSED = ['Bezahlt', 'Beendet'];\nconst KINDS = ['Telefonat', 'E-Mail', 'Termin', 'Notiz', 'Frage'];\nconst STAGE_CHANGE = 'Stufenwechsel';\nconst line = (v, n) => String(v ?? '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst block = (v, n) => String(v ?? '').replace(/\\r\\n?/g, '\\n').replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/g, '').trim().slice(0, n);\nconst norm = v => line(v, 4000).toLowerCase().replace(/[\\s?!.,;:„“\"'–-]+/g, ' ').trim();\nconst today = $now.toFormat('yyyy-MM-dd');\nconst german = d => /^\\d{4}-\\d{2}-\\d{2}$/.test(String(d ?? '')) ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4) : '';\n/** Datum als JJJJ-MM-TT; '' = kein Datum, null = ungültig. Versteht auch TT.MM.JJJJ und Zeitstempel. */\nconst day = v => {\n  const s = String(v ?? '').trim(); if (!s) return '';\n  const g = s.match(/^(\\d{1,2})\\.(\\d{1,2})\\.(\\d{4})$/), iso = g ? g[3] + '-' + g[2].padStart(2, '0') + '-' + g[1].padStart(2, '0') : (s.match(/^(\\d{4}-\\d{2}-\\d{2})(?:$|[T ])/) ?? [])[1];\n  const t = iso ? new Date(iso + 'T00:00:00Z') : null;\n  return t && Number.isFinite(t.getTime()) && t.toISOString().startsWith(iso) ? iso : null;\n};\nconst stageOf = v => STAGES.find(s => s.toLowerCase() === line(v, 40).toLowerCase()) ?? null;\nconst kindOf = v => KINDS.find(k => k.toLowerCase() === line(v, 40).toLowerCase()) ?? null;\nclass Refusal extends Error { constructor(status, message, extra) { super(message); this.status = status; this.extra = extra ?? {}; } }\nconst no = (status, message, extra) => { throw new Refusal(status, message, extra); };\n\nconst rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);\nconst load = () => {\n  // Die Tabellen sind auch direkt in n8n pflegbar: Lücken und fremde Datumsformate dürfen keine Seite unbrauchbar machen.\n  const contacts = rows('Read Contacts').map(c => c.name || c.company ? c : { ...c, name: 'Kontakt ' + c.id });\n  const deals = rows('Read Deals').map(d => ({ ...d, title: line(d.title, 160) || 'Vorgang ' + d.id, stage: line(d.stage, 60) || 'Kontakt', dueDate: day(d.dueDate) ?? '' }));\n  const entries = rows('Read Entries').map(e => ({ ...e, kind: line(e.kind, 60) || 'Notiz', text: String(e.text ?? '').trim() || '–', date: day(e.date) ?? '' }));\n  const contactById = new Map(contacts.map(c => [Number(c.id), c])), dealById = new Map(deals.map(d => [Number(d.id), d])), byDeal = new Map();\n  for (const e of entries) { const k = Number(e.dealId); if (!byDeal.has(k)) byDeal.set(k, []); byDeal.get(k).push(e); }\n  // Neueste zuerst; am selben Tag die zuletzt eingetragenen.\n  for (const l of byDeal.values()) l.sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? '')) || Number(b.id) - Number(a.id));\n  return { contacts, deals, entries, contactById, dealById, entriesOf: id => byDeal.get(Number(id)) ?? [] };\n};\nconst isOpenQuestion = e => e.kind === 'Frage' && !String(e.answer ?? '').trim();\nconst isClosed = d => CLOSED.includes(d.stage);\nconst isOverdue = d => !isClosed(d) && !!d.dueDate && d.dueDate < today;\nconst who = c => c ? [c.company, c.name].filter(Boolean).join(' · ') : '';\n/** Laufende vor beendeten, dann nach Termin (ohne Termin zuletzt), dann zuletzt angelegt. */\nconst dealOrder = (a, b) => Number(isClosed(a)) - Number(isClosed(b)) || (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || Number(b.id) - Number(a.id);\n\nconst CONTACT = { name: 120, company: 120, role: 120, email: 200, phone: 60 };\nconst contactRow = (old, v) => {\n  const row = {};\n  for (const [k, n] of Object.entries(CONTACT)) row[k] = v[k] === undefined ? String(old?.[k] ?? '') : line(v[k], n);\n  row.note = v.note === undefined ? String(old?.note ?? '') : block(v.note, 4000);\n  if (!row.name && !row.company) no(400, 'Name oder Firma fehlt.');\n  if (row.email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(row.email)) no(400, 'E-Mail-Adresse ungültig.');\n  return row;\n};\n/** Vorhandenen Kontakt finden: E-Mail, sonst Name (und Firma, wenn beide sie nennen), sonst nur die Firma. Mehrere Treffer entscheidet der Aufrufer. */\nconst findContacts = (state, v) => {\n  const mail = line(v.email, 200).toLowerCase(), name = norm(v.name), company = norm(v.company);\n  const byMail = mail ? state.contacts.filter(c => String(c.email ?? '').toLowerCase() === mail) : [];\n  if (byMail.length) return byMail;\n  if (name) return state.contacts.filter(c => norm(c.name) === name && (!company || !norm(c.company) || norm(c.company) === company));\n  return company ? state.contacts.filter(c => norm(c.company) === company) : [];\n};\n/** Angaben zum Vorgang übernehmen; undefined = unverändert, '' = leeren. Ein Stufenwechsel steht immer im Verlauf. */\nconst dealRow = (old, v, author, source) => {\n  const row = { title: String(old?.title ?? ''), contactId: Number(old?.contactId ?? 0), stage: String(old?.stage ?? 'Kontakt'), nextStep: String(old?.nextStep ?? ''), dueDate: String(old?.dueDate ?? ''), owner: String(old?.owner ?? '') };\n  if (v.title !== undefined) row.title = line(v.title, 160);\n  if (!row.title) no(400, 'Titel des Vorgangs fehlt.');\n  if (v.contactId !== undefined) row.contactId = Number(v.contactId);\n  if (v.stage !== undefined) row.stage = stageOf(v.stage) ?? no(400, 'Stufe unbekannt. Möglich: ' + STAGES.join(', ') + '.');\n  if (v.nextStep !== undefined) row.nextStep = line(v.nextStep, 300);\n  if (v.dueDate !== undefined) row.dueDate = day(v.dueDate) ?? no(400, 'Termin ungültig (JJJJ-MM-TT).');\n  if (v.owner !== undefined) row.owner = line(v.owner, 120);\n  const changed = old ? Object.keys(row).some(k => String(old[k] ?? '') !== String(row[k])) : true;\n  const entries = old && old.stage !== row.stage ? [entryRow({ kind: STAGE_CHANGE, text: old.stage + ' → ' + row.stage, date: today }, author, source)] : [];\n  return { row, changed, entries };\n};\nconst entryRow = (v, author, source) => {\n  const text = block(v.text, 4000), date = v.date === undefined || v.date === '' ? today : day(v.date) ?? no(400, 'Datum ungültig (JJJJ-MM-TT).');\n  if (!text) no(400, 'Text fehlt.');\n  return { id: -1, row: { dealId: 0, kind: v.kind, text, date, author: line(author, 120), source: line(source, 200), answer: '', answeredBy: '', answeredAt: '' } };\n};\nconst answerRow = (e, text, author) => {\n  const answer = block(text, 4000); if (!answer) no(400, 'Antwort fehlt.');\n  return { id: Number(e.id), row: { dealId: Number(e.dealId), kind: 'Frage', text: String(e.text ?? ''), date: String(e.date ?? ''), author: String(e.author ?? ''), source: String(e.source ?? ''), answer, answeredBy: line(author, 120), answeredAt: today } };\n};\n/** Schreibauftrag für die folgenden Knoten: Kontakt, dann Vorgang, dann Verlauf; id -1 = neu. */\nconst save = (o) => ({ route: 'save', contact: null, deal: null, entries: [], message: '', ...o });\n// Seiten: Einrichtung (ohne page), Vorgänge, Offene Fragen, Kontakte und die Akte eines Eintrags. Angeboten wird nur, was die Stufe erlaubt.\nconst b = $('Webhook').first().json.body ?? {}, state = load();\nconst level = { reader: 1, editor: 2, manager: 3 }[b.viewer?.level] ?? 0, edit = level >= 2, manage = level >= 3;\nconst DOC = 'https://github.com/rgies/ai-xforce-plugins/blob/main/plugins/crm/README.md';\nconst page = body => [{ json: { status: 200, body: { version: 1, ...body } } }];\nconst gone = error => [{ json: { status: 404, body: { version: 1, error } } }];\nconst plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);\nconst cut = (v, n) => { const s = String(v ?? ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };\nconst questions = state.entries.filter(e => isOpenQuestion(e) && state.dealById.has(Number(e.dealId)))\n  .sort((a, c) => dealOrder(state.dealById.get(Number(a.dealId)), state.dealById.get(Number(c.dealId))) || Number(a.id) - Number(c.id));\nconst running = state.deals.filter(d => !isClosed(d));\nconst counts = { questions: questions.length };\nconst openCount = id => state.entriesOf(id).filter(isOpenQuestion).length;\n\nif (b.page === undefined) return page({ title: 'CRM', status: { label: 'Bereit', tone: 'ok' }, sections: [\n  { type: 'status', id: 'overview', title: 'CRM', text: 'Kontakte, Vorgänge und offene Fragen an einem Ort. Gearbeitet wird im Hauptmenü unter „CRM“.', links: [{ label: 'Anleitung', url: DOC }],\n    items: [{ label: 'Laufende Vorgänge', value: String(running.length) }, { label: 'Offene Fragen', value: String(questions.length), tone: questions.length ? 'warn' : 'ok' }, { label: 'Kontakte', value: String(state.contacts.length) }] },\n  { type: 'status', id: 'next', title: 'So geht es weiter', items: [\n    { label: 'Benutzer', value: 'Unter Einstellungen → Benutzer → Berechtigungen festlegen, wer das CRM lesen, bearbeiten oder verwalten darf. Administratoren und Systembetreuer dürfen alles.' },\n    { label: 'KI-Mitarbeiter', value: 'In der Personalakte unter Fähigkeiten „Crm“ freigeben. Wer mit diesem KI-Mitarbeiter arbeitet, erreicht darüber auch Kundendaten.' }] },\n] });\n\nconst contactOptions = first => {\n  // Höchstens 200 Einträge je Auswahl; der gewählte Kontakt ist immer dabei.\n  const sorted = [...state.contacts].sort((a, c) => who(a).localeCompare(who(c), 'de')), pick = first ? sorted.filter(c => Number(c.id) === first) : [];\n  return [...pick, ...sorted.filter(c => Number(c.id) !== first)].slice(0, 199).map(c => ({ value: String(c.id), label: cut(who(c), 120) }));\n};\nconst stageField = value => ({ name: 'stage', label: 'Stufe', type: 'select', required: true, default: value, options: STAGES.map(s => ({ value: s, label: s })) });\nconst contactFields = c => [{ name: 'name', label: 'Name', type: 'text', default: c?.name || undefined, placeholder: 'Erika Muster' }, { name: 'company', label: 'Firma', type: 'text', default: c?.company || undefined, placeholder: 'Beispiel GmbH' },\n  { name: 'role', label: 'Funktion', type: 'text', default: c?.role || undefined }, { name: 'email', label: 'E-Mail', type: 'email', default: c?.email || undefined }, { name: 'phone', label: 'Telefon', type: 'text', default: c?.phone || undefined },\n  { name: 'note', label: 'Notiz', type: 'textarea', default: c?.note || undefined }];\nconst dealRows = (deals, target) => deals.map(d => ({ id: String(d.id), note: cut(who(state.contactById.get(Number(d.contactId))), 200) || undefined, status: d.stage, tone: isClosed(d) ? 'neutral' : isOverdue(d) ? 'warn' : 'ok', open: target(d),\n  cells: { title: d.title, nextStep: d.nextStep || '–', due: d.dueDate ? german(d.dueDate) + (isOverdue(d) ? ' · überfällig' : '') : '–', questions: openCount(d.id) ? String(openCount(d.id)) : '–', owner: d.owner || '–' } }));\nconst DEAL_COLUMNS = [{ key: 'title', label: 'Vorgang' }, { key: 'nextStep', label: 'Nächster Schritt' }, { key: 'due', label: 'Termin' }, { key: 'questions', label: 'Offene Fragen' }, { key: 'owner', label: 'Zuständig' }];\nconst REPLY = { label: 'Antworten', action: 'answer', placeholder: 'Ein bis zwei Sätze reichen' };\n\nif (b.page === 'deals' && b.item === undefined) {\n  const deals = [...state.deals].sort(dealOrder), overdue = running.filter(isOverdue).length;\n  return page({ title: 'Vorgänge', counts, status: overdue ? { label: plural(overdue, 'Termin überfällig', 'Termine überfällig'), tone: 'warn' } : null, sections: [\n    ...(edit ? [{ type: 'form', id: 'new', title: 'Neuer Vorgang', collapsed: true, submit: { label: 'Anlegen', action: 'deal-new' }, fields: [\n      { name: 'title', label: 'Worum geht es?', type: 'text', required: true, placeholder: 'Workshop für das Führungsteam' },\n      { name: 'contact', label: 'Kontakt', type: 'select', required: true, default: 'new', options: [{ value: 'new', label: 'Neuer Kontakt (unten eintragen)' }, ...contactOptions()] },\n      { name: 'name', label: 'Neuer Kontakt: Name', type: 'text' }, { name: 'company', label: 'Neuer Kontakt: Firma', type: 'text' },\n      { name: 'email', label: 'Neuer Kontakt: E-Mail', type: 'email' }, { name: 'phone', label: 'Neuer Kontakt: Telefon', type: 'text' },\n      stageField('Kontakt'), { name: 'nextStep', label: 'Nächster Schritt', type: 'text' }, { name: 'dueDate', label: 'Termin', type: 'date' },\n      { name: 'owner', label: 'Zuständig', type: 'text', default: line(b.viewer?.name, 120) || undefined }, { name: 'text', label: 'Erste Notiz', type: 'textarea' }] }] : []),\n    { type: 'rows', id: 'deals', title: 'Vorgänge', search: true, columns: DEAL_COLUMNS, rows: dealRows(deals.slice(0, 500), d => ({ item: String(d.id) })),\n      text: deals.length > 500 ? 'Angezeigt werden 500 von ' + deals.length + ' Vorgängen.' : deals.length ? undefined : 'Noch kein Vorgang.' + (edit ? ' „Neuer Vorgang“ legt den ersten an.' : ''),\n      actions: manage ? [{ label: 'Löschen', action: 'deal-delete', danger: true }] : [] }] });\n}\n\nif (b.page === 'deals') {\n  const d = state.dealById.get(Number(b.item)); if (!d) return gone('Diesen Vorgang gibt es nicht mehr.');\n  const c = state.contactById.get(Number(d.contactId)), entries = state.entriesOf(d.id);\n  // Bis zu drei offene Fragen stehen als Formular oben (Antwort und nächster Schritt in einem), weitere mit Antwortfeld im Verlauf.\n  const asked = entries.filter(isOpenQuestion).sort((a, x) => Number(a.id) - Number(x.id)), top = edit ? asked.slice(0, 3) : [], shown = entries.filter(e => !top.includes(e));\n  const entry = e => {\n    const q = e.kind === 'Frage', open = isOpenQuestion(e), long = q && String(e.text).length > 300;\n    return { id: String(e.id), title: q ? cut(e.text, 300) : e.kind === STAGE_CHANGE ? 'Stufe: ' + cut(e.text, 280) : e.kind, date: german(e.date) || undefined,\n      text: q ? cut((long ? e.text + '\\n\\n' : '') + (e.answer ? 'Antwort: ' + e.answer : ''), 4000) || undefined : e.kind === STAGE_CHANGE ? undefined : e.text,\n      note: cut([e.author, e.source && 'Quelle: ' + e.source, e.answeredBy && 'beantwortet von ' + e.answeredBy + (german(e.answeredAt) ? ' am ' + german(e.answeredAt) : '')].filter(Boolean).join(' · '), 300) || undefined,\n      ...(q ? { status: open ? 'Offen' : 'Beantwortet', tone: open ? 'warn' : 'ok' } : {}), ...(open && edit ? { reply: REPLY } : {}) };\n  };\n  return page({ title: cut(d.title, 80), counts, status: { label: d.stage, tone: isOverdue(d) ? 'warn' : isClosed(d) ? 'neutral' : 'ok' }, sections: [\n    ...top.map(q => ({ type: 'form', id: 'q' + q.id, title: 'Offene Frage', text: cut(q.text, 1200), submit: { label: 'Antwort speichern', action: 'answer-' + q.id }, fields: [\n      { name: 'text', label: 'Antwort', type: 'textarea', required: true, placeholder: 'Ein bis zwei Sätze reichen' }, { name: 'nextStep', label: 'Nächster Schritt (leer = unverändert)', type: 'text' }, { name: 'dueDate', label: 'Termin (leer = unverändert)', type: 'date' }] })),\n    ...(edit ? [{ type: 'form', id: 'entry', title: 'Eintrag hinzufügen', collapsed: true, submit: { label: 'Speichern', action: 'entry-new' }, fields: [\n      { name: 'kind', label: 'Art', type: 'select', required: true, default: 'Telefonat', options: KINDS.map(k => ({ value: k, label: k })) }, { name: 'text', label: 'Was ist passiert, oder was ist offen?', type: 'textarea', required: true },\n      { name: 'date', label: 'Datum', type: 'date', default: today }] },\n    { type: 'form', id: 'edit', title: 'Vorgang bearbeiten', collapsed: true, submit: { label: 'Speichern', action: 'deal-edit' }, fields: [\n      { name: 'title', label: 'Titel', type: 'text', required: true, default: d.title }, ...(state.contacts.length ? [{ name: 'contact', label: 'Kontakt', type: 'select', required: true, ...(c ? { default: String(c.id) } : {}), options: contactOptions(c ? Number(c.id) : 0) }] : []),\n      stageField(stageOf(d.stage) ?? 'Kontakt'), { name: 'nextStep', label: 'Nächster Schritt', type: 'text', default: d.nextStep || undefined }, { name: 'dueDate', label: 'Termin', type: 'date', default: day(d.dueDate) || undefined },\n      { name: 'owner', label: 'Zuständig', type: 'text', default: d.owner || undefined }] }] : []),\n    { type: 'timeline', id: 'history', title: 'Verlauf', text: shown.length > 200 ? 'Angezeigt werden die neuesten 200 von ' + shown.length + ' Einträgen.' : shown.length ? undefined : 'Noch kein Eintrag.', entries: shown.slice(0, 200).map(entry) },\n    { type: 'status', id: 'glance', title: 'Auf einen Blick', items: [{ label: 'Nächster Schritt', value: d.nextStep || '–' }, { label: 'Termin', value: german(d.dueDate) || '–', ...(isOverdue(d) ? { tone: 'warn' } : {}) }, { label: 'Zuständig', value: d.owner || '–' }] },\n    ...(c ? [{ type: 'status', id: 'contact', title: 'Kontakt', items: [c.name && { label: 'Name', value: c.name }, c.company && { label: 'Firma', value: c.company }, c.role && { label: 'Funktion', value: c.role },\n      c.email && { label: 'E-Mail', value: c.email, copy: true }, c.phone && { label: 'Telefon', value: c.phone, copy: true }, c.note && { label: 'Notiz', value: cut(c.note, 500) }].filter(Boolean) }] : []),\n  ] });\n}\n\nif (b.page === 'questions' && b.item === undefined) return page({ title: 'Offene Fragen', counts, sections: [\n  { type: 'timeline', id: 'questions', title: 'Offene Fragen', text: questions.length > 200 ? 'Angezeigt werden 200 von ' + questions.length + ' Fragen.' : questions.length ? undefined : 'Keine offene Frage.', entries: questions.slice(0, 200).map(e => {\n    const d = state.dealById.get(Number(e.dealId)), long = String(e.text).length > 300;\n    return { id: String(e.id), title: cut(e.text, 300), ...(long ? { text: e.text } : {}), date: german(e.date) || undefined, note: cut([d.title, who(state.contactById.get(Number(d.contactId))), e.author && 'gefragt von ' + e.author].filter(Boolean).join(' · '), 300),\n      open: { page: 'deals', item: String(d.id) }, ...(edit ? { reply: REPLY } : {}) };\n  }) }] });\n\nif (b.page === 'contacts' && b.item === undefined) {\n  const list = [...state.contacts].sort((a, c) => who(a).localeCompare(who(c), 'de'));\n  return page({ title: 'Kontakte', counts, sections: [\n    ...(edit ? [{ type: 'form', id: 'new', title: 'Neuer Kontakt', collapsed: true, submit: { label: 'Anlegen', action: 'contact-new' }, fields: contactFields() }] : []),\n    { type: 'rows', id: 'contacts', title: 'Kontakte', search: true, text: list.length > 500 ? 'Angezeigt werden 500 von ' + list.length + ' Kontakten.' : manage && list.length ? 'Löschen entfernt den Kontakt endgültig, samt seinen Vorgängen und deren Verlauf.' : list.length ? undefined : 'Noch kein Kontakt.',\n      columns: [{ key: 'name', label: 'Kontakt' }, { key: 'company', label: 'Firma' }, { key: 'email', label: 'E-Mail' }, { key: 'phone', label: 'Telefon' }, { key: 'deals', label: 'Laufende Vorgänge' }],\n      rows: list.slice(0, 500).map(c => ({ id: String(c.id), note: c.role || undefined, open: { item: String(c.id) }, cells: { name: c.name || c.company, company: c.company || '–', email: c.email || '–', phone: c.phone || '–', deals: String(running.filter(d => Number(d.contactId) === Number(c.id)).length) } })),\n      actions: manage ? [{ label: 'Löschen', action: 'contact-delete', danger: true }] : [] }] });\n}\n\nif (b.page === 'contacts') {\n  const c = state.contactById.get(Number(b.item)); if (!c) return gone('Diesen Kontakt gibt es nicht mehr.');\n  const deals = state.deals.filter(d => Number(d.contactId) === Number(c.id)).sort(dealOrder);\n  return page({ title: cut(who(c), 80), counts, sections: [\n    ...(edit ? [{ type: 'form', id: 'edit', title: 'Kontakt bearbeiten', collapsed: true, submit: { label: 'Speichern', action: 'contact-edit' }, fields: contactFields(c) }] : []),\n    { type: 'rows', id: 'deals', title: 'Vorgänge', text: deals.length ? undefined : 'Noch kein Vorgang.', columns: DEAL_COLUMNS, rows: dealRows(deals.slice(0, 500), d => ({ page: 'deals', item: String(d.id) })), actions: [] },\n    { type: 'status', id: 'contact', title: 'Auf einen Blick', items: [{ label: 'Name', value: c.name || '–' }, { label: 'Firma', value: c.company || '–' }, { label: 'Funktion', value: c.role || '–' }, { label: 'E-Mail', value: c.email || '–', copy: !!c.email }, { label: 'Telefon', value: c.phone || '–', copy: !!c.phone }, ...(c.note ? [{ label: 'Notiz', value: cut(c.note, 500) }] : [])] },\n  ] });\n}\nreturn gone('Diese Seite gibt es nicht.');"
+      }
+     },
+     {
+      "name": "Deals To Delete",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1320,
+       240
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "return [-1, ...$('Plan Request').first().json.dealIds].map(dealId => ({ json: { dealId } }));"
+      }
+     },
+     {
+      "name": "Delete Entries",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1540,
+       240
+      ],
+      "alwaysOutputData": true,
+      "parameters": {
+       "operation": "deleteRows",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Entries}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "dealId",
+          "condition": "eq",
+          "keyValue": "={{ $json.dealId }}"
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Deals Again",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1760,
+       240
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "return $('Deals To Delete').all();"
+      }
+     },
+     {
+      "name": "Delete Deals",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1980,
+       240
+      ],
+      "alwaysOutputData": true,
+      "parameters": {
+       "operation": "deleteRows",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Deals}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $json.dealId }}"
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Contact To Delete",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       2200,
+       240
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "return [{ json: { contactId: $('Plan Request').first().json.contactId } }];"
+      }
+     },
+     {
+      "name": "Delete Contact",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       2420,
+       240
+      ],
+      "alwaysOutputData": true,
+      "parameters": {
+       "operation": "deleteRows",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Contacts}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $json.contactId }}"
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Deleted",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       2640,
+       240
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "return [{ json: { status: 200, body: { version: 1, message: $('Plan Request').first().json.message } } }];"
+      }
+     },
+     {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+       3520,
+       0
+      ],
+      "parameters": {
+       "respondWith": "json",
+       "responseBody": "={{ $json.body }}",
+       "options": {
+        "responseCode": "={{ $json.status }}",
+        "responseHeaders": {
+         "entries": [
+          {
+           "name": "Cache-Control",
+           "value": "no-store"
+          }
+         ]
+        }
+       }
+      }
+     },
+     {
+      "name": "Prepare Contact",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1320,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "const p = $('Plan Request').first().json;\nreturn [{ json: p.contact ? { write: true, ...p.contact } : { write: false } }];"
+      }
+     },
+     {
+      "name": "Write Contact?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       1540,
+       0
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.write === true }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Save Contact",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1760,
+       -120
+      ],
+      "parameters": {
+       "operation": "upsert",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Contacts}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $json.id }}"
+         }
+        ]
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "name": "={{ $json.row.name }}",
+         "company": "={{ $json.row.company }}",
+         "role": "={{ $json.row.role }}",
+         "email": "={{ $json.row.email }}",
+         "phone": "={{ $json.row.phone }}",
+         "note": "={{ $json.row.note }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "name",
+          "displayName": "name",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "company",
+          "displayName": "company",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "role",
+          "displayName": "role",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "email",
+          "displayName": "email",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "phone",
+          "displayName": "phone",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "note",
+          "displayName": "note",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Prepare Deal",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1980,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Neuer Kontakt: seine Nummer steht erst nach dem Speichern fest.\nconst p = $('Plan Request').first().json, contactId = $('Save Contact').isExecuted ? Number($('Save Contact').first().json.id) : null;\nif (!p.deal?.row) return [{ json: { write: false } }];\nreturn [{ json: { write: true, id: p.deal.id, row: { ...p.deal.row, contactId: p.contact?.id === -1 ? contactId : p.deal.row.contactId } } }];"
+      }
+     },
+     {
+      "name": "Write Deal?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       2200,
+       0
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.write === true }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Save Deal",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       2420,
+       -120
+      ],
+      "parameters": {
+       "operation": "upsert",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Deals}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $json.id }}"
+         }
+        ]
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "title": "={{ $json.row.title }}",
+         "contactId": "={{ $json.row.contactId }}",
+         "stage": "={{ $json.row.stage }}",
+         "nextStep": "={{ $json.row.nextStep }}",
+         "dueDate": "={{ $json.row.dueDate }}",
+         "owner": "={{ $json.row.owner }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "title",
+          "displayName": "title",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "contactId",
+          "displayName": "contactId",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "number",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "stage",
+          "displayName": "stage",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "nextStep",
+          "displayName": "nextStep",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "dueDate",
+          "displayName": "dueDate",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "owner",
+          "displayName": "owner",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Prepare Entries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       2640,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "const p = $('Plan Request').first().json, dealId = $('Save Deal').isExecuted ? Number($('Save Deal').first().json.id) : p.deal?.id;\nreturn p.entries.length ? p.entries.map(e => ({ json: { write: true, id: e.id, row: { ...e.row, dealId } } })) : [{ json: { write: false } }];"
+      }
+     },
+     {
+      "name": "Write Entries?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       2860,
+       0
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.write === true }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Save Entries",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       3080,
+       -120
+      ],
+      "parameters": {
+       "operation": "upsert",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Entries}}"
+       },
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $json.id }}"
+         }
+        ]
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "dealId": "={{ $json.row.dealId }}",
+         "kind": "={{ $json.row.kind }}",
+         "text": "={{ $json.row.text }}",
+         "date": "={{ $json.row.date }}",
+         "author": "={{ $json.row.author }}",
+         "source": "={{ $json.row.source }}",
+         "answer": "={{ $json.row.answer }}",
+         "answeredBy": "={{ $json.row.answeredBy }}",
+         "answeredAt": "={{ $json.row.answeredAt }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "dealId",
+          "displayName": "dealId",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "number",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "kind",
+          "displayName": "kind",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "text",
+          "displayName": "text",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "date",
+          "displayName": "date",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "author",
+          "displayName": "author",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "source",
+          "displayName": "source",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "answer",
+          "displayName": "answer",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "answeredBy",
+          "displayName": "answeredBy",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "answeredAt",
+          "displayName": "answeredAt",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Saved",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       3300,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "const p = $('Plan Request').first().json;\n// Nach dem Anlegen direkt in die neue Akte.\nconst id = p.open === 'deal' ? $('Save Deal').first().json.id : p.open === 'contact' ? $('Save Contact').first().json.id : null;\nreturn [{ json: { status: 200, body: { version: 1, message: p.message, ...(id !== null ? { open: { item: String(id) } } : {}) } } }];"
+      }
+     },
+     {
+      "name": "Documentation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+       0,
+       -460
+      ],
+      "parameters": {
+       "width": 900,
+       "height": 380,
+       "content": "## 📇 CRM - Seite\n**Funktion:** Seiten des Plugins crm im Portal (`POST /webhook/ai-xforce/plugin/crm`, Header-Auth des Portals): Hauptmenü *CRM* mit *Vorgänge*, *Offene Fragen*, *Kontakte* und der Akte je Eintrag; ohne `page` die Einrichtungsseite.\n\n**Rechte:** Das Portal prüft Person und Stufe und schickt sie als `viewer`. Lesen = ansehen, Bearbeiten = anlegen, ändern, antworten, Verwalten = zusätzlich endgültig löschen. *Describe* bietet nur Erlaubtes an, *Plan Request* prüft jede Schreibaktion erneut.\n\n**Daten:** *plugin crm · Contacts*, *· Deals*, *· Entries*; auch direkt in n8n pflegbar (Datum als JJJJ-MM-TT). Löschen: Verlauf → Vorgänge → Kontakt.\n\n**Läufe** werden nicht gespeichert (Kundendaten)."
+      }
+     }
+    ],
+    "connections": {
+     "Webhook": {
+      "main": [
+       [
+        {
+         "node": "Read Contacts",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Contacts": {
+      "main": [
+       [
+        {
+         "node": "Read Deals",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Deals": {
+      "main": [
+       [
+        {
+         "node": "Read Entries",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Entries": {
+      "main": [
+       [
+        {
+         "node": "Plan Request",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Plan Request": {
+      "main": [
+       [
+        {
+         "node": "Route",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Describe": {
+      "main": [
+       [
+        {
+         "node": "Respond",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Deals To Delete": {
+      "main": [
+       [
+        {
+         "node": "Delete Entries",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Delete Entries": {
+      "main": [
+       [
+        {
+         "node": "Deals Again",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Deals Again": {
+      "main": [
+       [
+        {
+         "node": "Delete Deals",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Delete Deals": {
+      "main": [
+       [
+        {
+         "node": "Contact To Delete",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Contact To Delete": {
+      "main": [
+       [
+        {
+         "node": "Delete Contact",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Delete Contact": {
+      "main": [
+       [
+        {
+         "node": "Deleted",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Deleted": {
+      "main": [
+       [
+        {
+         "node": "Respond",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Prepare Contact": {
+      "main": [
+       [
+        {
+         "node": "Write Contact?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Save Contact": {
+      "main": [
+       [
+        {
+         "node": "Prepare Deal",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Prepare Deal": {
+      "main": [
+       [
+        {
+         "node": "Write Deal?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Save Deal": {
+      "main": [
+       [
+        {
+         "node": "Prepare Entries",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Prepare Entries": {
+      "main": [
+       [
+        {
+         "node": "Write Entries?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Save Entries": {
+      "main": [
+       [
+        {
+         "node": "Saved",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Write Contact?": {
+      "main": [
+       [
+        {
+         "node": "Save Contact",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Prepare Deal",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Write Deal?": {
+      "main": [
+       [
+        {
+         "node": "Save Deal",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Prepare Entries",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Write Entries?": {
+      "main": [
+       [
+        {
+         "node": "Save Entries",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Saved",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Saved": {
+      "main": [
+       [
+        {
+         "node": "Respond",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Route": {
+      "main": [
+       [
+        {
+         "node": "Prepare Contact",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Deals To Delete",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Describe",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Respond",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     }
+    },
+    "settings": {
+     "executionOrder": "v1",
+     "saveDataSuccessExecution": "none",
+     "saveDataErrorExecution": "none",
+     "saveManualExecutions": false,
+     "callerPolicy": "none"
+    }
+   }
+  }
+ ],
+ "tools": [
+  {
+   "name": "Crm",
+   "workflow": "Tool",
+   "effect": {
+    "field": "action",
+    "map": {
+     "search": "read",
+     "read": "read",
+     "questions": "read",
+     "create": "internal",
+     "update": "internal",
+     "log": "internal",
+     "answer": "internal"
+    },
+    "default": "internal"
+   },
+   "description": "Führt Kontakte, Vorgänge, Verlauf und offene Fragen im CRM.\n\nVorgang = ein Thema mit einem Kontakt, mit Stufe, nächstem Schritt und Termin.\naction:\n- search: Vorgänge suchen; ohne query alle laufenden. Immer zuerst, um deal zu kennen.\n- read: ein Vorgang mit Kontakt und Verlauf (deal).\n- questions: offene Fragen an Menschen.\n- create: neuer Vorgang (title, contact und/oder company). Vorhandene Kontakte werden erkannt.\n- update: Stufe, nächster Schritt, Termin, Zuständige, Titel oder Kontaktdaten ändern (deal). Leer = unverändert, \"-\" = Feld leeren.\n- log: Eintrag in den Verlauf (deal, kind, text), auf Wunsch gleich mit stage, nextStep, dueDate.\n- answer: offene Frage beantworten (question, text), auf Wunsch gleich mit stage, nextStep, dueDate.\n\nRegeln: Nur Belegtes eintragen und den Beleg in source nennen. Fehlt eine Angabe, nicht vermuten, sondern mit log und kind=Frage fragen; ein Mensch antwortet im CRM. Vorher read: bereits gestellte und beantwortete Fragen nicht wiederholen. answer nur mit dem, was ein Mensch gesagt hat oder was belegt ist. Stufe nur bei einem belegten Ereignis ändern. Schreibende Aufrufe nacheinander, nicht gleichzeitig. Löschen ist hier nicht möglich.",
+   "params": [
+    {
+     "name": "action",
+     "type": "string",
+     "description": "search, read, questions, create, update, log oder answer",
+     "default": "search"
+    },
+    {
+     "name": "query",
+     "type": "string",
+     "description": "Suchworte für search: Titel, Person, Firma, nächster Schritt; leer = alle laufenden Vorgänge",
+     "default": ""
+    },
+    {
+     "name": "deal",
+     "type": "number",
+     "description": "Nummer des Vorgangs aus search (read, update, log; bei questions optional)",
+     "default": 0
+    },
+    {
+     "name": "question",
+     "type": "number",
+     "description": "Nummer der Frage aus questions oder read (answer)",
+     "default": 0
+    },
+    {
+     "name": "title",
+     "type": "string",
+     "description": "Worum geht es, kurz (create, update)",
+     "default": ""
+    },
+    {
+     "name": "contact",
+     "type": "string",
+     "description": "Name der Person oder contactId eines vorhandenen Kontakts (create)",
+     "default": ""
+    },
+    {
+     "name": "company",
+     "type": "string",
+     "description": "Firma (create, update)",
+     "default": ""
+    },
+    {
+     "name": "role",
+     "type": "string",
+     "description": "Funktion der Person (create, update)",
+     "default": ""
+    },
+    {
+     "name": "email",
+     "type": "string",
+     "description": "E-Mail-Adresse der Person (create, update)",
+     "default": ""
+    },
+    {
+     "name": "phone",
+     "type": "string",
+     "description": "Telefonnummer der Person (create, update)",
+     "default": ""
+    },
+    {
+     "name": "stage",
+     "type": "string",
+     "description": "Kontakt, Interesse, Angebot, Beauftragt, Geleistet, Abgerechnet, Bezahlt oder Beendet",
+     "default": ""
+    },
+    {
+     "name": "nextStep",
+     "type": "string",
+     "description": "Nächster Schritt in einem Satz",
+     "default": ""
+    },
+    {
+     "name": "dueDate",
+     "type": "string",
+     "description": "Termin des nächsten Schritts, JJJJ-MM-TT",
+     "default": ""
+    },
+    {
+     "name": "owner",
+     "type": "string",
+     "description": "Wer sich kümmert (Name)",
+     "default": ""
+    },
+    {
+     "name": "kind",
+     "type": "string",
+     "description": "Art des Eintrags für log: Telefonat, E-Mail, Termin, Notiz oder Frage",
+     "default": ""
+    },
+    {
+     "name": "text",
+     "type": "string",
+     "description": "Inhalt des Eintrags, der Frage oder der Antwort",
+     "default": ""
+    },
+    {
+     "name": "date",
+     "type": "string",
+     "description": "Tag des Ereignisses, JJJJ-MM-TT; leer = heute",
+     "default": ""
+    },
+    {
+     "name": "source",
+     "type": "string",
+     "description": "Beleg, z. B. „E-Mail vom 03.02.2027“",
+     "default": ""
+    }
+   ],
+   "display": {
+    "version": 1,
+    "action": {
+     "path": "action",
+     "default": "im CRM arbeiten",
+     "map": {
+      "create": "einen Vorgang im CRM anlegen",
+      "update": "einen Vorgang im CRM ändern",
+      "log": "einen Eintrag im CRM hinzufügen",
+      "answer": "eine offene Frage im CRM beantworten"
+     }
+    },
+    "fields": [
+     {
+      "label": "Vorgang",
+      "path": "title"
+     },
+     {
+      "label": "Vorgang Nr.",
+      "path": "deal"
+     },
+     {
+      "label": "Kontakt",
+      "path": "contact"
+     },
+     {
+      "label": "Firma",
+      "path": "company"
+     },
+     {
+      "label": "Stufe",
+      "path": "stage"
+     },
+     {
+      "label": "Nächster Schritt",
+      "path": "nextStep"
+     },
+     {
+      "label": "Termin",
+      "path": "dueDate"
+     },
+     {
+      "label": "Art",
+      "path": "kind"
+     },
+     {
+      "label": "Text",
+      "path": "text"
+     },
+     {
+      "label": "Quelle",
+      "path": "source"
+     }
+    ]
+   }
+  }
+ ],
+ "api": "Page"
+}
