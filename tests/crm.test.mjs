@@ -5,12 +5,12 @@ import { readFileSync } from "node:fs";
 
 const p = JSON.parse(readFileSync(new URL("../plugins/crm/plugin.json", import.meta.url), "utf8"));
 const wf = (key) => p.workflows.find((w) => w.key === key).workflow;
-const TODAY = "2027-01-04", $now = { toFormat: () => TODAY };
+const TODAY = "2027-01-04", $now = { toFormat: () => TODAY, zoneName: "Europe/Berlin" };
 const items = (rows) => rows.map((json) => ({ json }));
 
 /** Führt den Workflow Knoten für Knoten aus; Data Tables, If und Switch sind nachgebildet. */
 function db(seed = {}) {
-  const t = { Contacts: [], Deals: [], Entries: [], ...structuredClone(seed) };
+  const t = { Contacts: [], Deals: [], Entries: [], Mailboxes: [], MailRuns: [], ...structuredClone(seed) };
   let next = 100;
   const value = (expr, json) => typeof expr === "string" && expr.startsWith("={{") ? new Function("$json", "return " + expr.slice(3, -2))(json) : expr;
   function run(key, start, input) {
@@ -50,7 +50,7 @@ const actions = (r) => r.sections.flatMap((s) => [s.submit?.action, ...(s.action
 
 test("Seiten: jede Stufe bekommt nur ihre Aktionen; Einrichtungsseite ohne Betrachter", () => {
   const d = db(SEED);
-  assert.deepEqual(d.page(null, { action: "describe" }).sections.map((s) => s.id), ["users", "agents"]);
+  assert.deepEqual(d.page(null, { action: "describe" }).sections.map((s) => s.id), ["users", "agents", "mail", "mailbox"]);
   for (const b of [{ page: "deals" }, { page: "deals", item: "1" }, { page: "questions" }, { page: "contacts" }, { page: "contacts", item: "1" }]) assert.deepEqual(actions(d.page("reader", { action: "describe", ...b })), [], JSON.stringify(b));
   assert.deepEqual(actions(d.page("editor", { action: "describe", page: "deals" })), ["deal-new"]);
   assert.deepEqual(actions(d.page("manager", { action: "describe", page: "contacts" })), ["contact-new", "contact-delete"]);
@@ -190,6 +190,7 @@ test("Werkzeug: ändern, leeren, ablehnen; löschen gibt es nicht", () => {
 test("Paket: gemeinsame Regeln wortgleich, keine Läufe, keine Modelle, Dokumentation", () => {
   const core = readFileSync(new URL("../plugins/crm/src/core.js", import.meta.url), "utf8");
   for (const [k, n] of [["Tool", "Plan Call"], ["Page", "Plan Request"], ["Page", "Describe"]]) assert.ok(wf(k).nodes.find((x) => x.name === n).parameters.jsCode.startsWith(core.trim()), n);
-  for (const k of ["Tool", "Page"]) { const w = wf(k); assert.ok(w.description && w.nodes.some((n) => n.type.endsWith("stickyNote"))); assert.equal(w.settings.saveDataSuccessExecution, "none"); assert.equal(w.settings.saveDataErrorExecution, "none"); }
-  assert.ok(!JSON.stringify(p).includes("httpRequest"), "keine Verbindung nach außen");
+  for (const k of ["Tool", "Page", "Mailbox", "Mail Intake", "Mail Sync"]) { const w = wf(k); assert.ok(w.description && w.nodes.some((n) => n.type.endsWith("stickyNote"))); assert.equal(w.settings.saveDataSuccessExecution, "none"); assert.equal(w.settings.saveDataErrorExecution, "none"); }
+  const http = p.workflows.flatMap((w) => w.workflow.nodes.filter((n) => n.type.endsWith("httpRequest")).map((n) => [w.key, n.parameters.nodeCredentialType, n.parameters.url]));
+  assert.ok(http.length && http.every(([k, cred, url]) => k === "Mailbox" && cred === "n8nApi" && !/https?:/.test(url)), "HTTP nur an die eigene n8n-API; das Postfach liest nur der IMAP-Knoten");
 });

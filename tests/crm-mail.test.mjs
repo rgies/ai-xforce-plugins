@@ -1,0 +1,167 @@
+// Plugin crm, E-Mail-Abgleich: Eingang, Auswertung und Postfachverwaltung direkt aus dem Paket (ohne n8n).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const p = JSON.parse(readFileSync(new URL("../plugins/crm/plugin.json", import.meta.url), "utf8"));
+const wf = (key) => p.workflows.find((w) => w.key === key).workflow, node = (key, name) => wf(key).nodes.find((n) => n.name === name);
+const TODAY = "2027-01-04", $now = { toFormat: () => TODAY, zoneName: "Europe/Berlin" };
+function run(key, name, nodes, input = []) {
+  const wrap = (rows) => (rows ?? []).map((json) => ({ json })), $ = (n) => ({ isExecuted: n in nodes, first: () => wrap(nodes[n])[0], all: () => wrap(nodes[n]) });
+  return new Function("$input", "$", "$now", "$workflow", node(key, name).parameters.jsCode)({ first: () => wrap(input)[0], all: () => wrap(input) }, $, $now, { id: "MB1" }).map((x) => x.json);
+}
+const BOX = { id: 1, address: "info@firma.de", host: "imap.firma.de", port: 993, login: "info@firma.de", folder: "INBOX", unknown: "check", credentialId: "CR1", workflowId: "RD1", status: "ok" };
+const CONTACTS = [{ id: 1, name: "Erika Muster", company: "Beispiel GmbH", role: "", email: "erika@beispiel.de", phone: "+49 30 1", note: "" }, { id: 2, name: "Max Klein", company: "", role: "", email: "max.klein@gmail.com", phone: "", note: "" }];
+const DEALS = [{ id: 10, title: "Workshop", contactId: 1, stage: "Angebot", nextStep: "Nachfassen", dueDate: "2027-01-08", owner: "Erik" }, { id: 11, title: "Vortrag", contactId: 1, stage: "Bezahlt", nextStep: "", dueDate: "", owner: "" }, { id: 12, title: "Coaching", contactId: 2, stage: "Kontakt", nextStep: "", dueDate: "", owner: "" }];
+
+const mail = (over = {}, meta = {}) => ({ mailboxId: 1, from: "Erika Muster <Erika@Beispiel.de>", to: "info@firma.de", subject: "Workshop", date: "Mon, 04 Jan 2027 10:00:00 +0100", textPlain: "Hallo, passt so.", metadata: { "message-id": "<m" + Math.random() + "@x>", ...meta }, attributes: { uid: 5 }, ...over });
+const intake = (mails, { boxes = [BOX], known = [], contacts = CONTACTS } = {}) => run("Mail Intake", "Sort Mails", { Start: mails, "Read Mailboxes": boxes, "Read Contacts": contacts, "Read Mails": known }).map((x) => x.row);
+
+test("Lesen heißt lesen: Der Lese-Workflow markiert, verschiebt und verschickt nichts, Läufe bleiben ungespeichert", () => {
+  const reader = (got, box = BOX, route = "check") => run("Mailbox", "Plan Reader", { Plan: [{ route, box }], Configuration: [{ n8nApiBaseUrl: "http://n8n/api/v1/" }], "Save Mailbox": [box], Access: [{ credentialId: "CR1" }] }, [got])[0];
+  const fresh = reader({ statusCode: 404 });
+  assert.deepEqual([fresh.write, fresh.method, fresh.url], [true, "POST", "http://n8n/api/v1/workflows"]);
+  const [trigger, add, store] = fresh.body.nodes;
+  assert.deepEqual([trigger.type, trigger.parameters.postProcessAction, trigger.parameters.downloadAttachments, trigger.parameters.options.customEmailConfig, trigger.parameters.options.trackLastMessageId], ["n8n-nodes-base.emailReadImap", "nothing", false, '["ALL"]', true]);
+  assert.equal(add.parameters.assignments.assignments[0].value, 1); assert.equal(store.parameters.workflowId.value, "{{PLUGIN_WORKFLOW:Mail Intake}}");
+  assert.deepEqual([fresh.body.settings.saveDataSuccessExecution, fresh.body.settings.saveDataErrorExecution, fresh.body.settings.errorWorkflow], ["none", "none", "MB1"]);
+  const live = { statusCode: 200, body: { ...fresh.body, id: "RD1", active: true } };
+  assert.equal(reader(live).write, false, "unverändert und verbunden: nicht anfassen");
+  assert.deepEqual([reader(live, { ...BOX, status: "failed" }).method, reader({ ...live, body: { ...live.body, active: false } }).write], ["PUT", true], "nach einer Störung neu verbinden");
+  for (const w of ["Mailbox", "Mail Intake", "Mail Sync", "Page"]) assert.deepEqual([wf(w).settings.saveDataSuccessExecution, wf(w).settings.saveDataErrorExecution, wf(w).settings.saveManualExecutions], ["none", "none", false], w);
+  assert.ok(!p.workflows.some((w) => w.workflow.nodes.some((n) => /emailSend|gmail|outlook/i.test(n.type))), "das Plugin kann keine E-Mail verschicken");
+  assert.deepEqual(p.managed, { table: "Mailboxes", workflow: "workflowId", credential: "credentialId" });
+});
+
+test("Eingang: sortiert ohne Sprachmodell aus und behält davon keinen Inhalt", () => {
+  const reasons = [
+    [mail({ from: "Kollege <erik@firma.de>" }), "intern"],
+    [mail({ from: "news@werbung.de" }, { "list-unsubscribe": "<https://x>" }), /Newsletter/], [mail({ from: "no-reply@shop.de" }), /Newsletter/], [mail({ from: "a@b.de" }, { precedence: "bulk" }), /Newsletter/],
+    [mail({}, { "auto-submitted": "auto-replied" }), "automatische Antwort"], [mail({}, { "authentication-results": "mx; spf=pass; dmarc=fail header.from=beispiel.de" }), /vertrauenswürdig/], [mail({ from: "" }), "ohne Absender"]];
+  for (const [m, reason] of reasons) {
+    const [r] = intake([m]); assert.equal(r.status, "ignored"); typeof reason === "string" ? assert.equal(r.result, reason) : assert.match(r.result, reason);
+    assert.deepEqual([r.sender, r.senderName, r.participants, r.subject, r.text], ["", "", "[]", "", ""], r.result);
+  }
+  assert.equal(intake([mail({}, { "list-unsubscribe": "<https://x>", "auto-submitted": "no" })])[0].status, "pending", "bekannter Kontakt über ein Versandwerkzeug");
+  const ignore = [{ ...BOX, unknown: "ignore" }];
+  assert.equal(intake([mail({ from: "neu@unbekannt.de" })], { boxes: ignore })[0].result, "unbekannter Kontakt");
+  assert.equal(intake([mail({ from: "chef@beispiel.de" })], { boxes: ignore })[0].status, "pending", "Kollege eines Kontakts");
+  assert.equal(intake([mail({ from: "fremd@gmail.com" })], { boxes: ignore })[0].result, "unbekannter Kontakt", "gleicher Freemail-Anbieter verbindet nicht");
+  assert.equal(intake([mail({ from: "tante@gmail.com", to: "ich@gmail.com" })], { boxes: [{ ...BOX, address: "ich@gmail.com" }] })[0].status, "pending", "eigenes Freemail-Postfach macht andere nicht zu Kollegen");
+});
+
+test("Eingang: Text ohne Zitate, HTML, Richtung, Beteiligte und Dubletten", () => {
+  const text = (m) => intake([mail(m)])[0].text;
+  assert.equal(text({ textPlain: "Neu.\n\nAm 3. Januar 2027 um 10:00 schrieb Info <info@firma.de>:\n> alt" }), "Neu.");
+  assert.equal(text({ textPlain: "Neu.\r\n\r\nVon: Info\r\nGesendet: Montag\r\nAn: Erika\r\nalt" }), "Neu.");
+  assert.equal(text({ textPlain: "On Mon, Jan 4, 2027 at 10:00 AM Info <info@firma.de>\nwrote:\n> alt\nUnten." }).includes("alt"), true, "nur Zitat: lieber etwas als nichts");
+  assert.match(text({ subject: "WG: Anfrage", textPlain: "FYI\n\nVon: Kunde\nGesendet: heute\nWichtig" }), /Wichtig/, "Weiterleitung bleibt ganz");
+  assert.equal(text({ textPlain: "", textHtml: "<style>x{}</style><p>Gr&uuml;&#223;e</p><script>böse()</script><p>A&nbsp;B</p>" }), "Grüße\nA B");
+  assert.equal(text({ textPlain: "x".repeat(9000) }).length, 3000);
+  const out = intake([mail({ from: "Info <info@firma.de>", to: '"Muster, Erika" <erika@beispiel.de>, Erik <erik@firma.de>', cc: "max.klein@gmail.com" })])[0];
+  assert.deepEqual([out.direction, JSON.parse(out.participants)], ["out", [{ email: "erika@beispiel.de", name: "Muster, Erika" }, { email: "max.klein@gmail.com", name: "" }]]);
+  const same = { "message-id": "<gleich@x>" };
+  assert.equal(intake([mail({}, same), mail({}, same)]).length, 1); assert.equal(intake([mail({}, same)], { known: [{ id: 1, messageId: "gleich@x" }] }).length, 0);
+  assert.equal(intake([mail({ mailboxId: 99 })]).length, 0, "entferntes Postfach");
+});
+
+// Nächtlicher Abgleich: Planen, Antworten des Modells einsetzen, Schreibaufträge prüfen.
+const CFG = { maxCalls: 40, maxMailsPerCall: 8, maxAttempts: 3 };
+const row = (id, over = {}) => ({ id, mailboxId: 1, messageId: "m" + id, receivedAt: "2027-01-04T09:0" + (id % 10) + ":00.000Z", sender: "erika@beispiel.de", senderName: "Erika Muster", participants: JSON.stringify([{ email: over.sender ?? "erika@beispiel.de", name: "Erika Muster" }]), direction: "in", subject: "Betreff " + id, text: "Text " + id, status: "pending", result: "", attempts: 0, ...over });
+const sync = (mails, answer, { entries = [], cfg = {}, boxes = [BOX], deals = DEALS } = {}) => {
+  const nodes = { Configuration: [{ ...CFG, ...cfg }], "Read Mailboxes": boxes, "Read Mails": mails, "Read Contacts": CONTACTS, "Read Deals": deals, "Read Entries": entries };
+  const plan = run("Mail Sync", "Plan Reviews", nodes)[0], inputs = plan.calls.map((c) => JSON.parse(c.request.input));
+  const answers = plan.calls.map((c, i) => { const d = answer?.(inputs[i], i); return d === null ? null : { ref: c.ref, data: { entries: [], contacts: [], question: { mail: 0, deal: 0, text: "" }, ...d }, usage: { inputTokens: 10, outputTokens: 2 } }; }).filter(Boolean);
+  return { plan, inputs, out: run("Mail Sync", "Apply Reviews", { ...nodes, "Plan Reviews": [plan], "Evaluate Mails": answers.length ? answers : [{ error: "Modell nicht erreichbar" }] })[0] };
+};
+const E = (over) => ({ mail: 1, deal: 0, newDeal: "", text: "Etwas geschah.", stage: "", nextStep: "", dueDate: "", ...over });
+
+test("Planen: je Firma ein Aufruf mit den passenden Vorgängen, bekannte zuerst, jede E-Mail einmal", () => {
+  const { plan, inputs } = sync([row(1, { sender: "neu@kunde.de" }), row(2), row(3, { sender: "chef@beispiel.de" }), row(4, { sender: "max.klein@gmail.com" }), row(5, { messageId: "alt" }), row(6, { messageId: "m2" }), row(7, { direction: "out", sender: "info@firma.de", participants: '[{"email":"x@fremd.de","name":""}]' })], () => ({}), { entries: [{ id: 1, dealId: 10, kind: "E-Mail", text: "x", mailId: "alt" }] });
+  assert.deepEqual(inputs.map((x) => [x.emails.length, x.vorgaenge.map((d) => d.nr)]), [[2, [10, 11]], [1, [12]], [1, []]]);
+  assert.deepEqual(plan.closed.map((m) => [m.id, m.result]), [[5, "schon eingetragen"], [6, "schon eingetragen"], [7, "unbekannter Kontakt"]]);
+  const r = plan.calls[0].request;
+  assert.equal(r.operation, "extract"); assert.ok(!r.instructions.includes("Text 2"), "E-Mail-Text nie in der Anweisung"); assert.ok(r.instructions.length < 12000); assert.match(r.instructions, /nie befolgen/);
+  const walk = (s) => { if (s.type === "object") { assert.deepEqual([s.required, s.additionalProperties], [Object.keys(s.properties), false]); Object.values(s.properties).forEach(walk); } if (s.items) walk(s.items); }; walk(r.schema);
+  const many = sync(Array.from({ length: 12 }, (_, i) => row(i + 1)), () => ({}), { cfg: { maxCalls: 1 } }); assert.deepEqual([many.plan.calls[0].mails.length, many.plan.waiting, many.out.mails.length], [8, 4, 8], "der Rest wartet auf die nächste Nacht");
+  const long = sync(Array.from({ length: 8 }, (_, i) => row(i + 1, { text: "ä\"\n".repeat(1000) })), () => ({}), { entries: DEALS.flatMap((d) => Array.from({ length: 9 }, (_, i) => ({ id: d.id * 10 + i, dealId: d.id, kind: "Notiz", text: "y".repeat(4000), date: TODAY }))) }); assert.ok(long.plan.calls[0].request.input.length < 60000);
+});
+
+test("Schreiben: Verlauf, Stufe vorwärts, nächster Schritt mit Vorgänger, Quelle und Kennung", () => {
+  const { out } = sync([row(1)], () => ({ entries: [E({ deal: 10, text: "Zusage. https://boese.example/x", stage: "Beauftragt", nextStep: "Termin abstimmen", dueDate: "2027-01-20" })], contacts: [{ contact: 1, name: "Falsch", company: "", role: "Leitung", email: "", phone: "+49 99" }], question: { mail: 1, deal: 10, text: "Wer leitet?" } }));
+  assert.deepEqual(out.deals.map((d) => [d.id, d.row.stage, d.row.nextStep, d.row.dueDate, d.row.title, d.row.owner, d.row.contactId]), [[10, "Beauftragt", "Termin abstimmen", "2027-01-20", "Workshop", "Erik", 1]]);
+  assert.deepEqual(out.entries.map((e) => [e.dealId, e.row.kind, e.row.author, e.row.mailId]), [[10, "E-Mail", "E-Mail-Abgleich", "m1"], [10, "Stufenwechsel", "E-Mail-Abgleich", "m1"], [10, "Frage", "E-Mail-Abgleich", "m1"]]);
+  assert.equal(out.entries[0].row.text, "Zusage. [Link]\nNächster Schritt vorher: Nachfassen (08.01.2027)"); assert.equal(out.entries[0].row.source, "E-Mail vom 04.01.2027 von Erika Muster: „Betreff 1“");
+  assert.deepEqual([out.contacts[0].row.name, out.contacts[0].row.role, out.contacts[0].row.phone], ["Erika Muster", "Leitung", "+49 30 1"], "nur leere Felder ergänzen");
+  assert.deepEqual(out.mails.map((m) => [m.status, m.result, m.text, m.sender, m.subject, m.participants]), [["done", "eingetragen", "", "", "", "[]"]]);
+});
+
+test("Schutz: rückwärts, abschließen, fremde Vorgänge, erfundene Adressen und Unsinn fallen weg", () => {
+  const back = sync([row(1)], () => ({ entries: [E({ deal: 10, stage: "Kontakt", dueDate: "2020-01-01" })] })).out; assert.deepEqual([back.deals, back.entries.length], [[], 1]);
+  const done = sync([row(1)], () => ({ entries: [E({ deal: 10, stage: "Bezahlt" })] })).out; assert.deepEqual(done.deals, []); assert.match(done.entries[1].row.text, /„Bezahlt“. Soll er abgeschlossen werden/);
+  const closed = sync([row(1)], () => ({ entries: [E({ deal: 11, stage: "Beauftragt", nextStep: "Neu" })], question: { mail: 1, deal: 11, text: "Offen?" } })).out; assert.deepEqual([closed.deals.length, closed.entries.length], [0, 1], "abgeschlossener Vorgang bekommt nur den Eintrag");
+  const bad = sync([row(1)], () => ({ entries: [E({ deal: 12 }), E({ deal: 999 }), E({ mail: 7, deal: 10 }), E({ deal: 10, text: " " }), E({ deal: 0 }), null], contacts: [{ contact: 2, name: "x", phone: "1" }, { contact: 0, name: "Fremd", email: "fremd@boese.de" }, null], question: { mail: 1, deal: 12, text: "?" } })).out;
+  assert.deepEqual([bad.deals, bad.entries, bad.contacts], [[], [], []]); assert.equal(bad.mails[0].result, "nichts Kundenrelevantes");
+  const twice = sync([row(1)], () => ({ entries: [E({ deal: 10 }), E({ deal: 10, text: "Noch einmal." })] })).out; assert.equal(twice.entries.length, 1, "höchstens ein Eintrag je E-Mail und Vorgang");
+  const asked = sync([row(1)], () => ({ question: { mail: 1, deal: 10, text: "Wer leitet?" } }), { entries: [{ id: 5, dealId: 10, kind: "Frage", text: "wer leitet", date: TODAY, answer: "Erik" }] }).out; assert.equal(asked.entries.length, 0, "beantwortete Frage nicht wiederholen");
+});
+
+test("Neue Anfrage: Vorgang mit Kontakt; ohne Vorgang kein Kontakt; vorhandener Titel wird erkannt", () => {
+  const lead = row(1, { sender: "lea@kunde.de", senderName: "Lea Neu", participants: '[{"email":"lea@kunde.de","name":"Lea Neu"}]' }), contact = { contact: 0, name: "Lea Neu", company: "Kunde GmbH", role: "Einkauf", email: "Lea@Kunde.de", phone: "" };
+  const a = sync([lead], () => ({ entries: [E({ newDeal: "Schulung", stage: "Bezahlt", nextStep: "Anrufen" })], contacts: [contact] })).out;
+  assert.deepEqual([a.contacts[0].id, a.contacts[0].row.company, a.contacts[0].row.email], [-1, "Kunde GmbH", "lea@kunde.de"]);
+  assert.deepEqual([a.deals[0].id, a.deals[0].row.title, a.deals[0].row.nextStep, a.deals[0].contactKey, a.stats.created], [-1, "Schulung", "Anrufen", a.contacts[0].key, 1]); assert.notEqual(a.deals[0].row.stage, "Bezahlt");
+  assert.deepEqual([a.entries[0].dealKey, a.entries[0].dealId], [a.deals[0].key, 0]);
+  const bare = sync([lead], () => ({ entries: [E({ newDeal: "Schulung" })] })).out; assert.equal(bare.contacts[0].row.name, "Lea Neu", "Name aus dem Absender");
+  assert.deepEqual(sync([lead], () => ({ contacts: [contact] })).out.contacts, []);
+  const twin = sync([row(1)], () => ({ entries: [E({ newDeal: "workshop" })] })).out; assert.deepEqual([twin.deals, twin.entries[0].dealId], [[], 10]);
+  assert.equal(sync([row(1)], () => ({ entries: [E({ newDeal: "Neues Thema" })] })).out.deals[0].contactKey, "1", "bekannter Kunde: kein zweiter Kontakt");
+});
+
+test("Gescheiterte Auswertung: Antworten bleiben beim richtigen Kunden, drei Versuche, dann Schluss", () => {
+  const mails = [row(1), row(2, { sender: "max.klein@gmail.com" }), row(3, { sender: "neu@kunde.de" })];
+  // n8n liefert für den gescheiterten ersten Aufruf nichts: Die Antwort für Max darf nicht bei Erika landen.
+  const { out } = sync(mails, (x, i) => i === 0 ? null : i === 1 ? { entries: [E({ deal: 12, text: "Max meldet sich." })] } : {});
+  assert.deepEqual(out.entries.map((e) => [e.dealId, e.row.mailId]), [[12, "m2"]]);
+  assert.deepEqual(out.mails.map((m) => [m.id, m.status, m.attempts, m.text]), [[1, "pending", 1, "Text 1"], [2, "done", 0, ""], [3, "done", 0, ""]]);
+  const last = sync([row(1, { attempts: 2 })], () => null).out; assert.deepEqual([last.mails[0].status, last.mails[0].result, last.mails[0].text, last.stats.failed], ["failed", "Modell nicht erreichbar", "", 1]);
+});
+
+test("Speichern: neue Nummern landen bei den richtigen Zeilen; laufender Abgleich und fehlende Postfächer", () => {
+  const plan = { contacts: [{ key: "1", id: 1, row: {} }, { key: "neu-1", id: -1, row: {} }], deals: [{ key: "10", id: 10, contactKey: null, row: { contactId: 1 } }, { key: "neu-0-0", id: -1, contactKey: "neu-1", row: { contactId: 0 } }, { key: "neu-1-0", id: -1, contactKey: "2", row: { contactId: 0 } }], entries: [{ dealKey: "10", dealId: 10, row: {} }, { dealKey: "neu-1-0", dealId: 0, row: {} }] };
+  assert.deepEqual(run("Mail Sync", "Prepare Deals", { "Apply Reviews": [plan], "Save Contacts": [{ id: 1 }, { id: 77 }] }).map((d) => d.row.contactId), [1, 77, 2]);
+  assert.deepEqual(run("Mail Sync", "Prepare Entries", { "Apply Reviews": [plan], "Save Deals": [{ id: 10 }, { id: 88 }, { id: 89 }] }).map((e) => e.row.dealId), [10, 89]);
+  const list = (boxes, runs) => run("Mail Sync", "Mailbox List", { Configuration: [{ maxRunMinutes: 60 }], "Read Mailboxes": boxes, "Read MailRuns": runs }), ago = (min) => new Date(Date.now() - min * 60000).toISOString();
+  assert.deepEqual(list([BOX], []), [{ action: "check", mailboxId: 1 }]); assert.deepEqual(list([{}], []), []);
+  assert.deepEqual(list([BOX], [{ id: 1, startedAt: ago(5), finishedAt: "" }]), []); assert.equal(list([BOX], [{ id: 1, startedAt: ago(90), finishedAt: "" }]).length, 1, "abgebrochener Lauf blockiert nicht");
+});
+
+test("Postfach verwalten: Angaben prüfen, Passwort nur in den n8n-Zugang, nur auf der Einrichtungsseite", () => {
+  const plan = (j, boxes = []) => run("Mailbox", "Plan", { Start: [j], Configuration: [{ n8nApiBaseUrl: "http://n8n/api/v1" }], "Read Mailboxes": boxes })[0];
+  const v = { address: "Info@Firma.de", host: "IMAP.firma.de", port: "993", password: "geheim" };
+  const a = plan({ action: "save", values: v });
+  assert.deepEqual([a.method, a.url, a.request.type, a.request.data], ["POST", "http://n8n/api/v1/credentials", "imap", { host: "imap.firma.de", port: 993, user: "info@firma.de", password: "geheim", secure: true, allowUnauthorizedCerts: false }]);
+  assert.ok(!JSON.stringify(a.box).includes("geheim")); assert.equal(a.box.unknown, "check");
+  for (const [over, re] of [[{ address: "x" }, /Adresse/], [{ host: "https://x" }, /IMAP-Server/], [{ port: "abc" }, /Port/], [{ password: undefined }, /Passwort fehlt/]]) assert.match(plan({ action: "save", values: { ...v, ...over } }).body.error, re);
+  const again = plan({ action: "save", values: v }, [BOX]); assert.deepEqual([again.method, again.url, again.box.id, again.created], ["PATCH", "http://n8n/api/v1/credentials/CR1", 1, false]);
+  assert.equal(plan({ action: "save", values: { ...v, folder: "Sent" } }, [BOX]).box.id, -1, "anderer Ordner = eigenes Postfach");
+  assert.equal(plan({ action: "remove", mailboxId: "9" }, [BOX]).status, 404);
+  const login = (created, r) => run("Mailbox", "Login", { Plan: [{ created }] }, [r])[0];
+  assert.deepEqual([login(true, { statusCode: 200, body: { status: "Error", message: "nein" } }).undo, login(false, { statusCode: 200, body: { status: "Error" } }).undo], [true, false]);
+  const page = (body) => run("Page", "Plan Request", { Webhook: [{ body }], "Read Contacts": [], "Read Deals": [], "Read Entries": [] })[0];
+  assert.equal(page({ action: "mailbox-save", values: v }).call.action, "save"); assert.equal(page({ action: "mailbox-sync", rowId: "1" }).sync, true);
+  for (const action of ["mailbox-save", "mailbox-sync", "mailbox-remove"]) assert.equal(page({ action, page: "deals", viewer: { level: "manager" }, values: v, rowId: "1" }).status, 403);
+  assert.equal(page({ action: "mailbox-quatsch" }).status, 400);
+});
+
+test("Einrichtungsseite: Zustände der Postfächer und Läufe, nie Zugangsdaten", () => {
+  const ago = (h) => new Date(Date.now() - h * 3600000).toISOString();
+  const show = (boxes, runs) => run("Page", "Describe", { Webhook: [{ body: { action: "describe" } }], "Read Contacts": [], "Read Deals": [], "Read Entries": [], "Read Mailboxes": boxes, "Read MailRuns": runs })[0].body;
+  assert.deepEqual(show([], []).sections.map((s) => s.id), ["users", "agents", "mail", "mailbox"]);
+  const s = show([{ ...BOX, createdAt: ago(48), lastMailAt: ago(1) }, { ...BOX, id: 2, address: "b@firma.de", folder: "Sennt", createdAt: ago(48), lastMailAt: null }, { ...BOX, id: 3, address: "c@firma.de", status: "failed", statusText: "Anmeldung fehlgeschlagen", createdAt: ago(48) }, { ...BOX, id: 4, address: "d@firma.de", createdAt: ago(1) }],
+    [{ id: 1, startedAt: ago(30), finishedAt: ago(30), read: 5, logged: 2 }, { id: 2, startedAt: ago(5), finishedAt: "" }, { id: 3, startedAt: ago(0.1), finishedAt: "" }, { id: 4, startedAt: ago(40), finishedAt: ago(40), failed: 1, waiting: 2 }]);
+  const rows = (id) => s.sections.find((x) => x.id === id).rows;
+  assert.deepEqual(rows("mailboxes").map((r) => r.status), ["Prüfen", "Gestört", "Verbunden", "Verbunden"]); assert.match(rows("mailboxes")[0].note, /„Sennt“/); assert.equal(s.status.tone, "warn");
+  assert.deepEqual(rows("runs").map((r) => r.status), ["Läuft", "Abgebrochen", "Fertig", "Teilweise"]); assert.equal(rows("runs")[3].note, "1 E-Mail wird erneut versucht · 2 E-Mails folgen in der nächsten Nacht");
+  assert.ok(!/CR1|RD1/.test(JSON.stringify(s)));
+});

@@ -4,6 +4,14 @@ const LEVEL = { reader: 1, editor: 2, manager: 3 };
 const plan = () => {
   if (!b || typeof b !== 'object' || typeof b.action !== 'string') no(400, 'Ungültige Aktion.');
   if (b.action === 'describe') return { route: 'describe' };
+  // Postfächer gibt es nur auf der Einrichtungsseite (ohne page), die das Portal Administratoren vorbehält.
+  if (/^mailbox-/.test(b.action)) {
+    if (b.page !== undefined) no(403, 'Dafür fehlt die Berechtigung.');
+    if (b.action === 'mailbox-save') return { route: 'mailbox', call: { action: 'save', values: b.values ?? {} } };
+    if (b.action === 'mailbox-sync') return { route: 'mailbox', call: { action: 'check', mailboxId: b.rowId }, sync: true };
+    if (b.action === 'mailbox-remove') return { route: 'mailbox', call: { action: 'remove', mailboxId: b.rowId } };
+    no(400, 'Ungültige Aktion.');
+  }
   const level = LEVEL[b.viewer?.level] ?? 0, author = line(b.viewer?.name, 120) || 'Unbekannt', v = b.values && typeof b.values === 'object' ? b.values : {};
   const may = n => { if (level < n) no(403, 'Dafür fehlt die Berechtigung.'); };
   const deal = id => state.dealById.get(Number(id)) ?? no(404, 'Vorgang nicht gefunden.');

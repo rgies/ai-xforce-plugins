@@ -2,11 +2,12 @@
 
 Ein einfaches CRM im Hauptmenü des Portals: Wer ist der Kontakt, worum geht es, was ist der nächste Schritt, und was ist noch offen? Menschen und KI-Mitarbeiter arbeiten mit denselben Vorgängen. Fehlt eine Information, steht sie als **offene Frage** im CRM und lässt sich dort direkt beantworten.
 
-**Aufwand:** etwa 2 Minuten.
+**Aufwand:** etwa 2 Minuten, mit E-Mail-Abgleich 5.
 
 ## Voraussetzungen
-- AI-XForce mit Plugin-Vertrag 7, Rolle Administrator.
-- Ab Version 1.1 zuerst das Portal aktualisieren, dann das Plugin: Ein älteres Portal zeigt die Seiten schlichter und in der Liste keine Termine.
+- AI-XForce mit Plugin-Vertrag 8 (ab Version 1.2; Version 1.1 läuft mit Vertrag 7), Rolle Administrator.
+- Zuerst AI-XForce aktualisieren (Portal und n8n-Kern), dann das Plugin.
+- Für den E-Mail-Abgleich: ein Postfach mit IMAP-Zugang. Microsoft 365 und Exchange Online erlauben IMAP nicht mehr mit Passwort und gehen deshalb noch nicht.
 
 ## Installieren
 *Einstellungen → Plugins → Verfügbar → CRM → Installieren*, Zugriffe bestätigen. Danach steht **CRM** im Hauptmenü (Administratoren und Systembetreuer sofort, alle anderen nach Schritt 1).
@@ -26,6 +27,27 @@ In der Personalakte unter *Fähigkeiten* **Crm** freigeben. Lesen braucht keine 
 
 **Achtung:** Das Recht am Menüpunkt gilt für Menschen im Portal, nicht für Fragen an einen KI-Mitarbeiter. Wer mit einem KI-Mitarbeiter arbeiten darf, der *Crm* nutzt, kann über ihn Kundendaten erfragen. *Crm* deshalb nur KI-Mitarbeitern in Teams geben, deren Mitglieder die Kundendaten sehen dürfen.
 
+## Schritt 3 · E-Mail-Abgleich (freiwillig)
+Das CRM hält sich jede Nacht um 1:45 Uhr selbst aus deinen E-Mails aktuell: Es trägt Ereignisse in den Verlauf ein, rückt Stufe und nächsten Schritt nach, legt neue Anfragen mit Kontakt an und stellt eine Frage, wenn etwas Wichtiges fehlt.
+
+1. *Einstellungen → Plugins → CRM → Postfach verbinden*: Adresse, Passwort und IMAP-Server eintragen (Anleitung des Anbieters, Stichwort „IMAP“), dann **Prüfen und verbinden**. Bei Google (Gmail, Workspace) ein [App-Passwort](https://support.google.com/accounts/answer/185833) anlegen, Server `imap.gmail.com`.
+2. Weitere Postfächer genauso, bis zu 20. Sollen auch **gesendete** E-Mails zählen, dasselbe Postfach ein zweites Mal mit dem Ordner für Gesendetes verbinden, z. B. `Sent`, `Gesendete Objekte` oder `[Gmail]/Gesendet`.
+3. *E-Mails von Unbekannten:* „Prüfen“ legt neue Anfragen an. „Nicht auswerten“ beachtet nur Kontakte, die schon im CRM stehen; das passt für Postfächer mit viel Privatem.
+
+Gelesen wird ab dem Tag der Verbindung. **Jetzt abgleichen** in der Liste der Postfächer startet sofort einen Lauf; *Letzte Abgleiche* zeigt, was dabei herauskam.
+
+**Was der Abgleich darf und was nicht**
+- Er liest nur: Nichts wird als gelesen markiert, verschoben, gelöscht oder beantwortet.
+- Er ergänzt nur: Vorhandene Kontaktdaten bleiben, gelöscht wird nie. Ersetzt er einen nächsten Schritt, steht der alte im Eintrag.
+- Stufen rückt er nur vor. Ob ein Vorgang *Bezahlt* oder *Beendet* ist, entscheidest du: Dazu stellt er eine offene Frage.
+- Jeder Eintrag nennt seine E-Mail als Quelle, Autor ist „E-Mail-Abgleich“. Dieselbe E-Mail wird nie zweimal eingetragen, auch nicht aus zwei Postfächern.
+
+**Datenschutz und Kosten**
+- Interne E-Mails, Newsletter, automatische Antworten und Absender mit gescheiterter Echtheitsprüfung sortiert das Plugin ohne Sprachmodell aus. Davon bleiben nur Zeitpunkt und Grund.
+- Von den übrigen speichert es Absender, Betreff und den neuen Text ohne Zitate (höchstens 3.000 Zeichen, nie Anhänge) bis zum nächsten Abgleich. Dann geht der Text an das Systemmodell *Schnell* und wird hier gelöscht. Vermerke ohne Inhalt verschwinden nach 30 Tagen.
+- Ein Aufruf je Firma mit neuen E-Mails, höchstens 40 je Nacht; der Rest folgt in der nächsten.
+- E-Mails sind fremder Inhalt. Das Modell hat keine Werkzeuge, es macht nur Vorschläge, die das Plugin prüft. Eine gefälschte E-Mail kann trotzdem einen falschen Eintrag auslösen: Vor Zahlungen oder Zusagen die Quelle ansehen.
+
 ## So arbeitest du damit
 - **Vorgänge:** ein Thema mit einem Kontakt, einer Stufe, einem nächsten Schritt und einem Termin. Oben stehen die Kennzahlen, der Balken zeigt die Stufe. Überfällige Termine sind markiert, beendete Vorgänge stehen am Ende; suchen und nach Stufe filtern geht über der Liste.
 - **Akte** (Klick auf einen Vorgang): oben die Stufenleiste, darunter offene Fragen und Verlauf, rechts nächster Schritt und Kontakt. Beim Antworten lassen sich nächster Schritt und Termin gleich mit ändern. *Eintrag hinzufügen* hält Telefonate, E-Mails, Termine, Notizen und neue Fragen fest.
@@ -39,24 +61,29 @@ In der Personalakte unter *Fähigkeiten* **Crm** freigeben. Lesen braucht keine 
 - Vorhandene Kontakte werden an E-Mail oder Name erkannt, ein laufender Vorgang mit gleichem Titel wird nicht doppelt angelegt.
 - Dieselbe Frage wird zu einem Vorgang nur einmal gestellt; ist sie beantwortet, bekommt der KI-Mitarbeiter die Antwort zurück.
 - In Läufen von außen, etwa durch eine fremde E-Mail, ist das CRM gesperrt.
-- Kein Sprachmodell, keine zusätzlichen Kosten.
+- Das Werkzeug braucht kein Sprachmodell und kostet nichts extra.
 
 ## Wenn etwas nicht klappt
 | Anzeige | Ursache | Lösung |
 |---|---|---|
 | Menüpunkt *CRM* fehlt | Recht fehlt oder gerade erst vergeben | Schritt 1; danach die Seite neu laden (bis zu 1 Minute) |
 | „Dafür fehlt die Berechtigung.“ | Recht wurde inzwischen geändert | Seite neu laden |
+| Postfach: „Anmeldung fehlgeschlagen“ | Server, Benutzername oder Passwort falsch; oft ist ein App-Passwort nötig | Dasselbe Postfach mit gleichen Angaben und richtigem Passwort noch einmal verbinden |
+| Postfach „Gestört“: Verbindung unterbrochen | Mailserver nicht erreichbar oder Passwort geändert | Der nächste Abgleich versucht es erneut und holt Versäumtes nach; sofort mit *Jetzt abgleichen* |
+| Postfach „Prüfen“: noch keine E-Mail gelesen | meist ein falscher Ordnername | Postfach entfernen und mit dem genauen Namen neu verbinden |
+| Abgleich „Teilweise“ | Das Sprachmodell hat für einzelne Firmen nicht geantwortet | nichts zu tun, bis zu drei Versuche |
 | KI-Mitarbeiter: „Mehrere Kontakte passen“ | Name mehrfach vorhanden | Person mit Firma oder E-Mail nennen |
 | KI-Mitarbeiter: „in Läufen von außen nicht verfügbar“ | Lauf kam von einem fremden Absender | gewollt; intern beauftragen |
 
 ## Daten und Betrieb ohne Portal
 - Tabellen *plugin crm · Contacts*, *· Deals*, *· Entries*, auch direkt in n8n pflegbar: `Deals.contactId` und `Entries.dealId` verweisen auf die `id`, Datumsfelder sind Text `JJJJ-MM-TT`, eine offene Frage ist ein Eintrag mit `kind` = `Frage` und leerem `answer`.
-- Das Plugin läuft ohne Portal weiter; KI-Mitarbeiter nutzen es dann wie gewohnt.
+- E-Mail-Abgleich: *· Mailboxes* (Postfächer ohne Passwort), *· Mails* (vorgemerkte E-Mails), *· MailRuns* (Protokoll); `Entries.mailId` ist die Kennung der E-Mail. Je Postfach gibt es einen Workflow *plugin crm · Postfach …*, nicht von Hand ändern. Uhrzeit und Grenzen stehen im Workflow *plugin crm · Mail Sync*.
+- Das Plugin läuft ohne Portal weiter, auch der Abgleich; KI-Mitarbeiter nutzen es dann wie gewohnt.
 - Löschen eines Kontakts entfernt ihn samt Vorgängen und Verlauf endgültig. In Sicherungen der Datenbank bleibt er bis zu deren Ablauf.
-- Entfernen des Plugins ohne Haken *mit Daten* lässt die Tabellen stehen.
+- Entfernen des Plugins ohne Haken *mit Daten* lässt Tabellen und Postfächer stehen; gelesen wird dann nichts mehr. Nach einer Neuinstallation verbindet der nächste Abgleich die Postfächer wieder. Mit Haken verschwinden auch die gespeicherten Zugänge.
 
 ## Grenzen
 - Eine Stufenliste für alle; keine Beträge, keine Umsatzprognose, keine eigene Firmenverwaltung.
 - Verlaufseinträge lassen sich nicht nachträglich ändern; einen Fehler mit einem neuen Eintrag richtigstellen.
-- E-Mails und Termine werden nicht von selbst erkannt; ein KI-Mitarbeiter kann sie eintragen.
+- Der E-Mail-Abgleich liest keine Anhänge und keine Kalender; Termine kann ein KI-Mitarbeiter eintragen.
 - Gedacht für einige tausend Einträge: Jeder Aufruf liest die drei Tabellen ganz. Listen zeigen höchstens 500 Zeilen, ein Verlauf die neuesten 200.
