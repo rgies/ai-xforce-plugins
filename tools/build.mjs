@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
 const BASE = "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/";
-const PLUGIN_API = 6; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
+const PLUGIN_API = 7; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
 const meta = JSON.parse(readFileSync(join(root, "plugins.json"), "utf8"));
 const fail = (m) => { console.error("FEHLER: " + m); process.exit(1); };
 const ID = /^[a-z][a-z0-9-]{1,39}$/, VER = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/, TOOL = /^[A-Z][A-Za-z0-9]*(_[A-Z][A-Za-z0-9]*)*$/, KEY = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
@@ -22,6 +22,8 @@ const CHANNELS = ["email", "internalchat", "portalchat", "portalchatrestricted",
 // Plugin-Vertrag 5 (alle Verträge): Modelle nur über Kern-Workflows, keine Modell-Knoten und keine eigenen Zugänge zu Modellanbietern.
 const MODEL_NODE = /^@n8n\/n8n-nodes-langchain\.(lmChat|lmOpenAi|lmCohere|embeddings|openAi$|googleGemini|anthropic|mistralAi|ollama|perplexity|xAiGrok|deepSeek|groq|agent|chainLlm|chainSummarization|chainRetrievalQa|informationExtractor|textClassifier|sentimentAnalysis)/;
 const MODEL_CRED = /^(openAi|azureOpenAi|googlePalm|anthropic|mistralCloud|groq|ollama|xAi|deepSeek|openRouter|cohere|perplexity|huggingFace)Api$/;
+const LEVELS = ["reader", "editor", "manager"]; // Rechtestufen des Kerns (ab Plugin-Vertrag 7)
+const plain = (s, n) => typeof s === "string" && s.trim().length > 0 && s.length <= n && !/^\s*=/.test(s) && !/[\u0000-\u001f\u007f]/.test(s);
 const RESERVED = ["mcpContextHeader", "xforce", "mode", "approvalId", "tool", "target", "effect", "args", "display"];
 const EFFECTS = ["read", "internal", "external"];
 const HEADER = "={{ $json.headers?.['x-xforce-context'] ?? '' }}";
@@ -110,6 +112,17 @@ export function validate(p, id) {
       need(w && JSON.stringify(w).includes("{{WORKFLOW:Plugin Ingress}}"), `Auslöser ${t?.type}: Workflow fehlt oder startet nicht über Plugin Ingress`);
       need(w?.settings?.saveDataSuccessExecution === "none" && w?.settings?.saveDataErrorExecution === "none", `Auslöser ${t?.type}: Workflow speichert Läufe`);
     }
+  }
+  // Hauptmenü (ab Vertrag 7): ein Menüpunkt mit Unterseiten; Stufen gibt der Kern vor, wer sie hat, pflegt das Portal je Benutzer.
+  const m = p.menu;
+  if (m !== undefined) {
+    need(p.pluginApi >= 7, "Menüpunkt erst ab Plugin-Vertrag 7");
+    need(p.api !== undefined, "Menüpunkt braucht die Plugin-Seite (api)");
+    const pages = Array.isArray(m?.pages) ? m.pages : [];
+    need(plain(m?.label, 20) && pages.length >= 1 && pages.length <= 6 && new Set(pages.map((x) => x?.key)).size === pages.length
+      && pages.every((x) => x && /^[a-z][a-z0-9-]{0,39}$/.test(x.key) && plain(x.label, 30) && LEVELS.includes(x.level ?? "reader")), "Menüpunkt: Name (höchstens 20 Zeichen) oder Unterseiten (1 bis 6) ungültig");
+    // Strenger als der Kern: Wer Rechte vergibt, muss lesen können, was jede Stufe in diesem Plugin erlaubt.
+    need(m?.levels && Object.keys(m.levels).every((k) => LEVELS.includes(k)) && LEVELS.every((k) => plain(m.levels[k], 160)), "Menüpunkt: levels braucht je einen Satz für reader, editor und manager");
   }
   return err;
 }

@@ -24,11 +24,22 @@ test("Kernschnittstelle, Werkzeuge, Webhooks, Läufe und feste IDs", () => {
   assert.match(errs(p), /access\.public/); p.access.public = ["ai-xforce/plugin/google-calendar/public/cb"]; assert.equal(errs(p), "");
   p = copy(); p.workflows[1].workflow.settings.saveDataSuccessExecution = "all"; assert.match(errs(p), /speichert Läufe/);
   p = copy(); p.workflows[0].workflow.nodes.find((n) => n.credentials).credentials.googleOAuth2Api.id = "AbCdEfGh12345678"; assert.match(errs(p), /Zugang ohne Platzhalter/);
-  p = copy(); p.pluginApi = 7; assert.match(errs(p), /Plugin-API/);
+  p = copy(); p.pluginApi = 8; assert.match(errs(p), /Plugin-API/);
   p = copy(); p.tables[0].columns.push({ name: "updatedAt", type: "string" }); assert.match(errs(p), /reserviert n8n selbst/);
   p = copy(); p.requires.push("WORKFLOW:Plugin Ingress"); assert.match(errs(p), /kein öffentlicher Kernbaustein/, "Plugin Ingress erst ab Vertrag 6");
   p = copy(); p.requires.push("WORKFLOW:Plugin Files"); assert.match(errs(p), /kein öffentlicher Kernbaustein/, "Smart Files erst ab Vertrag 4");
   p = copy(); p.requires.push("WORKFLOW:Smart Files"); p.pluginApi = 4; assert.match(errs(p), /kein öffentlicher Kernbaustein/, "Smart Files nie direkt");
   p = copy(); p.workflows[0].workflow.nodes.push({ name: "Call", type: "n8n-nodes-base.executeWorkflow", parameters: { workflowId: { value: "{{PLUGIN_WORKFLOW:Page}}" } } });
   assert.match(errs(p), /dürfen einander nicht aufrufen/);
+});
+
+test("Hauptmenü (Vertrag 7): Unterseiten, Stufen und ihre Texte", () => {
+  const crm = JSON.parse(readFileSync(new URL("../plugins/crm/plugin.json", import.meta.url), "utf8")), check = (change) => { const p = structuredClone(crm); change(p); return validate(p, "crm").join(" | "); };
+  assert.equal(check(() => {}), "");
+  assert.match(check((p) => { p.pluginApi = 6; }), /erst ab Plugin-Vertrag 7/);
+  assert.match(check((p) => { delete p.api; }), /braucht die Plugin-Seite/);
+  assert.match(check((p) => { p.menu.label = "x".repeat(21); }), /Menüpunkt: Name/);
+  assert.match(check((p) => { p.menu.pages.push({ ...p.menu.pages[0] }); }), /Unterseiten/, "Schlüssel doppelt");
+  assert.match(check((p) => { p.menu.pages[0].level = "admin"; }), /Unterseiten/);
+  assert.match(check((p) => { delete p.menu.levels.editor; }), /levels/);
 });
