@@ -1,6 +1,6 @@
 // Eingang eines Postfachs: aussortieren, was nie Kundensache ist, und den Rest bis zum nächtlichen Abgleich vormerken. Ohne Sprachmodell.
 const rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);
-const boxes = rows('Read Mailboxes'), contacts = rows('Read Contacts'), known = new Set(rows('Read Mails').map(m => m.messageId)), isOwn = ownership(boxes);
+const boxes = rows('Read Mailboxes'), contacts = rows('Read Contacts'), known = new Set(rows('Read Mails').map(m => m.messageId)), isOwn = ownership(boxes, rows('Read Personnel'));
 const people = new Set(contacts.map(c => String(c.email ?? '').toLowerCase()).filter(Boolean));
 const entity = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', auml: 'ä', ouml: 'ö', uuml: 'ü', Auml: 'Ä', Ouml: 'Ö', Uuml: 'Ü', szlig: 'ß', euro: '€' };
 const code = n => { try { return String.fromCodePoint(n); } catch { return ' '; } };
@@ -16,14 +16,14 @@ const fresh = (text, subject) => {
   return head.length >= 3 ? head : text.slice(0, 1500);
 };
 const first = v => Array.isArray(v) ? String(v[0] ?? '') : String(v ?? '');
-const out = [], last = new Map();
+const out = [];
 for (const { json: m } of $('Start').all()) {
   const box = boxes.find(b => Number(b.id) === Number(m.mailboxId)); if (!box) continue;
   const head = m.metadata ?? {}, h = k => first(head[k]).trim(), subject = line(first(m.subject), 200);
   const from = addresses(first(m.from))[0], all = [from, ...addresses(first(m.to)), ...addresses(first(m.cc))].filter(Boolean), sent = new Date(first(m.date)), now = Date.now();
   const at = new Date(Number.isFinite(sent.getTime()) ? Math.min(sent.getTime(), now) : now).toISOString();
   const messageId = line(h('message-id').replace(/[<>]/g, ''), 300) || 'uid-' + box.id + '-' + (m.attributes?.uid ?? at);
-  if (known.has(messageId)) continue; known.add(messageId); last.set(Number(box.id), new Date(now).toISOString());
+  if (known.has(messageId)) continue; known.add(messageId);
   const outside = [...new Map(all.filter(a => !isOwn(a.email)).map(a => [a.email, a])).values()].slice(0, 20), emails = outside.map(a => a.email);
   const bulk = /^(bulk|list|junk)$/i.test(h('precedence')) || h('list-unsubscribe') || h('list-id') || /^(no-?reply|do-?not-?reply|noreply.*|newsletter|mailer-daemon|postmaster|bounces?|notifications?)([+._-]|@)/i.test(from?.email ?? '');
   const reason = !from ? 'ohne Absender'

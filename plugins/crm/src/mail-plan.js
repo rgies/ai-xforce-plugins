@@ -1,5 +1,5 @@
 // Nächtlicher Abgleich, Teil 1: vorgemerkte E-Mails je Firma bündeln und mit den passenden Vorgängen für die Auswertung vorbereiten.
-const cfg = $('Configuration').first().json, state = load(), boxes = rows('Read Mailboxes'), isOwn = ownership(boxes);
+const cfg = $('Configuration').first().json, state = load(), boxes = rows('Read Mailboxes');
 const written = new Set(rows('Read Entries').map(e => String(e.mailId ?? '')).filter(Boolean)), closed = [], groups = new Map(), taken = new Set();
 const people = m => { try { const p = JSON.parse(m.participants || '[]'); return Array.isArray(p) ? p : []; } catch { return []; } };
 const pending = rows('Read Mails').filter(m => m.status === 'pending').sort((a, b) => String(a.receivedAt).localeCompare(String(b.receivedAt)) || Number(a.id) - Number(b.id));
