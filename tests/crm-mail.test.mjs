@@ -165,6 +165,14 @@ test("Postfach verwalten: Angaben prüfen, Passwort nur in den n8n-Zugang, nur a
   assert.equal(page({ action: "mailbox-save", values: v }).call.action, "save"); assert.equal(page({ action: "mailbox-sync", rowId: "1" }).sync, true);
   for (const action of ["mailbox-save", "mailbox-sync", "mailbox-remove"]) assert.equal(page({ action, page: "deals", viewer: { level: "manager" }, values: v, rowId: "1" }).status, 403);
   assert.equal(page({ action: "mailbox-quatsch" }).status, 400);
+  // Bearbeiten: dasselbe Postfach über seine id; das gespeicherte Passwort geht nie an einen anderen Server oder Benutzer.
+  assert.deepEqual(page({ action: "mailbox-edit-1", values: { folder: "INBOX" } }).call, { action: "save", mailboxId: "1", values: { folder: "INBOX" } });
+  assert.equal(page({ action: "mailbox-edit-1", page: "deals", viewer: { level: "manager" }, values: {} }).status, 403);
+  const change = (over, id = "1") => plan({ action: "save", mailboxId: id, values: { host: BOX.host, port: String(BOX.port), login: BOX.login, folder: BOX.folder, unknown: "check", ...over } }, [BOX]);
+  const saved = change({ folder: "INBOX, Neu", unknown: "ignore", address: "fremd@x.de" });
+  assert.deepEqual([saved.edited, saved.box.id, saved.box.address, saved.box.folder, saved.box.unknown, saved.method, "password" in saved.request.data], [true, 1, BOX.address, "INBOX, Neu", "ignore", "PATCH", false]);
+  for (const over of [{ host: "imap.fremd.de" }, { login: "anders" }, { port: "143" }]) { assert.match(change(over).body.error, /auch das Passwort/); assert.equal(change({ ...over, password: "neu" }).box.id, 1); }
+  assert.equal(change({}, "9").status, 404);
 });
 
 test("Einrichtungsseite: Zustände der Postfächer und Läufe, nie Zugangsdaten", () => {
@@ -177,4 +185,8 @@ test("Einrichtungsseite: Zustände der Postfächer und Läufe, nie Zugangsdaten"
   assert.deepEqual(rows("mailboxes").map((r) => r.status), ["Prüfen", "Gestört", "Verbunden", "Verbunden"]); assert.equal(rows("mailboxes")[0].note, "Noch nichts gelesen aus „Sennt“. Stimmt der Name?"); assert.equal(s.status.tone, "warn");
   assert.deepEqual(rows("runs").map((r) => r.status), ["Läuft", "Abgebrochen", "Fertig", "Teilweise"]); assert.equal(rows("runs")[3].note, "1 E-Mail wird erneut versucht · 2 E-Mails folgen in der nächsten Nacht");
   assert.ok(!/CR1|RD1/.test(JSON.stringify(s)));
+  const form = s.sections.find((x) => x.id === "mailbox-2"); assert.deepEqual([form.title, form.submit.action, form.collapsed], ["b@firma.de bearbeiten", "mailbox-edit-2", true]);
+  assert.deepEqual(Object.fromEntries(form.fields.map((f) => [f.name, f.default])), { folder: "INBOX, Sennt", unknown: "check", host: BOX.host, port: String(BOX.port), login: BOX.login, password: undefined });
+  const many = show(Array.from({ length: 20 }, (_, i) => ({ ...BOX, id: i + 1, address: "p" + i + "@firma.de" })), [{ id: 1, startedAt: ago(30), finishedAt: ago(30) }]).sections;
+  assert.equal(many.length, 12, "Das Portal zeigt höchstens 12 Abschnitte"); assert.match(many.find((x) => x.id === "mailbox").text, /ohne eigenen Knopf/);
 });

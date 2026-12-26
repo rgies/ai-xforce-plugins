@@ -8,6 +8,8 @@ const plan = () => {
   if (/^mailbox-/.test(b.action)) {
     if (b.page !== undefined) no(403, 'Dafür fehlt die Berechtigung.');
     if (b.action === 'mailbox-save') return { route: 'mailbox', call: { action: 'save', values: b.values ?? {} } };
+    const edited = b.action.match(/^mailbox-edit-(\d{1,15})$/);
+    if (edited) return { route: 'mailbox', call: { action: 'save', mailboxId: edited[1], values: b.values ?? {} } };
     if (b.action === 'mailbox-sync') return { route: 'mailbox', call: { action: 'check', mailboxId: b.rowId }, sync: true };
     if (b.action === 'mailbox-remove') return { route: 'mailbox', call: { action: 'remove', mailboxId: b.rowId } };
     no(400, 'Ungültige Aktion.');

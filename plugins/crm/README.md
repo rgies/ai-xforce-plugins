@@ -31,7 +31,7 @@ In der Personalakte unter *Fähigkeiten* **Crm** freigeben. Lesen braucht keine 
 Das CRM hält sich jede Nacht um 1:45 Uhr selbst aus deinen E-Mails aktuell: Es trägt Ereignisse in den Verlauf ein, rückt Stufe und nächsten Schritt nach, legt neue Anfragen mit Kontakt an und stellt eine Frage, wenn etwas Wichtiges fehlt.
 
 1. *Einstellungen → Plugins → CRM → Postfach verbinden*: Adresse, Passwort und IMAP-Server eintragen (Anleitung des Anbieters, Stichwort „IMAP“), dann **Prüfen und verbinden**. Bei Google (Gmail, Workspace) ein [App-Passwort](https://support.google.com/accounts/answer/185833) anlegen, Server `imap.gmail.com`.
-2. Weitere Postfächer genauso, bis zu 20. Unter **Ordner** mehrere mit Komma trennen. Nimm den Ordner für Gesendetes dazu, dann kennt das CRM auch deine Antworten und Angebote, z. B. `INBOX, Gesendete Objekte` oder `INBOX, [Gmail]/Gesendet`. Der Name muss genau stimmen. Ordner oder Passwort später ändern: dasselbe Postfach noch einmal eintragen, ohne Passwort gilt das gespeicherte.
+2. Weitere Postfächer genauso, bis zu 20. Unter **Ordner** mehrere mit Komma trennen. Nimm den Ordner für Gesendetes dazu, dann kennt das CRM auch deine Antworten und Angebote, z. B. `INBOX, Gesendete Objekte` oder `INBOX, [Gmail]/Gesendet`. Der Name muss genau stimmen. Später ändern: Unter der Liste steht je Postfach ein Knopf „… bearbeiten“ (für die ersten sechs; weitere noch einmal eintragen). Das Formular ist ausgefüllt, ein leeres Passwort bleibt unverändert. Nur für einen anderen Server oder Benutzernamen ist es erneut nötig.
 3. *E-Mails von Unbekannten:* „Prüfen“ legt neue Anfragen an. „Nicht auswerten“ beachtet nur Kontakte, die schon im CRM stehen; das passt für Postfächer mit viel Privatem.
 
 Gelesen wird ab dem Tag der Verbindung. **Jetzt abgleichen** in der Liste der Postfächer startet sofort einen Lauf; *Letzte Abgleiche* zeigt, was dabei herauskam.
@@ -68,9 +68,9 @@ Gelesen wird ab dem Tag der Verbindung. **Jetzt abgleichen** in der Liste der Po
 |---|---|---|
 | Menüpunkt *CRM* fehlt | Recht fehlt oder gerade erst vergeben | Schritt 1; danach die Seite neu laden (bis zu 1 Minute) |
 | „Dafür fehlt die Berechtigung.“ | Recht wurde inzwischen geändert | Seite neu laden |
-| Postfach: „Anmeldung fehlgeschlagen“ | Server, Benutzername oder Passwort falsch; oft ist ein App-Passwort nötig | Dasselbe Postfach mit gleichen Angaben und richtigem Passwort noch einmal verbinden |
+| Postfach: „Anmeldung fehlgeschlagen“ | Server, Benutzername oder Passwort falsch; oft ist ein App-Passwort nötig | Postfach bearbeiten und das richtige Passwort eintragen |
 | Postfach „Gestört“: Verbindung unterbrochen | Mailserver nicht erreichbar oder Passwort geändert | Der nächste Abgleich versucht es erneut und holt Versäumtes nach; sofort mit *Jetzt abgleichen* |
-| Postfach „Prüfen“: noch nichts gelesen aus einem Ordner | nach drei Tagen ohne E-Mail, meist ein falscher Ordnername | Dasselbe Postfach mit dem genauen Namen noch einmal eintragen; die übrigen Ordner laufen weiter |
+| Postfach „Prüfen“: noch nichts gelesen aus einem Ordner | nach drei Tagen ohne E-Mail, meist ein falscher Ordnername | Postfach bearbeiten und den genauen Namen eintragen; die übrigen Ordner laufen weiter |
 | Abgleich „Teilweise“ | Das Sprachmodell hat für einzelne Firmen nicht geantwortet | nichts zu tun, bis zu drei Versuche |
 | KI-Mitarbeiter: „Mehrere Kontakte passen“ | Name mehrfach vorhanden | Person mit Firma oder E-Mail nennen |
 | KI-Mitarbeiter: „in Läufen von außen nicht verfügbar“ | Lauf kam von einem fremden Absender | gewollt; intern beauftragen |

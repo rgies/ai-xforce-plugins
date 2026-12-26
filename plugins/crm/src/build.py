@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.2.1'
+VERSION = '1.2.2'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
 CORE = src('core.js')
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
@@ -188,7 +188,7 @@ if (!$('Access').first().json.write) return say(502, { error: 'Zugang konnte in 
 const l = $('Login').first().json, s = done('Save Reader') ? $('Save Reader').first().json : null;
 if (l.undo) return say(400, { error: l.statusText + '. Adresse, Server und Passwort prüfen (oft ist ein App-Passwort nötig).' });
 if (!l.ok || s?.status === 'failed') return say(502, { error: (s?.statusText || l.statusText) + '.' });
-return say(200, { message: p.route === 'save' ? 'Postfach verbunden. Neue E-Mails werden ab jetzt gelesen, der Abgleich läuft nachts.' : 'Postfach geprüft.' });""", [5500, 0])]
+return say(200, { message: p.edited ? 'Gespeichert. Gilt für neue E-Mails ab jetzt.' : p.route === 'save' ? 'Postfach verbunden. Neue E-Mails werden ab jetzt gelesen, der Abgleich läuft nachts.' : 'Postfach geprüft.' });""", [5500, 0])]
 chain(mc, 'Start', 'Configuration', 'Read Mailboxes', 'Plan', 'Route'); link(mc, 'Route', 'Save Access', 'Access', 'Stop Reader', 'Result')
 chain(mc, 'Save Access', 'Access', 'Access Saved?'); link(mc, 'Access Saved?', 'Test Access', 'Result'); chain(mc, 'Test Access', 'Login', 'Keep?'); link(mc, 'Keep?', 'Mailbox Row', 'Undo Access'); link(mc, 'Undo Access', 'Result')
 chain(mc, 'Mailbox Row', 'Save Mailbox', 'Reader Needed?', 'Login OK?'); link(mc, 'Login OK?', 'Get Reader', 'Result'); chain(mc, 'Get Reader', 'Plan Reader', 'Write Reader?'); link(mc, 'Write Reader?', 'Write Reader', 'Result')
