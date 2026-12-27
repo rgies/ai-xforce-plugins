@@ -1,0 +1,43 @@
+// Einrichtungsseite: KI-Mitarbeiter, Postfächer, Einstellungen und Verbrauch.
+const DOC = 'https://github.com/rgies/ai-xforce-plugins/blob/main/plugins/mail-brain/README.md';
+const boxes = rows('Read Mailboxes').sort((a, c) => String(a.address).localeCompare(String(c.address))), state = rows('Read State'), set = settingsOf(state);
+const counted = $('Count Mails').isExecuted ? $('Count Mails').first().json : null, total = typeof counted?.total === 'number' ? counted.total : null;
+const cut = (v, n) => { const s = String(v ?? ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }, num = n => Number(n).toLocaleString('de-DE'), plural = (n, one, many) => num(n) + ' ' + (n === 1 ? one : many);
+const when = v => v ? new Date(v).toLocaleString('de-DE', { timeZone: $now.zoneName, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
+const usd = v => v > 0 && v < 0.01 ? 'unter 0,01 $' : v.toLocaleString('de-DE', { minimumFractionDigits: v ? 2 : 0, maximumFractionDigits: 2 }) + ' $';
+const PAST = { 0: 'Nur neue', 3: '3 Monate', 12: '12 Monate', 24: '24 Monate', 36: '36 Monate' };
+const look = x => { const s = parse(x.folderState, {}), open = foldersOf(x).filter(f => !s[f]?.done && !s[f]?.error), read = foldersOf(x).reduce((n, f) => n + Number(s[f]?.count ?? 0), 0);
+  if (x.status === 'removing') return { status: 'Wird entfernt', tone: 'warn', note: 'Entfernen nicht abgeschlossen, bitte noch einmal wählen.' };
+  if (x.status !== 'ok') return { status: 'Gestört', tone: 'error', note: x.statusText };
+  return open.length ? { status: 'Liest ein', tone: 'warn', note: read ? num(read) + ' E-Mails bisher gelesen' : 'Ältere E-Mails werden gelesen' } : { status: 'Aktuell', tone: 'ok', note: x.folder === 'INBOX' ? '' : 'Ordner: ' + x.folder }; };
+const broken = boxes.some(x => ['failed', 'removing'].includes(x.status));
+const folderField = x => { const known = parse(x.folders, []), own = foldersOf(x); if (!Array.isArray(known) || !known.length) return { name: 'folder', label: 'Ordner', type: 'text', half: true, default: own.join(', '), help: 'Mehrere mit Komma trennen, Namen genau wie im Mailprogramm.' };
+  const first = f => f === 'INBOX' ? 0 : own.includes(f) ? 1 : 2, all = [...known, ...own.filter(f => !known.includes(f))].sort((a, c) => first(a) - first(c) || a.localeCompare(c, 'de'));
+  return { name: 'folder', label: 'Ordner', type: 'checks', max: 10, default: own, options: all.map(f => ({ value: f, label: f === 'INBOX' ? 'Posteingang' : known.includes(f) ? cut(f, 110) : cut(f, 100) + ' (nicht gefunden)' })), help: 'Posteingang und Gesendetes reichen meist. Höchstens 10. Die Liste erneuert sich beim Speichern.' }; };
+const fields = x => [
+  { name: 'password', label: 'Passwort', type: 'secret', half: true, ...(x ? {} : { required: true }), help: x ? 'Leer = unverändert. Nur nötig, wenn sich Passwort, Server oder Benutzername ändert.' : 'Bei Google ein App-Passwort. Es wird nur in n8n gespeichert und nie wieder angezeigt.' },
+  { name: 'host', label: 'IMAP-Server', type: 'text', half: true, required: true, default: x?.host || undefined, placeholder: 'imap.example.org' }, { name: 'port', label: 'Port', type: 'text', half: true, default: String(x?.port || 993) },
+  { name: 'login', label: 'Benutzername', type: 'text', half: true, default: x?.login || undefined, help: 'Leer = E-Mail-Adresse' },
+  { name: 'history', label: 'Ältere E-Mails', type: 'select', half: true, required: true, default: String(HISTORY.includes(Number(x?.history)) && x ? x.history : 12), options: HISTORY.map(m => ({ value: String(m), label: PAST[m] })), help: 'So weit reicht das Gedächtnis vor dem Verbinden zurück.' },
+  { name: 'bulk', label: 'Newsletter und Verteiler', type: 'select', half: true, required: true, default: x?.bulk === 'keep' ? 'keep' : 'skip', options: [{ value: 'skip', label: 'Auslassen' }, { value: 'keep', label: 'Mit aufnehmen' }] }];
+// Verbrauch: Kosten nur mit bekanntem Preis, nie geraten.
+const days = state.filter(r => r.kind === 'day'), month = days.filter(d => String(d.day).startsWith(today.slice(0, 7))), sum = (l, k) => l.reduce((s, d) => s + Number(d[k] ?? 0), 0), asked = sum(days.filter(d => d.day === today), 'questions'), unpriced = sum(month, 'unpriced');
+const usage = 'Diesen Monat: ' + plural(sum(month, 'questions'), 'Frage', 'Fragen') + ', ' + plural(sum(month, 'stored'), 'neue E-Mail', 'neue E-Mails') + ', Kosten ' + (unpriced && !sum(month, 'cost') ? 'unbekannt (kein Preis hinterlegt)' : usd(sum(month, 'cost')) + (unpriced ? ' (' + plural(unpriced, 'Aufruf', 'Aufrufe') + ' ohne bekannten Preis)' : '')) + '. Heute: ' + num(asked) + ' von höchstens ' + plural(set.dailyQuestions, 'Frage', 'Fragen') + '.';
+const LIMITS = [...new Set([50, 100, 250, 500, 1000, set.dailyQuestions])].sort((a, c) => a - c);
+// Eine Seite fasst 12 Abschnitte, davon bleiben 6 für Formulare zum Bearbeiten.
+const editable = boxes.filter(x => x.status !== 'removing').slice(0, 6);
+return [{ json: { status: 200, body: { version: 1, title: 'Mail Brain', subtitle: 'Das intelligente E-Mail-Gedächtnis', links: [{ label: 'Anleitung', url: DOC }],
+  status: !boxes.length ? { label: 'Postfach verbinden', tone: 'warn' } : broken ? { label: 'Postfach prüfen', tone: 'warn' } : { label: 'Bereit', tone: 'ok' }, sections: [
+    { type: 'text', id: 'mail', title: 'Sammelpostfächer verbinden', icon: 'mail', eyebrow: 'Schritt 1', body: 'Verbinde gemeinsame Postfächer wie Vertrieb oder Support. Mail Brain liest sie nur und beantwortet Fragen dazu, auch über alle Postfächer hinweg.' + (total === null ? '' : '\n\nZurzeit im Gedächtnis: ' + plural(total, 'E-Mail', 'E-Mails') + '.'),
+      hint: 'Keine persönlichen Postfächer: Jeder, der mit einem berechtigten KI-Mitarbeiter arbeitet, kann nach allen Inhalten fragen.' },
+    { type: 'text', id: 'agents', title: 'KI-Mitarbeiter einbinden', icon: 'bot', eyebrow: 'Schritt 2', portal: { label: 'Zu den Teams', to: 'teams' }, body: 'Gib in der Personalakte die Fähigkeit „Mail_Brain_Ask“ frei. Dann kannst du im Chat fragen, zum Beispiel: „Was haben wir der Beispiel GmbH im Herbst angeboten?“' },
+    { type: 'form', id: 'mailbox', title: 'Postfach verbinden', collapsed: boxes.length > 0, submit: { label: 'Prüfen und verbinden', action: 'mailbox-save' },
+      text: 'Die Daten stehen in der Anleitung deines E-Mail-Anbieters unter „IMAP“. Gelesen werden der Posteingang und, wenn erkannt, der Ordner für Gesendetes.' + (boxes.length > editable.length ? ' Ein Postfach ohne eigenen Knopf „Bearbeiten“ änderst du, indem du es hier noch einmal einträgst.' : ''),
+      fields: [{ name: 'address', label: 'E-Mail-Adresse', type: 'email', half: true, required: true, placeholder: 'vertrieb@example.org' }, ...fields().map(f => f.name === 'password' && boxes.length > editable.length ? { ...f, required: false } : f)] },
+    ...(boxes.length ? [{ type: 'rows', id: 'mailboxes', title: 'Verbundene Postfächer', text: 'Neue E-Mails kommen alle 10 Minuten dazu.', columns: [{ key: 'address', label: 'Postfach' }, { key: 'history', label: 'Ältere E-Mails' }, { key: 'last', label: 'Neueste E-Mail' }],
+      rows: boxes.map(x => { const l = look(x); return { id: String(x.id), ...(editable.includes(x) ? { form: { section: 'mailbox-' + x.id, label: 'Bearbeiten' } } : {}), status: l.status, tone: l.tone, note: cut(l.note, 200) || undefined, cells: { address: x.address, history: PAST[Number(x.history)] ?? '–', last: when(x.lastMailAt) } }; }),
+      actions: [{ label: 'Jetzt lesen', action: 'mailbox-check' }, { label: 'Entfernen', action: 'mailbox-remove', danger: true }] }] : []),
+    ...editable.map(x => ({ type: 'form', id: 'mailbox-' + x.id, title: cut(x.address, 100) + ' bearbeiten', collapsed: true, submit: { label: 'Speichern', action: 'mailbox-edit-' + x.id }, fields: [folderField(x), ...fields(x)] })),
+    ...(boxes.length ? [{ type: 'form', id: 'settings', title: 'Aufbewahrung und Tageslimit', collapsed: true, submit: { label: 'Speichern', action: 'settings' }, text: usage, fields: [
+      { name: 'keepMonths', label: 'E-Mails behalten', type: 'select', half: true, required: true, default: String(set.keepMonths), options: KEEP.map(m => ({ value: String(m), label: plural(m / 12, 'Jahr', 'Jahre') })), help: 'Ältere löscht Mail Brain nachts aus dem Gedächtnis, im Postfach bleiben sie.' },
+      { name: 'dailyQuestions', label: 'Höchstens Fragen am Tag', type: 'select', half: true, required: true, default: String(set.dailyQuestions), options: LIMITS.map(l => ({ value: String(l), label: plural(l, 'Frage', 'Fragen') })), help: 'Kostenbremse für alle KI-Mitarbeiter zusammen.' }] }] : [])] } } }];

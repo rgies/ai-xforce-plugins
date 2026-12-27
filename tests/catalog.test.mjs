@@ -24,8 +24,9 @@ test("Kernschnittstelle, Werkzeuge, Webhooks, Läufe und feste IDs", () => {
   assert.match(errs(p), /access\.public/); p.access.public = ["ai-xforce/plugin/google-calendar/public/cb"]; assert.equal(errs(p), "");
   p = copy(); p.workflows[1].workflow.settings.saveDataSuccessExecution = "all"; assert.match(errs(p), /speichert Läufe/);
   p = copy(); p.workflows[0].workflow.nodes.find((n) => n.credentials).credentials.googleOAuth2Api.id = "AbCdEfGh12345678"; assert.match(errs(p), /Zugang ohne Platzhalter/);
-  p = copy(); p.pluginApi = 9; assert.match(errs(p), /Plugin-API/);
+  p = copy(); p.pluginApi = 10; assert.match(errs(p), /Plugin-API/);
   p = copy(); p.requires.push("WORKFLOW:Model Text"); assert.match(errs(p), /kein öffentlicher Kernbaustein/, "Model Text erst ab Vertrag 8");
+  p = copy(); p.requires.push("WORKFLOW:Search Index"); p.pluginApi = 8; assert.match(errs(p), /kein öffentlicher Kernbaustein/, "Search Index erst ab Vertrag 9"); p.pluginApi = 9; assert.equal(errs(p), "");
   p = copy(); p.managed = { table: "Nichts", workflow: "x" }; p.pluginApi = 8; assert.match(errs(p), /managed/);
   p = copy(); p.tables[0].columns.push({ name: "updatedAt", type: "string" }); assert.match(errs(p), /reserviert n8n selbst/);
   p = copy(); p.requires.push("WORKFLOW:Plugin Ingress"); assert.match(errs(p), /kein öffentlicher Kernbaustein/, "Plugin Ingress erst ab Vertrag 6");

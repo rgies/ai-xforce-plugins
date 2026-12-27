@@ -432,6 +432,48 @@
    ]
   },
   {
+   "id": "mail-brain",
+   "name": "Mail Brain",
+   "version": "1.0.0",
+   "description": "Das intelligente E-Mail-Gedächtnis: KI-Mitarbeiter beantworten Fragen aus gemeinsamen Postfächern wie Vertrieb oder Support, über alle Postfächer hinweg und mit Quellen. Sucht nach Bedeutung und Wortlaut, liest neue und auf Wunsch ältere E-Mails ein, nur lesend.",
+   "author": "AI-XForce",
+   "license": "Apache-2.0",
+   "tier": "official",
+   "pluginApi": 9,
+   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/mail-brain-1.0.0.xforce-plugin.json",
+   "sha256": "383d7db23a395a8e5f16e7271a77e6ebf6f4e40825b9c5cfdeb12d036f5d47e0",
+   "access": {
+    "internet": [
+     "IMAP-Server der verbundenen Postfächer (nur lesend)"
+    ],
+    "coreData": [
+     "Geprüfter Laufkontext vom Autonomy Gate (intern/extern)",
+     "Suchindex des Kerns (nur eigener Bestand)",
+     "n8n-API: Zugang je Postfach anlegen und löschen"
+    ],
+    "notes": [
+     "Speichert Text, Absender, Empfänger und Betreff der E-Mails im Suchindex dieser Installation.",
+     "Text der E-Mails geht zum Einlesen an das Embedding-Modell und je Frage in Auszügen an das Systemmodell Schnell (Kosten, Tageslimit einstellbar).",
+     "Wer mit einem berechtigten KI-Mitarbeiter arbeitet, kann nach allen verbundenen Postfächern fragen.",
+     "Braucht das freie n8n-Zusatzpaket n8n-nodes-imap.",
+     "Läufe werden nicht gespeichert."
+    ]
+   },
+   "requires": [
+    "WORKFLOW:Autonomy Gate",
+    "WORKFLOW:Search Index",
+    "WORKFLOW:Model Text",
+    "CREDENTIAL:Portal Header Auth",
+    "CREDENTIAL:n8n API",
+    "CONFIG:n8n API Base URL"
+   ],
+   "tools": [
+    "Mail_Brain_Ask"
+   ],
+   "icon": "data:image/png;base64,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",
+   "previous": []
+  },
+  {
    "id": "whatsapp",
    "name": "WhatsApp",
    "version": "1.1.0",

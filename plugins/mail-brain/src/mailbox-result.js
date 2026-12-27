@@ -1,0 +1,10 @@
+const p = $('Plan').first().json, done = n => $(n).isExecuted, say = (status, body) => [{ json: { status, body: { version: 1, ...body } } }];
+if (p.route === 'respond') return say(p.status, p.body);
+if (p.route === 'remove') return $('Removed').first().json.write ? say(200, { message: 'Postfach entfernt, seine E-Mails sind aus dem Gedächtnis gelöscht.' }) : say(502, { error: 'Nicht vollständig entfernt. Bitte „Entfernen“ noch einmal wählen.' });
+if (!$('Access').first().json.write) return say(502, { error: 'Zugang konnte in n8n nicht gespeichert werden.' });
+const l = $('Login').first().json;
+if (l.missing) return say(409, { error: l.statusText + '. Danach hier noch einmal versuchen.' });
+if (l.undo) return say(400, { error: l.statusText + '. Adresse, Server und Passwort prüfen (oft ist ein App-Passwort nötig).' });
+if (!l.ok) return say(502, { error: l.statusText + '.' });
+if (p.route === 'check') return say(200, { message: 'Verbindung in Ordnung. Neue E-Mails werden jetzt gelesen.' });
+return say(200, { message: (p.edited ? 'Gespeichert' : 'Postfach verbunden') + '. Gelesen wird aus: ' + l.row.folder + '.' + (l.row.history ? ' Ältere E-Mails kommen im Hintergrund dazu.' : '') + (p.edited ? '' : ' Andere Ordner kreuzt du unter „Bearbeiten“ an.') });
