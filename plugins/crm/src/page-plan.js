@@ -11,8 +11,8 @@ const plan = () => {
     const edited = b.action.match(/^mailbox-edit-(\d{1,15})$/);
     if (edited) return { route: 'mailbox', call: { action: 'save', mailboxId: edited[1], values: b.values ?? {} } };
     if (b.action === 'mailbox-settings') {
-      const v = b.values ?? {}, dailyCalls = Number(v.dailyCalls); if (!['now', 'hour', 'night'].includes(v.mode) || !Number.isInteger(dailyCalls) || dailyCalls < 1 || dailyCalls > 5000) no(400, 'Einstellung ungültig.');
-      return { route: 'settings', settings: { id: Number(rows('Read Settings')[0]?.id ?? -1), row: { kind: 'settings', mode: v.mode, dailyCalls } } };
+      const v = b.values ?? {}, old = rows('Read Settings')[0], dailyCalls = Number(v.dailyCalls), mode = v.mode ?? old?.mode ?? 'night'; if (!['now', 'hour', 'night'].includes(mode) || !['on', 'off'].includes(v.brief) || !Number.isInteger(dailyCalls) || dailyCalls < 1 || dailyCalls > 5000) no(400, 'Einstellung ungültig.');
+      return { route: 'settings', settings: { id: Number(old?.id ?? -1), row: { kind: 'settings', mode, dailyCalls, brief: v.brief } } };
     }
     if (b.action === 'mailbox-sync') return { route: 'mailbox', call: { action: 'check', mailboxId: b.rowId }, sync: true };
     if (b.action === 'mailbox-remove') return { route: 'mailbox', call: { action: 'remove', mailboxId: b.rowId } };

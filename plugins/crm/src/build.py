@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.5.0'
+VERSION = '1.6.0'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
 CORE = src('core.js')
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
@@ -10,6 +10,8 @@ PORTAL = {'httpHeaderAuth': {'id': '{{CREDENTIAL:Portal Header Auth}}', 'name': 
 
 # Tabellen: Datumsfelder sind Text JJJJ-MM-TT (ein Tag ohne Uhrzeit und Zeitzone).
 CONTACTS = [('name', 'string'), ('company', 'string'), ('role', 'string'), ('email', 'string'), ('phone', 'string'), ('note', 'string')]
+# Lage je Unternehmen, in der Zeile mit der kleinsten Nummer; schreibt nur der nächtliche Lauf.
+BRIEF = [('brief', 'string'), ('briefKey', 'string'), ('briefAt', 'string')]
 DEALS = [('title', 'string'), ('contactId', 'number'), ('stage', 'string'), ('nextStep', 'string'), ('dueDate', 'string'), ('owner', 'string')]
 ENTRIES = [('dealId', 'number'), ('kind', 'string'), ('text', 'string'), ('date', 'string'), ('author', 'string'), ('source', 'string'), ('answer', 'string'), ('answeredBy', 'string'), ('answeredAt', 'string')]
 # E-Mail-Abgleich: Beleg je Eintrag (mailId), Postfächer, vorgemerkte E-Mails und Protokoll der Läufe.
@@ -21,7 +23,7 @@ MAIL_DONE = [m for m in MAILS if m[0] in ('sender', 'senderName', 'participants'
 RUNS = [('startedAt', 'string'), ('finishedAt', 'string'), ('read', 'number'), ('ignored', 'number'), ('logged', 'number'), ('created', 'number'), ('failed', 'number'), ('waiting', 'number'), ('calls', 'number'), ('tokens', 'number'), ('kind', 'string'), ('tidied', 'number'), ('cost', 'number'), ('unpriced', 'number')]
 # In derselben Tabelle, unterschieden durch kind: Takt und Tageslimit (settings, eine Zeile) und der Verbrauch je Tag (day). Keine eigenen Tabellen:
 # Nach „Vorige Version“ kennt der Kern neu dazugekommene nicht mehr, und das nächste Update scheitert am vergebenen Namen.
-MAIL_SETTINGS = [('kind', 'string'), ('mode', 'string'), ('dailyCalls', 'number')]
+MAIL_SETTINGS = [('kind', 'string'), ('mode', 'string'), ('dailyCalls', 'number'), ('brief', 'string')]
 USAGE = [('kind', 'string'), ('day', 'string'), ('calls', 'number'), ('tokens', 'number'), ('cost', 'number'), ('unpriced', 'number')]
 
 def code(name, js, p): return {'name': name, 'type': 'n8n-nodes-base.code', 'typeVersion': 2, 'position': p, 'parameters': {'mode': 'runOnceForAllItems', 'jsCode': js.strip()}}
@@ -302,18 +304,41 @@ s_n.append(note("""## 📇 CRM - E-Mail-Abgleich
 **Configuration:** `dailyCalls` (Tageslimit, solange keins eingestellt ist), `maxCalls` (Auswertungen je Lauf, danach folgt gleich der nächste), `maxMailsPerCall`, `maxAttempts` (Versuche je E-Mail), `keepDays` (Vermerke und Protokoll in Tagen), `maxRunMinutes` (danach gilt ein Lauf als abgebrochen).""", 560))
 sync_wf = {'name': '📇 CRM - E-Mail-Abgleich', 'description': 'Hält das CRM nachts, stündlich oder sofort aus den verbundenen Postfächern aktuell: Verlauf, Stufe, nächster Schritt und neue Anfragen (Plugin crm).', 'nodes': s_n, 'connections': s_c, 'settings': OWN}
 
+# Lage je Unternehmen: nachts nach dem E-Mail-Abgleich, unabhängig von Postfächern
+b_n, b_c = [], {}
+b_n += [{'name': 'Every Night', 'type': 'n8n-nodes-base.scheduleTrigger', 'typeVersion': 1.2, 'position': [0, -100], 'parameters': {'rule': {'interval': [{'field': 'cronExpression', 'expression': '5 2 * * *'}]}}}, passthrough('Start', [0, 100]),
+        config([220, 0], dailyCalls=40, maxCalls=40), settings([440, 0]), usage([660, 0]), read('Mailboxes', [880, 0]), read('Contacts', [1100, 0]), read('Deals', [1320, 0]), read('Entries', [1540, 0]),
+        code('Plan Briefs', CORE + src('brief-common.js') + src('brief-plan.js'), [1760, 0]), code('Requests', "const { calls } = $json;\nreturn calls.length ? calls.map(c => ({ json: { write: true, ...c.request } })) : [{ json: { write: false } }];", [1980, 0]), iff('Any Change?', '={{ $json.write === true }}', [2200, 0]),
+        call('Write Briefs', 'WORKFLOW:Model Text', [2420, -100], onError='continueRegularOutput'), code('Apply Briefs', MAIL + src('brief-apply.js'), [2640, -100]),
+        # Eigene Zeile für den Verbrauch: So überschreibt ein gleichzeitiger E-Mail-Abgleich ihn nicht.
+        code('Usage Row', "return [{ json: { id: -1, row: $('Apply Briefs').first().json.usage } }];", [2860, -100]), upsert('Save Usage', 'MailRuns', USAGE, [3080, -100]),
+        code('Brief Rows', "const l = $('Apply Briefs').first().json.saves;\nreturn l.length ? l.map(x => ({ json: { write: true, ...x } })) : [{ json: { write: false } }];", [3300, -100]), iff('Write Rows?', '={{ $json.write === true }}', [3520, -100]), upsert('Save Briefs', 'Contacts', BRIEF, [3740, -200])]
+for t in ('Every Night', 'Start'): link(b_c, t, 'Configuration')
+chain(b_c, 'Configuration', 'Read Settings', 'Read Usage', 'Read Mailboxes', 'Read Contacts', 'Read Deals', 'Read Entries', 'Plan Briefs', 'Requests', 'Any Change?', 'Write Briefs', 'Apply Briefs', 'Usage Row', 'Save Usage', 'Brief Rows', 'Write Rows?', 'Save Briefs')
+b_n.append(note("""## 📇 CRM - Lage
+**Funktion:** schreibt je Unternehmen in höchstens drei Sätzen auf, worum es geht, was offen ist und was als Nächstes ansteht. Nachts um 2:05 Uhr, nach dem E-Mail-Abgleich, und einmal sofort beim Speichern der Einstellungen. Zu sehen oben in der Akte.
+
+**Kosten:** Gefragt wird nur, wo sich seit der letzten Lage etwas geändert hat (`briefKey`), laufende Kunden zuerst, höchstens das halbe Tageslimit je Lauf. Ein Aufruf von *Model Text* (Systemmodell *Schnell*) je Unternehmen. Kunden mit nur einem alten Eintrag bekommen keine Lage.
+
+**Schutz:** Das Modell sieht keine E-Mail-Adressen und Telefonnummern, hat keine Werkzeuge und ändert keine Kundendaten: Gespeichert werden nur `brief`, `briefKey` und `briefAt` in *plugin crm · Contacts*. Enthält ein Text eine Zahl, die nicht im CRM steht, wird er verworfen. Schlägt ein Aufruf fehl, folgt der nächste Versuch in der Nacht darauf.
+
+**Configuration:** `dailyCalls` (Tageslimit, solange keins eingestellt ist), `maxCalls` (Aufrufe je Lauf).""", 400))
+brief_wf = {'name': '📇 CRM - Lage', 'description': 'Fasst nachts je Unternehmen zusammen, worum es geht, was offen ist und was als Nächstes ansteht (Plugin crm).', 'nodes': b_n, 'connections': b_c, 'settings': OWN}
+
 # ---------------- Seiten ----------------
 pn, pc = [], {}
 pn += [{'name': 'Webhook', 'type': 'n8n-nodes-base.webhook', 'typeVersion': 2.1, 'position': [0, 0], 'credentials': PORTAL,
         'parameters': {'httpMethod': 'POST', 'path': 'ai-xforce/plugin/crm', 'authentication': 'headerAuth', 'responseMode': 'responseNode', 'options': {}}},
        read('Contacts', [220, 0]), read('Deals', [440, 0]), read('Entries', [660, 0]), read('Mailboxes', [660, 200]), read('MailRuns', [660, 400]), settings([660, 600]), usage([660, 800]), code('Plan Request', CORE + src('page-plan.js'), [880, 0]), switch('Route', ['save', 'delete', 'describe', 'mailbox', 'settings', 'respond'], [1100, 0]),
        code('Settings Row', "return [{ json: $('Plan Request').first().json.settings }];", [1320, 960]), upsert('Save Settings', 'MailRuns', MAIL_SETTINGS, [1540, 960]),
+       # Was sich geändert hat, gleich zusammenfassen; ist die Lage ausgeschaltet oder aktuell, endet der Lauf ohne Modellaufruf.
+       call('Start Briefs', 'PLUGIN_WORKFLOW:Briefs', [1540, 1160], wait=False, onError='continueRegularOutput'),
        code('Settings Saved', "// Wartendes nicht bis zur nächsten Stunde liegen lassen.\nconst mode = $('Plan Request').first().json.settings.row.mode;\nreturn [{ json: { write: mode !== 'night', more: true, status: 200, body: { version: 1, message: 'Gespeichert.' } } }];", [1760, 960]),
        code('Mailbox Call', "return [{ json: $('Plan Request').first().json.call }];", [1320, 700]), call('Manage Mailbox', 'PLUGIN_WORKFLOW:Mailbox', [1540, 700], onError='continueRegularOutput'),
        code('Mailbox Answer', """const p = $('Plan Request').first().json, r = $input.first().json, ok = r.status === 200;
 return [{ json: { write: ok && p.sync === true, status: r.status ?? 502, body: r.body ?? { version: 1, error: 'Postfach nicht erreichbar. Bitte erneut versuchen.' } } }];""", [1760, 700]), iff('Sync Now?', '={{ $json.write === true }}', [1980, 700]),
        call('Start Sync', 'PLUGIN_WORKFLOW:Mail Sync', [2200, 600], wait=False), code('Sync Started', "return [{ json: { status: 200, body: { version: 1, message: $('Plan Request').first().json.route === 'settings' ? 'Gespeichert.' : 'Abgleich gestartet. Das Ergebnis steht in ein paar Minuten hier.' } } }];", [2420, 600]),
-       code('Describe', CORE + src('page-describe.js'), [3080, 480]),
+       code('Describe', CORE + src('brief-common.js') + src('page-describe.js'), [3080, 480]),
        # -1 gibt es nie: So läuft die Kette auch für einen Kontakt ohne Vorgänge.
        code('Deals To Delete', "return [-1, ...$('Plan Request').first().json.dealIds].map(dealId => ({ json: { dealId } }));", [1320, 240]),
        delete('Delete Entries', 'Entries', 'dealId', '={{ $json.dealId }}', [1540, 240]),
@@ -324,7 +349,7 @@ return [{ json: { write: ok && p.sync === true, status: r.status ?? 502, body: r
        code('Deleted', "return [{ json: { status: 200, body: { version: 1, message: $('Plan Request').first().json.message } } }];", [2640, 240]),
        {'name': 'Respond', 'type': 'n8n-nodes-base.respondToWebhook', 'typeVersion': 1.5, 'position': [3520, 0],
         'parameters': {'respondWith': 'json', 'responseBody': '={{ $json.body }}', 'options': {'responseCode': '={{ $json.status }}', 'responseHeaders': {'entries': [{'name': 'Cache-Control', 'value': 'no-store'}]}}}}]
-for a, b in [('Webhook', 'Read Contacts'), ('Read Contacts', 'Read Deals'), ('Read Deals', 'Read Entries'), ('Read Entries', 'Read Mailboxes'), ('Read Mailboxes', 'Read MailRuns'), ('Read MailRuns', 'Read Settings'), ('Read Settings', 'Read Usage'), ('Read Usage', 'Plan Request'), ('Settings Row', 'Save Settings'), ('Save Settings', 'Settings Saved'), ('Settings Saved', 'Sync Now?'), ('Plan Request', 'Route'), ('Describe', 'Respond'), ('Mailbox Call', 'Manage Mailbox'), ('Manage Mailbox', 'Mailbox Answer'), ('Mailbox Answer', 'Sync Now?'), ('Start Sync', 'Sync Started'), ('Sync Started', 'Respond'), ('Deals To Delete', 'Delete Entries'),
+for a, b in [('Webhook', 'Read Contacts'), ('Read Contacts', 'Read Deals'), ('Read Deals', 'Read Entries'), ('Read Entries', 'Read Mailboxes'), ('Read Mailboxes', 'Read MailRuns'), ('Read MailRuns', 'Read Settings'), ('Read Settings', 'Read Usage'), ('Read Usage', 'Plan Request'), ('Settings Row', 'Save Settings'), ('Save Settings', 'Start Briefs'), ('Start Briefs', 'Settings Saved'), ('Settings Saved', 'Sync Now?'), ('Plan Request', 'Route'), ('Describe', 'Respond'), ('Mailbox Call', 'Manage Mailbox'), ('Manage Mailbox', 'Mailbox Answer'), ('Mailbox Answer', 'Sync Now?'), ('Start Sync', 'Sync Started'), ('Sync Started', 'Respond'), ('Deals To Delete', 'Delete Entries'),
              ('Delete Entries', 'Deals Again'), ('Deals Again', 'Delete Deals'), ('Delete Deals', 'Contact To Delete'), ('Contact To Delete', 'Delete Contact'), ('Delete Contact', 'Deleted'), ('Deleted', 'Respond')]: link(pc, a, b)
 write_chain(pn, pc, 'Plan Request', 1320, """const p = $('Plan Request').first().json;
 // Nach dem Anlegen direkt in die neue Akte.
@@ -346,12 +371,12 @@ bundle = {'format': 1, 'id': 'crm', 'name': 'CRM', 'version': VERSION, 'pluginAp
   'description': 'Einfaches CRM im Hauptmenü: Unternehmen mit Personen, Vorgängen, nächstem Schritt, gemeinsamem Verlauf und offenen Fragen zum Beantworten. Hält sich auf Wunsch aus E-Mail-Postfächern aktuell: sofort, stündlich oder nachts. Rechte je Benutzer; KI-Mitarbeiter arbeiten über das Werkzeug Crm mit.',
   'requires': ['WORKFLOW:Autonomy Gate', 'WORKFLOW:Model Text', 'TABLE:Personnel', 'CREDENTIAL:Portal Header Auth', 'CREDENTIAL:n8n API', 'CONFIG:n8n API Base URL'],
   'access': {'internet': ['IMAP-Server der verbundenen Postfächer (nur lesend)'], 'coreData': ['Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)', 'Name und Recht des angemeldeten Benutzers (vom Portal)', 'n8n-API: Zugang und Lese-Workflow je Postfach anlegen', 'E-Mail-Adressen der KI-Mitarbeiter (gelten beim Abgleich als intern)'],
-             'notes': ['Speichert Kontaktdaten und Kundenverlauf in eigenen Tabellen dieser Installation.', 'E-Mail-Abgleich nur mit verbundenem Postfach: Text möglicher Kunden-E-Mails geht an das Systemmodell Schnell (Kosten je Aufruf, Tageslimit einstellbar); danach wird er hier gelöscht.', 'Läufe werden nicht gespeichert.']},
+             'notes': ['Speichert Kontaktdaten und Kundenverlauf in eigenen Tabellen dieser Installation.', 'E-Mail-Abgleich nur mit verbundenem Postfach: Text möglicher Kunden-E-Mails geht an das Systemmodell Schnell (Kosten je Aufruf, Tageslimit einstellbar); danach wird er hier gelöscht.', 'Lage je Unternehmen (mit verbundenem Postfach an, sonst aus, umschaltbar): Vorgänge und Verlauf gehen nachts an das Systemmodell Schnell, ohne E-Mail-Adressen und Telefonnummern.', 'Läufe werden nicht gespeichert.']},
   'menu': {'label': 'CRM', 'pages': [{'key': 'companies', 'label': 'Unternehmen'}, {'key': 'deals', 'label': 'Vorgänge'}, {'key': 'questions', 'label': 'Offene Fragen'}, {'key': 'contacts', 'label': 'Kontakte'}],
            'levels': {'reader': 'Unternehmen, Vorgänge, Fragen und Kontakte ansehen.', 'editor': 'Zusätzlich anlegen, ändern und Fragen beantworten.', 'manager': 'Zusätzlich Vorgänge und Kontakte endgültig löschen.'}},
-  'tables': [{'key': k, 'columns': [{'name': c, 'type': t} for c, t in cols]} for k, cols in [('Contacts', CONTACTS), ('Deals', DEALS), ('Entries', ENTRIES + [('mailId', 'string')]), ('Mailboxes', MAILBOX + MAILBOX_STATE + [('lastMailAt', 'string')]), ('Mails', MAILS), ('MailRuns', RUNS + [('mode', 'string'), ('dailyCalls', 'number'), ('day', 'string')])]],
+  'tables': [{'key': k, 'columns': [{'name': c, 'type': t} for c, t in cols]} for k, cols in [('Contacts', CONTACTS + BRIEF), ('Deals', DEALS), ('Entries', ENTRIES + [('mailId', 'string')]), ('Mailboxes', MAILBOX + MAILBOX_STATE + [('lastMailAt', 'string')]), ('Mails', MAILS), ('MailRuns', RUNS + [('mode', 'string'), ('dailyCalls', 'number'), ('day', 'string'), ('brief', 'string')])]],
   'managed': {'table': 'Mailboxes', 'workflow': 'workflowId', 'credential': 'credentialId'},
-  'workflows': [{'key': 'Tool', 'workflow': tool_wf}, {'key': 'Mailbox', 'workflow': mailbox_wf}, {'key': 'Mail Intake', 'workflow': intake_wf}, {'key': 'Mail Sync', 'workflow': sync_wf}, {'key': 'Page', 'workflow': page_wf}],
+  'workflows': [{'key': 'Tool', 'workflow': tool_wf}, {'key': 'Mailbox', 'workflow': mailbox_wf}, {'key': 'Mail Intake', 'workflow': intake_wf}, {'key': 'Mail Sync', 'workflow': sync_wf}, {'key': 'Briefs', 'workflow': brief_wf}, {'key': 'Page', 'workflow': page_wf}],
   'tools': [tool], 'api': 'Page'}
 json.dump(bundle, open(OUT, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 open(OUT, 'a').write('\n')
