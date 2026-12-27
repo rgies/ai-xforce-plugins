@@ -1,16 +1,16 @@
 # Mail Brain – Das intelligente E-Mail-Gedächtnis
 
-„Was haben wir der Beispiel GmbH im Herbst angeboten?“ „Wer hat zuletzt Fehler E42 gemeldet, und was half?“ Mail Brain liest gemeinsame Postfächer wie Vertrieb oder Support ein. KI-Mitarbeiter beantworten daraus Fragen, über alle Postfächer hinweg und mit den E-Mails als Quelle.
+„Was haben wir der Beispiel GmbH im Herbst angeboten?“ „Wer hat zuletzt Fehler E42 gemeldet, und was half?“ Mail Brain liest gemeinsame Postfächer wie Vertrieb oder Support ein. KI-Mitarbeiter beantworten daraus Fragen, über alle Postfächer hinweg und mit den E-Mails als Quelle. Auf Wunsch verbindet jeder zusätzlich sein **eigenes Postfach**, das nur er selbst befragen kann.
 
 **Aufwand:** etwa 5 Minuten für das erste Postfach.
 
 ## Voraussetzungen
-- AI-XForce mit Plugin-Vertrag 9 (Portal und n8n-Kern aktuell, PostgreSQL mit pgvector), Rolle Administrator.
+- AI-XForce mit Plugin-Vertrag 10 (Portal und n8n-Kern aktuell, PostgreSQL mit pgvector; Version 1.0 läuft mit Vertrag 9), Rolle Administrator.
 - Das freie n8n-Zusatzpaket [`n8n-nodes-imap`](https://www.npmjs.com/package/n8n-nodes-imap): in n8n unter *Settings → Community nodes → Install*. n8n selbst kann ältere E-Mails nicht nachlesen.
 - Ein Postfach mit IMAP-Zugang. Microsoft 365 und Exchange Online erlauben IMAP nicht mehr mit Passwort und gehen deshalb noch nicht.
 
 ## Schritt 1 · Sammelpostfächer verbinden
-**Nur gemeinsame Postfächer, keine persönlichen:** Jeder, der mit einem berechtigten KI-Mitarbeiter arbeitet, kann nach allen Inhalten fragen.
+**Hier nur gemeinsame Postfächer:** Jeder, der mit einem berechtigten KI-Mitarbeiter arbeitet, kann nach allen Inhalten fragen. Persönliche verbindet jeder selbst, siehe Schritt 3.
 
 1. *Einstellungen → Plugins → Verfügbar → Mail Brain → Installieren*, Zugriffe bestätigen.
 2. Auf der Seite des Plugins **Postfach verbinden**: Adresse, Passwort und IMAP-Server eintragen (Anleitung des Anbieters, Stichwort „IMAP“), dann **Prüfen und verbinden**. Bei Google ein [App-Passwort](https://support.google.com/accounts/answer/185833) anlegen, Server `imap.gmail.com`.
@@ -26,6 +26,20 @@
 
 ## Schritt 2 · KI-Mitarbeiter einbinden
 In der Personalakte unter *Fähigkeiten* **Mail_Brain_Ask** freigeben. Dann im Chat einfach fragen. Je genauer Name, Firma, Thema oder Zeitraum, desto besser die Antwort.
+
+## Schritt 3 · Persönliche Postfächer erlauben (freiwillig)
+1. Administrator: auf der Seite des Plugins unter *Einstellungen und Verbrauch* **Persönliche Postfächer** auf *Erlaubt* stellen (Voreinstellung: aus).
+2. Jeder für sich: im Portal unter *Profil → Mein Postfach* das eigene Postfach verbinden, höchstens drei.
+3. Im Chat nach dem eigenen Postfach fragen: „Was habe ich Anna **in meinem Postfach** zum Workshop zugesagt?“ Ohne diesen Hinweis suchen KI-Mitarbeiter nur in den gemeinsamen Postfächern.
+
+| Frage | Antwort |
+|---|---|
+| Wer kann danach fragen? | Nur der Besitzer, nur in einem Chat, in dem er der einzige Mensch ist. Nicht in Aufgaben, Delegationen oder gemeinsamen Gesprächen, auch kein Administrator. |
+| Was passiert mit dem Chat? | Sobald etwas aus dem eigenen Postfach einfließt, ist er **privat**: Niemand lässt sich dazuholen, Company Brain, Learning Brain und Langzeitgedächtnis lernen nichts daraus, und jede Aktion mit Wirkung (senden, speichern, ändern) braucht deine Freigabe. |
+| Was sieht der Administrator? | Name und Zustand, keine Adresse und keinen Inhalt. Er kann ein Postfach entfernen, zum Beispiel wenn jemand das Unternehmen verlässt. |
+| Was passiert beim Abschalten? | Persönliche Postfächer werden nicht mehr gelesen und nicht durchsucht. Gelöscht wird erst beim Entfernen. |
+
+Wer direkten Zugang zu n8n oder zur Datenbank hat, kann Inhalte technisch weiterhin lesen.
 
 ## Was das Werkzeug tut
 - Sucht nach Bedeutung **und** Wortlaut, auf Wunsch nur bei einer Person oder Firma, in einem Postfach oder Zeitraum.
@@ -70,7 +84,6 @@ Das Tageslimit (Voreinstellung 100 Fragen) gilt für alle KI-Mitarbeiter zusamme
 - Entfernen des Plugins ohne Haken *mit Daten* lässt Postfächer und Gedächtnis stehen, gelesen wird dann nichts mehr. Mit Haken verschwindet alles, auch die Zugänge.
 
 ## Grenzen
-- Persönliche Postfächer, die nur ihr Besitzer befragen kann, gibt es noch nicht.
 - Anhänge werden nicht gelesen.
 - Zählfragen („Wie viele Beschwerden im November?“) beantwortet Mail Brain nur aus den gelesenen Fundstellen, nicht als Statistik.
 - Höchstens 50.000 E-Mails je Installation.

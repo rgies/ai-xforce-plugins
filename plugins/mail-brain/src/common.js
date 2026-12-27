@@ -10,8 +10,11 @@ const foldersOf = b => String(b.folder || 'INBOX').split(',').map(x => x.trim())
 const scopeOf = b => 'postfach:' + Number(b.id);
 /** Verbundene Postfächer; eines, das gerade entfernt wird, gibt es für Suche und Import schon nicht mehr. */
 const active = boxes => boxes.filter(b => b.status !== 'removing');
+/** Persönliche Postfächer tragen ihren Besitzer; gemeinsame haben keinen. Beide Arten werden nirgends vermischt, nur ausdrücklich gewählt. */
+const PERSON = /^portal:[a-f0-9]{40}$/, ownerOf = b => String(b.owner ?? '');
+const shared = boxes => boxes.filter(b => !ownerOf(b)), ownedBy = (boxes, person) => PERSON.test(String(person ?? '')) ? boxes.filter(b => ownerOf(b) === person) : [];
 const KEEP = [12, 24, 36, 60, 120], HISTORY = [0, 3, 12, 24, 36];
-const settingsOf = list => { const s = list.find(r => r.kind === 'settings') ?? {}; return { id: Number(s.id ?? -1), keepMonths: KEEP.includes(Number(s.keepMonths)) ? Number(s.keepMonths) : 36, dailyQuestions: Number(s.dailyQuestions) > 0 ? Number(s.dailyQuestions) : 100 }; };
+const settingsOf = list => { const s = list.find(r => r.kind === 'settings') ?? {}; return { id: Number(s.id ?? -1), keepMonths: KEEP.includes(Number(s.keepMonths)) ? Number(s.keepMonths) : 36, dailyQuestions: Number(s.dailyQuestions) > 0 ? Number(s.dailyQuestions) : 100, personal: s.personal === 'on' }; };
 const monthsAgo = n => { const d = new Date(); d.setMonth(d.getMonth() - n); return d.getTime(); };
 /** Verbrauch zum heutigen Tag addieren; ohne bekannten Preis zählt der Aufruf als unpriced, nie als kostenlos. */
 const usageRow = (list, add) => { const old = list.find(r => r.kind === 'day' && r.day === today), sum = k => Number(old?.[k] ?? 0) + Number(add[k] ?? 0);
