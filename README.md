@@ -9,6 +9,7 @@ Geprüfter Katalog der Plugins für [AI-XForce](https://github.com/rgies/ai-xfor
 | [ICS-Kalender](plugins/ics-calendar/README.md) | Offiziell | `Ics_Calendar` |
 | [Bildgenerator](plugins/image/README.md) | Offiziell | `Image_Generate` |
 | [CRM](plugins/crm/README.md) | Offiziell | `Crm`, Menüpunkt *CRM* |
+| [LinkedIn](plugins/linkedin/README.md) | Offiziell | `LinkedIn_Post_Publish`, `LinkedIn_Stats_Read`, Menüpunkt *LinkedIn* |
 | [Mail Brain](plugins/mail-brain/README.md) | Offiziell | `Mail_Brain_Ask` |
 | [WhatsApp](plugins/whatsapp/README.md) | Offiziell | `Whatsapp_Send`, Auslöser *WhatsApp-Nachrichten* |
 
