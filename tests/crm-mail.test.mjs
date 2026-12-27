@@ -212,7 +212,7 @@ test("Ordner: auslesen, vorauswählen, ankreuzen; ohne Zusatzpaket weiter als Te
 test("Einrichtungsseite: Zustände der Postfächer und Läufe, nie Zugangsdaten", () => {
   const ago = (h) => new Date(Date.now() - h * 3600000).toISOString();
   const show = (boxes, runs) => run("Page", "Describe", { Webhook: [{ body: { action: "describe" } }], "Read Contacts": [], "Read Deals": [], "Read Entries": [], "Read Mailboxes": boxes, "Read MailRuns": runs })[0].body;
-  assert.deepEqual(show([], []).sections.map((s) => s.id), ["users", "agents", "mail", "mailbox"]);
+  assert.deepEqual(show([], []).sections.map((s) => s.id), ["users", "agents", "mail", "mailbox", "sync"]);
   const s = show([{ ...BOX, createdAt: ago(48), lastMailAt: ago(1) }, { ...BOX, id: 2, address: "b@firma.de", folder: "INBOX, Sennt", createdAt: ago(90), lastMailAt: ago(1), folderState: JSON.stringify({ INBOX: { since: ago(90), last: ago(1) }, Sennt: { since: ago(90) }, Neu: { since: ago(2) } }) }, { ...BOX, id: 3, address: "c@firma.de", status: "failed", statusText: "Anmeldung fehlgeschlagen", createdAt: ago(48) }, { ...BOX, id: 4, address: "d@firma.de", createdAt: ago(1) }],
     [{ id: 1, startedAt: ago(30), finishedAt: ago(30), read: 5, logged: 2 }, { id: 2, startedAt: ago(5), finishedAt: "" }, { id: 3, startedAt: ago(0.1), finishedAt: "" }, { id: 4, startedAt: ago(40), finishedAt: ago(40), failed: 1, waiting: 2 }]);
   const rows = (id) => s.sections.find((x) => x.id === id).rows;
@@ -278,11 +278,11 @@ test("Kosten: je Lauf und Tag gezählt, unbekannter Preis nie als kostenlos; Ein
   const show = (usageRows, settings = {}, runs = [{ id: 1, startedAt: ago(9), finishedAt: ago(8), calls: 2, cost: 0.00031, unpriced: 0, tidied: 2 }]) => run("Page", "Describe", { Webhook: [{ body: { action: "describe" } }], "Read Contacts": [], "Read Deals": [], "Read Entries": [], "Read Mailboxes": [BOX], "Read MailRuns": runs, "Read Settings": [settings], "Read Usage": usageRows })[0].body.sections;
   const s = show([{ id: 1, day: TODAY, calls: 40, tokens: 9, cost: 0.02, unpriced: 0 }, { id: 2, day: "2026-12-31", calls: 60, cost: 0.03, unpriced: 0 }], { id: 1, mode: "now", dailyCalls: 40 }), runs = s.find((x) => x.id === "runs"), form = s.find((x) => x.id === "sync");
   assert.equal(runs.text, "Diesen Monat: 0,02 $ · 40 Modellaufrufe. Heute: 40 von höchstens 40. Tageslimit erreicht, weiter geht es nach Mitternacht."); assert.deepEqual([runs.rows[0].cells.cost, runs.rows[0].note], ["0,0003 $", "2 Einträge zusammengefasst"]);
-  assert.deepEqual([form.fields[0].default, form.fields[1].default, form.fields[1].options[1].label], ["now", "40", "100 Aufrufe (rund 0,05 $)"]); assert.match(form.text, /sofort/);
+  assert.deepEqual([form.fields[0].default, form.fields[1].default, form.fields[2].default, form.fields[2].options[1].label], ["on", "now", "40", "100 Aufrufe (rund 0,05 $)"]); assert.match(form.text, /sofort/);
   assert.match(show([{ id: 1, day: TODAY, calls: 3, cost: 0, unpriced: 3 }]).find((x) => x.id === "runs").text, /Kosten unbekannt/); assert.match(show([{ id: 1, day: TODAY, calls: 3, cost: 0.0004, unpriced: 0 }]).find((x) => x.id === "runs").text, /unter 0,01 \$/); assert.equal(show([], {}, [{ id: 1, startedAt: ago(9), finishedAt: ago(8), calls: 2, cost: null }]).find((x) => x.id === "runs").rows[0].cells.cost, "–");
-  const page = (body, settings = []) => run("Page", "Plan Request", { Webhook: [{ body }], "Read Contacts": [], "Read Deals": [], "Read Entries": [], "Read Settings": settings })[0], values = { mode: "hour", dailyCalls: "100" };
-  assert.deepEqual(page({ action: "mailbox-settings", values }, [{ id: 4 }]).settings, { id: 4, row: { kind: "settings", mode: "hour", dailyCalls: 100 } }); assert.equal(page({ action: "mailbox-settings", values }).settings.id, -1);
-  assert.equal(page({ action: "mailbox-settings", page: "deals", viewer: { level: "manager" }, values }).status, 403); for (const bad of [{ mode: "immer" }, { dailyCalls: "0" }, { dailyCalls: "x" }]) assert.equal(page({ action: "mailbox-settings", values: { ...values, ...bad } }).status, 400);
+  const page = (body, settings = []) => run("Page", "Plan Request", { Webhook: [{ body }], "Read Contacts": [], "Read Deals": [], "Read Entries": [], "Read Settings": settings })[0], values = { mode: "hour", dailyCalls: "100", brief: "off" };
+  assert.deepEqual(page({ action: "mailbox-settings", values }, [{ id: 4 }]).settings, { id: 4, row: { kind: "settings", mode: "hour", dailyCalls: 100, brief: "off" } }); assert.equal(page({ action: "mailbox-settings", values }).settings.id, -1);
+  assert.equal(page({ action: "mailbox-settings", page: "deals", viewer: { level: "manager" }, values }).status, 403); for (const bad of [{ mode: "immer" }, { brief: "vielleicht" }, { dailyCalls: "0" }, { dailyCalls: "x" }]) assert.equal(page({ action: "mailbox-settings", values: { ...values, ...bad } }).status, 400);
 });
 
 test("Einstellung und Verbrauch liegen in MailRuns: kein Lauf, nie als alt gelöscht, keine neue Tabelle", () => {
@@ -290,4 +290,40 @@ test("Einstellung und Verbrauch liegen in MailRuns: kein Lauf, nie als alt gelö
   assert.equal(gate("Every Night", { runs: extra }).kind, "night"); assert.equal(run("Mail Sync", "First In Line", { "Start Run": [{ id: 9 }], Configuration: [{ maxRunMinutes: 60 }] }, extra)[0].write, true);
   const old = run("Mail Sync", "Outdated", { Configuration: [{ keepDays: 30 }], "Read Mails": [], "Read MailRuns": [...extra, { id: 3, startedAt: ago(60 * 24 * 40), finishedAt: "x" }, ...Array.from({ length: 202 }, (_, i) => ({ id: 10 + i, startedAt: ago(500 - i), finishedAt: "x" }))] }).map((x) => x.run).filter((x) => x > 0);
   assert.deepEqual(old, [3, 10, 11]); assert.deepEqual(p.tables.map((t) => t.key), ["Contacts", "Deals", "Entries", "Mailboxes", "Mails", "MailRuns"]);
+});
+
+// Lage je Unternehmen: nur bei Änderungen fragen, Antworten prüfen, Stand anzeigen.
+const LOG = [{ id: 1, dealId: 10, kind: "E-Mail", text: "Angebot über 1.800 € am 18.12.2026 an erika@beispiel.de verschickt, Tel. +49 30 123-4567 oder 030 1234567.", date: "2026-12-18", author: "Erik", source: "E-Mail von erika@beispiel.de", answer: "" }, { id: 2, dealId: 10, kind: "Frage", text: "Wer entscheidet?", date: "2026-12-19", author: "Bea", source: "", answer: "" }, { id: 3, dealId: 11, kind: "Notiz", text: "Vortrag gehalten.", date: "2026-05-02", author: "Erik", source: "", answer: "" }];
+const brief = (answer, { contacts = CONTACTS, deals = DEALS, entries = LOG, boxes = [BOX], set = {}, used = 0 } = {}) => {
+  const nodes = { Configuration: [{ dailyCalls: 40, maxCalls: 40 }], "Read Contacts": contacts, "Read Deals": deals, "Read Entries": entries, "Read Mailboxes": boxes, "Read Settings": [set], "Read Usage": [{ id: 1, day: TODAY, calls: used }] };
+  const plan = run("Briefs", "Plan Briefs", nodes)[0]; if (!answer) return plan;
+  const answers = plan.calls.map((c) => { const d = answer(JSON.parse(c.request.input)); return d && { ref: c.request.ref, data: d, usage: { inputTokens: 100, outputTokens: 20 }, costUsd: 0.0001 }; }).filter(Boolean);
+  return run("Briefs", "Apply Briefs", { "Plan Briefs": [plan], "Write Briefs": answers.length ? answers : [{ error: "Modell nicht erreichbar" }] })[0];
+};
+
+test("Lage: fragt nur, wo sich etwas geändert hat, laufende zuerst, ohne Adressen und Telefonnummern", () => {
+  const { calls } = brief(); assert.deepEqual(calls.map((c) => c.id), [1, 2], "Coaching läuft, hat aber keinen Eintrag: steht hinten");
+  assert.doesNotMatch(calls.map((c) => c.request.input).join(), /@|\+49/); assert.match(calls[0].request.input, /1\.800 € am 18\.12\.2026 an \[E-Mail-Adresse\] verschickt, Tel\. \[Telefonnummer\] oder \[Telefonnummer\]\./); assert.match(calls[0].request.input, /Wer entscheidet/); assert.match(calls[0].request.input, /08\.01\.2027/);
+  const done = CONTACTS.map((c) => ({ ...c, briefKey: calls.find((x) => x.id === c.id).key }));
+  assert.equal(brief(null, { contacts: done }).calls.length, 0, "nichts Neues, kein Aufruf");
+  assert.deepEqual(brief(null, { contacts: done, entries: [...LOG, { ...LOG[0], id: 9, text: "Zusage." }] }).calls.map((c) => c.id), [1]);
+  assert.deepEqual(brief(null, { contacts: done, deals: DEALS.map((d) => d.id === 10 ? { ...d, nextStep: "Anrufen" } : d) }).calls.map((c) => c.id), [1]);
+  assert.equal(brief(null, { contacts: done.map((c) => ({ ...c, phone: "neu" })) }).calls.length, 0);
+  assert.equal(brief(null, { deals: DEALS.map((d) => ({ ...d, stage: "Bezahlt" })), entries: [LOG[2]] }).calls.length, 0, "ein einzelner alter Eintrag ergibt keine Lage");
+});
+test("Lage: aus ohne Postfach oder auf Wunsch, höchstens das halbe Tageslimit", () => {
+  assert.equal(brief(null, { boxes: [] }).calls.length, 0); assert.equal(brief(null, { boxes: [], set: { id: 1, brief: "on" } }).calls.length, 2); assert.equal(brief(null, { set: { id: 1, brief: "off" } }).calls.length, 0);
+  assert.deepEqual([brief(null, { set: { id: 1, dailyCalls: 2 } }).calls.length, brief(null, { set: { id: 1, dailyCalls: 2 } }).waiting, brief(null, { used: 39 }).calls.length, brief(null, { used: 40 }).calls.length], [1, 1, 1, 0]);
+});
+test("Lage: erfundene Zahlen verwerfen, Vorschlag nur ohne nächsten Schritt, Fehler in der nächsten Nacht erneut", () => {
+  const a = brief((i) => ({ lage: i.kunde === "Beispiel GmbH" ? "Angebot über 1.800 € vom 18.12.2026 liegt vor, nachfassen bis 8.1.2027. https://x.de" : "Es geht um 77 Termine.", vorschlag: "Termin vereinbaren." }));
+  assert.deepEqual(a.saves.map((s) => [s.id, s.row.brief, s.row.briefAt]), [[1, "Angebot über 1.800 € vom 18.12.2026 liegt vor, nachfassen bis 8.1.2027.", TODAY], [2, "", TODAY]]); assert.ok(a.saves.every((s) => s.row.briefKey));
+  assert.deepEqual(a.usage, { kind: "day", day: TODAY, calls: 2, tokens: 240, cost: 0.0002, unpriced: 0 });
+  assert.equal(brief(() => ({ lage: "Coaching angefragt.", vorschlag: "Termin vereinbaren." })).saves[1].row.brief, "Coaching angefragt.\nVorschlag: Termin vereinbaren.");
+  assert.deepEqual(brief(() => null).saves, []);
+});
+test("Lage: steht oben in der Akte, mit Stand; veraltet wird gesagt, ausgeschaltet verschwindet sie", () => {
+  const [c1] = brief().calls, page = (entries, set = {}, item = "1", contacts = [{ ...CONTACTS[0], brief: "Angebot liegt vor.", briefKey: c1.key, briefAt: "2027-01-03" }, CONTACTS[1]]) => run("Page", "Describe", { Webhook: [{ body: { action: "describe", page: "companies", item, viewer: { level: "reader" } } }], "Read Contacts": contacts, "Read Deals": DEALS, "Read Entries": entries, "Read Mailboxes": [BOX], "Read Settings": [set] })[0].body.sections[0];
+  assert.deepEqual([page(LOG).id, page(LOG).body, page(LOG).text], ["brief", "Angebot liegt vor.", "KI-Zusammenfassung vom 03.01.2027"]);
+  assert.match(page([...LOG, { ...LOG[0], id: 9 }]).text, /seitdem gab es Neues/); assert.notEqual(page(LOG, { id: 1, brief: "off" }).id, "brief");
 });
