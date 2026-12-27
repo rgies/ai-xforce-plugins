@@ -30,12 +30,12 @@ In der Personalakte unter *Fähigkeiten* **Crm** freigeben. Lesen braucht keine 
 ## Schritt 3 · E-Mail-Abgleich (freiwillig)
 Das CRM hält sich selbst aus deinen E-Mails aktuell, nachts, stündlich oder sofort: Es trägt Ereignisse in den Verlauf ein, rückt Stufe und nächsten Schritt nach, legt neue Anfragen mit Kontakt an und stellt eine Frage, wenn etwas Wichtiges fehlt.
 
-1. *Einstellungen → Plugins → CRM → Postfach verbinden*: Adresse, Passwort und IMAP-Server eintragen (Anleitung des Anbieters, Stichwort „IMAP“), dann **Prüfen und verbinden**. Bei Google (Gmail, Workspace) ein [App-Passwort](https://support.google.com/accounts/answer/185833) anlegen, Server `imap.gmail.com`.
-2. Weitere Postfächer genauso, bis zu 20. Später ändern: **Bearbeiten** beim Postfach (für die ersten fünf; weitere noch einmal eintragen; in älteren Portalen stehen die Knöpfe unter der Liste). Das Formular ist ausgefüllt, ein leeres Passwort bleibt unverändert. Nur für einen anderen Server oder Benutzernamen ist es erneut nötig.
+1. *Einstellungen → Plugins → CRM → Neues Postfach verbinden*: Adresse, Passwort und IMAP-Server eintragen (Anleitung des Anbieters, Stichwort „IMAP“), dann **Prüfen und verbinden**. Bei Google (Gmail, Workspace) ein [App-Passwort](https://support.google.com/accounts/answer/185833) anlegen, Server `imap.gmail.com`.
+2. Weitere Postfächer genauso, bis zu 20. Später ändern: **Bearbeiten** beim Postfach (für die ersten vier; weitere noch einmal eintragen; in älteren Portalen stehen die Knöpfe unter der Liste). Das Formular ist ausgefüllt, ein leeres Passwort bleibt unverändert. Nur für einen anderen Server oder Benutzernamen ist es erneut nötig.
 3. *Ordner:* Beim Verbinden wählt das CRM den Posteingang und den Ordner für Gesendetes aus, denn mit deinen Antworten und Angeboten kennt es beide Seiten. Unter **Bearbeiten** kreuzt du andere an, höchstens 10. Diese Auswahl braucht das freie n8n-Zusatzpaket [`n8n-nodes-imap`](https://www.npmjs.com/package/n8n-nodes-imap) (in n8n: *Settings → Community nodes → Install*). Ohne das Paket liest das CRM zunächst nur den Posteingang, und du trägst die Ordner unter **Bearbeiten** mit Komma getrennt ein, z. B. `INBOX, Gesendete Objekte` oder `INBOX, [Gmail]/Gesendet`; der Name muss genau stimmen.
 4. *E-Mails von Unbekannten:* „Prüfen“ legt neue Anfragen an. „Nicht auswerten“ beachtet nur Kontakte, die schon im CRM stehen; das passt für Postfächer mit viel Privatem.
 
-5. *Takt und Kosten:* Unter **KI-Auswertung einstellen** wählst du, wann neue E-Mails ausgewertet werden:
+5. *Takt und Kosten:* In Schritt 4, **KI-Auswertung → Einstellen**, wählst du, wann neue E-Mails ausgewertet werden:
 
 | Takt | Wann | Passt für |
 |---|---|---|
@@ -64,7 +64,7 @@ Gelesen wird ab dem Tag der Verbindung. Ältere E-Mails übergeht das CRM, auch 
 ## Lage je Unternehmen
 Oben in der Akte steht in höchstens drei Sätzen, worum es geht, was offen ist und was als Nächstes ansteht. Fehlt einem laufenden Vorgang der nächste Schritt, macht die KI einen **Vorschlag**; eingetragen wird er nicht.
 
-- *Einschalten:* *Einstellungen → Plugins → CRM → KI-Auswertung einstellen → Lage je Unternehmen*. Mit verbundenem Postfach ist sie von Anfang an eingeschaltet, sonst aus. Beim Speichern beginnt der erste Lauf sofort, danach läuft er jede Nacht um 2:05 Uhr.
+- *Einschalten:* *Einstellungen → Plugins → CRM → KI-Auswertung → Einstellen → Lage je Unternehmen*. Mit verbundenem Postfach ist sie von Anfang an eingeschaltet, sonst aus. Beim Speichern beginnt der erste Lauf sofort, danach läuft er jede Nacht um 2:05 Uhr.
 - *Kosten:* ein Modellaufruf je Unternehmen, aber nur, wenn sich seit der letzten Lage etwas geändert hat. Je Lauf höchstens das halbe Tageslimit, laufende Kunden zuerst; bei vielen Unternehmen dauert der erste Durchgang deshalb mehrere Nächte. Mit einem kleinen Modell meist deutlich unter 0,001 $ je Aufruf.
 - *Was das Modell sieht:* Vorgänge, die neuesten 12 Einträge, offene Fragen, Namen und Funktionen. Keine E-Mail-Adressen, keine Telefonnummern.
 - *Grenzen:* Eine Lage mit einer Zahl, die nicht im CRM steht, wird verworfen. Trotzdem kann eine Zusammenfassung danebenliegen: Verbindlich sind Vorgänge und Verlauf. Kam nach der letzten Lage etwas dazu, steht „seitdem gab es Neues“ dabei. Unternehmen, bei denen nichts läuft und nur ein Eintrag steht, bekommen keine.
