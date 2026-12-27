@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
 const BASE = "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/";
-const PLUGIN_API = 8; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
+const PLUGIN_API = 9; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
 const meta = JSON.parse(readFileSync(join(root, "plugins.json"), "utf8"));
 const fail = (m) => { console.error("FEHLER: " + m); process.exit(1); };
 const ID = /^[a-z][a-z0-9-]{1,39}$/, VER = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/, TOOL = /^[A-Z][A-Za-z0-9]*(_[A-Z][A-Za-z0-9]*)*$/, KEY = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
@@ -19,6 +19,7 @@ const FILES = ["WORKFLOW:Plugin Files"]; // ab Plugin-Vertrag 4: Smart Files des
 const MODELS = ["WORKFLOW:Model Image"]; // ab Plugin-Vertrag 5: Bilder über die Anbieter des System Setup
 const INGRESS = ["WORKFLOW:Plugin Ingress", "WORKFLOW:Model Transcribe"]; // ab Plugin-Vertrag 6: eigene Auslöser, Sprache zu Text
 const TEXT = ["WORKFLOW:Model Text"]; // ab Plugin-Vertrag 8: Texte mit dem Systemmodell Schnell auswerten
+const INDEX = ["WORKFLOW:Search Index"]; // ab Plugin-Vertrag 9: Suche nach Bedeutung und Wortlaut in eigenen Texten
 const CHANNELS = ["email", "internalchat", "portalchat", "portalchatrestricted", "portalhumanchat", "teamdelegation", "teamplan", "mcp"]; // Kanäle des Kerns
 // Plugin-Vertrag 5 (alle Verträge): Modelle nur über Kern-Workflows, keine Modell-Knoten und keine eigenen Zugänge zu Modellanbietern.
 const MODEL_NODE = /^@n8n\/n8n-nodes-langchain\.(lmChat|lmOpenAi|lmCohere|embeddings|openAi$|googleGemini|anthropic|mistralAi|ollama|perplexity|xAiGrok|deepSeek|groq|agent|chainLlm|chainSummarization|chainRetrievalQa|informationExtractor|textClassifier|sentimentAnalysis)/;
@@ -47,7 +48,7 @@ export function validate(p, id) {
   const used = [...new Set([...text.matchAll(/\{\{(TABLE|WORKFLOW|CREDENTIAL|CONFIG):([^{}]+)\}\}/g)].map((x) => x[1] + ":" + x[2]))];
   const undeclared = used.filter((k) => !requires.includes(k));
   need(!undeclared.length, "Kernbezug nicht in requires: " + undeclared.join(", "));
-  const allowed = [...PUBLIC, ...(p.pluginApi < 2 ? LEGACY : []), ...(p.pluginApi >= 4 ? FILES : []), ...(p.pluginApi >= 5 ? MODELS : []), ...(p.pluginApi >= 6 ? INGRESS : []), ...(p.pluginApi >= 8 ? TEXT : [])];
+  const allowed = [...PUBLIC, ...(p.pluginApi < 2 ? LEGACY : []), ...(p.pluginApi >= 4 ? FILES : []), ...(p.pluginApi >= 5 ? MODELS : []), ...(p.pluginApi >= 6 ? INGRESS : []), ...(p.pluginApi >= 8 ? TEXT : []), ...(p.pluginApi >= 9 ? INDEX : [])];
   const notPublic = requires.filter((k) => !allowed.includes(k));
   need(!notPublic.length, "kein öffentlicher Kernbaustein: " + notPublic.join(", "));
   const own = [...text.matchAll(/\{\{PLUGIN_(TABLE|WORKFLOW|CREDENTIAL):([^{}]+)\}\}/g)].filter((x) => !{ TABLE: tables, WORKFLOW: wfs, CREDENTIAL: creds }[x[1]].some((y) => y.key === x[2]));
