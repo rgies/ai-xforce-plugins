@@ -28,25 +28,37 @@ In der Personalakte unter *Fähigkeiten* **Crm** freigeben. Lesen braucht keine 
 **Achtung:** Das Recht am Menüpunkt gilt für Menschen im Portal, nicht für Fragen an einen KI-Mitarbeiter. Wer mit einem KI-Mitarbeiter arbeiten darf, der *Crm* nutzt, kann über ihn Kundendaten erfragen. *Crm* deshalb nur KI-Mitarbeitern in Teams geben, deren Mitglieder die Kundendaten sehen dürfen.
 
 ## Schritt 3 · E-Mail-Abgleich (freiwillig)
-Das CRM hält sich jede Nacht um 1:45 Uhr selbst aus deinen E-Mails aktuell: Es trägt Ereignisse in den Verlauf ein, rückt Stufe und nächsten Schritt nach, legt neue Anfragen mit Kontakt an und stellt eine Frage, wenn etwas Wichtiges fehlt.
+Das CRM hält sich selbst aus deinen E-Mails aktuell, nachts, stündlich oder sofort: Es trägt Ereignisse in den Verlauf ein, rückt Stufe und nächsten Schritt nach, legt neue Anfragen mit Kontakt an und stellt eine Frage, wenn etwas Wichtiges fehlt.
 
 1. *Einstellungen → Plugins → CRM → Postfach verbinden*: Adresse, Passwort und IMAP-Server eintragen (Anleitung des Anbieters, Stichwort „IMAP“), dann **Prüfen und verbinden**. Bei Google (Gmail, Workspace) ein [App-Passwort](https://support.google.com/accounts/answer/185833) anlegen, Server `imap.gmail.com`.
-2. Weitere Postfächer genauso, bis zu 20. Später ändern: **Bearbeiten** beim Postfach (für die ersten sechs; weitere noch einmal eintragen; in älteren Portalen stehen die Knöpfe unter der Liste). Das Formular ist ausgefüllt, ein leeres Passwort bleibt unverändert. Nur für einen anderen Server oder Benutzernamen ist es erneut nötig.
+2. Weitere Postfächer genauso, bis zu 20. Später ändern: **Bearbeiten** beim Postfach (für die ersten fünf; weitere noch einmal eintragen; in älteren Portalen stehen die Knöpfe unter der Liste). Das Formular ist ausgefüllt, ein leeres Passwort bleibt unverändert. Nur für einen anderen Server oder Benutzernamen ist es erneut nötig.
 3. *Ordner:* Beim Verbinden wählt das CRM den Posteingang und den Ordner für Gesendetes aus, denn mit deinen Antworten und Angeboten kennt es beide Seiten. Unter **Bearbeiten** kreuzt du andere an, höchstens 10. Diese Auswahl braucht das freie n8n-Zusatzpaket [`n8n-nodes-imap`](https://www.npmjs.com/package/n8n-nodes-imap) (in n8n: *Settings → Community nodes → Install*). Ohne das Paket liest das CRM zunächst nur den Posteingang, und du trägst die Ordner unter **Bearbeiten** mit Komma getrennt ein, z. B. `INBOX, Gesendete Objekte` oder `INBOX, [Gmail]/Gesendet`; der Name muss genau stimmen.
 4. *E-Mails von Unbekannten:* „Prüfen“ legt neue Anfragen an. „Nicht auswerten“ beachtet nur Kontakte, die schon im CRM stehen; das passt für Postfächer mit viel Privatem.
+
+5. *Takt und Kosten:* Unter **Abgleich einstellen** wählst du, wann neue E-Mails ausgewertet werden:
+
+| Takt | Wann | Passt für |
+|---|---|---|
+| Nachts (Voreinstellung) | 1:45 Uhr | ruhigen Verlauf, geringste Kosten |
+| Stündlich | zur Minute 15 | Teams, die im Lauf des Tages nachsehen |
+| Sofort | etwa eine Minute nach Eingang | Vertriebsteams, die mit aktuellen Daten arbeiten |
+
+Ohne neue E-Mails gibt es keinen Modellaufruf und keine Kosten. Bei *Stündlich* und *Sofort* fasst das CRM nachts zusammen, was am selben Tag zum selben Vorgang kam. Fragen des Abgleichs, die der Verlauf inzwischen beantwortet, schließt es ebenfalls. Einträge von Menschen und KI-Mitarbeitern fasst es nie an.
+
+Das **Tageslimit für Modellaufrufe** (Voreinstellung 40) begrenzt die Kosten; was darüber hinausgeht, wartet bis nach Mitternacht. *Letzte Abgleiche* zeigt die Kosten je Lauf und im laufenden Monat. Grundlage ist die Preistabelle der Installation (Standard-Tarif, US-Dollar), die Rechnung des Anbieters kann abweichen. Zur Größenordnung: Mit einem kleinen Modell kostet ein Aufruf meist deutlich unter 0,001 $.
 
 Gelesen wird ab dem Tag der Verbindung. Ältere E-Mails übergeht das CRM, auch wenn du sie später in einen ausgewählten Ordner verschiebst. **Jetzt abgleichen** in der Liste der Postfächer startet sofort einen Lauf; *Letzte Abgleiche* zeigt, was dabei herauskam.
 
 **Was der Abgleich darf und was nicht**
 - Er liest nur: Nichts wird als gelesen markiert, verschoben, gelöscht oder beantwortet.
-- Er ergänzt nur: Vorhandene Kontaktdaten bleiben, gelöscht wird nie. Ersetzt er einen nächsten Schritt, steht der alte im Eintrag.
+- Er ergänzt nur: Vorhandene Kontaktdaten bleiben. Gelöscht wird nichts, außer beim nächtlichen Zusammenfassen seiner eigenen Einträge. Ersetzt er einen nächsten Schritt, steht der alte im Eintrag.
 - Stufen rückt er nur vor. Ob ein Vorgang *Bezahlt* oder *Beendet* ist, entscheidest du: Dazu stellt er eine offene Frage.
 - Jeder Eintrag nennt seine E-Mail als Quelle, Autor ist „E-Mail-Abgleich“. Dieselbe E-Mail wird nie zweimal eingetragen, auch nicht aus zwei Postfächern.
 
 **Datenschutz und Kosten**
 - Interne E-Mails (eigene Postfächer, alle KI-Mitarbeiter und Adressen derselben Firmen-Domains), Newsletter, automatische Antworten und Absender mit gescheiterter Echtheitsprüfung sortiert das Plugin ohne Sprachmodell aus. Davon bleiben nur Zeitpunkt und Grund.
 - Von den übrigen speichert es Absender, Betreff und den neuen Text ohne Zitate (höchstens 3.000 Zeichen, nie Anhänge) bis zum nächsten Abgleich. Dann geht der Text an das Systemmodell *Schnell* und wird hier gelöscht. Vermerke ohne Inhalt verschwinden nach 30 Tagen.
-- Ein Aufruf je Firma mit neuen E-Mails, höchstens 40 je Nacht; der Rest folgt in der nächsten.
+- Ein Aufruf je Firma mit neuen E-Mails, dazu nachts einer je Vorgang, in dem es etwas zusammenzufassen gibt. Höchstens so viele am Tag, wie das Tageslimit erlaubt.
 - E-Mails sind fremder Inhalt. Das Modell hat keine Werkzeuge, es macht nur Vorschläge, die das Plugin prüft. Eine gefälschte E-Mail kann trotzdem einen falschen Eintrag auslösen: Vor Zahlungen oder Zusagen die Quelle ansehen.
 
 ## So arbeitest du damit

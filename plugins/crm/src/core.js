@@ -21,11 +21,11 @@ class Refusal extends Error { constructor(status, message, extra) { super(messag
 const no = (status, message, extra) => { throw new Refusal(status, message, extra); };
 
 const rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);
-const load = () => {
+const load = (history = 'Read Entries') => {
   // Die Tabellen sind auch direkt in n8n pflegbar: Lücken und fremde Datumsformate dürfen keine Seite unbrauchbar machen.
   const contacts = rows('Read Contacts').map(c => c.name || c.company ? c : { ...c, name: 'Kontakt ' + c.id });
   const deals = rows('Read Deals').map(d => ({ ...d, title: line(d.title, 160) || 'Vorgang ' + d.id, stage: line(d.stage, 60) || 'Kontakt', dueDate: day(d.dueDate) ?? '' }));
-  const entries = rows('Read Entries').map(e => ({ ...e, kind: line(e.kind, 60) || 'Notiz', text: String(e.text ?? '').trim() || '–', date: day(e.date) ?? '' }));
+  const entries = rows(history).map(e => ({ ...e, kind: line(e.kind, 60) || 'Notiz', text: String(e.text ?? '').trim() || '–', date: day(e.date) ?? '' }));
   const contactById = new Map(contacts.map(c => [Number(c.id), c])), dealById = new Map(deals.map(d => [Number(d.id), d])), byDeal = new Map();
   for (const e of entries) { const k = Number(e.dealId); if (!byDeal.has(k)) byDeal.set(k, []); byDeal.get(k).push(e); }
   // Neueste zuerst; am selben Tag die zuletzt eingetragenen.

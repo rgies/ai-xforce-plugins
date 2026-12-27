@@ -1,4 +1,4 @@
-// Nächtlicher Abgleich, Teil 1: vorgemerkte E-Mails je Firma bündeln und mit den passenden Vorgängen für die Auswertung vorbereiten.
+// Abgleich, Teil 1: vorgemerkte E-Mails je Firma bündeln und mit den passenden Vorgängen für die Auswertung vorbereiten.
 const cfg = $('Configuration').first().json, state = load(), boxes = rows('Read Mailboxes');
 const written = new Set(rows('Read Entries').map(e => String(e.mailId ?? '')).filter(Boolean)), closed = [], groups = new Map(), taken = new Set();
 const people = m => { try { const p = JSON.parse(m.participants || '[]'); return Array.isArray(p) ? p : []; } catch { return []; } };
@@ -39,8 +39,8 @@ question: höchstens eine Frage an die Kollegen, wenn ohne die Antwort der Vorga
 const str = { type: 'string' }, int = { type: 'integer' }, obj = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const SCHEMA = obj({ entries: { type: 'array', items: obj({ mail: int, deal: int, newDeal: str, text: str, stage: { type: 'string', enum: ['', ...STAGES] }, nextStep: str, dueDate: str }) },
   contacts: { type: 'array', items: obj({ contact: int, name: str, company: str, role: str, email: str, phone: str }) }, question: obj({ mail: int, deal: int, text: str }) });
-// Bekannte Kunden zuerst; was nicht mehr in diesen Lauf passt, bleibt für die nächste Nacht vorgemerkt.
-const ordered = [...groups.values()].sort((a, b) => Number(b.contacts.size > 0) - Number(a.contacts.size > 0)), calls = ordered.slice(0, cfg.maxCalls).map((g, i) => {
+// Bekannte Kunden zuerst; was nicht mehr in diesen Lauf oder das Tageslimit passt, bleibt vorgemerkt.
+const ordered = [...groups.values()].sort((a, b) => Number(b.contacts.size > 0) - Number(a.contacts.size > 0)), calls = ordered.slice(0, Math.min(cfg.maxCalls, $('Gate').first().json.left)).map((g, i) => {
   const contacts = [...g.contacts.values()], mails = g.mails.slice(0, cfg.maxMailsPerCall), deals = state.deals.filter(d => g.contacts.has(Number(d.contactId))).sort(dealOrder).slice(0, 12);
   const input = { heute: today, unserePostfaecher: own, bekannteKontakte: contacts.slice(0, 30).map(c => ({ nr: Number(c.id), name: c.name, firma: c.company, funktion: c.role, email: c.email, telefon: c.phone })),
     vorgaenge: deals.map((d, n) => ({ nr: Number(d.id), titel: d.title, kontakt: who(state.contactById.get(Number(d.contactId))), stufe: d.stage, naechsterSchritt: d.nextStep || '', termin: d.dueDate,

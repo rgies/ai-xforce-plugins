@@ -1,7 +1,7 @@
-// Nächtlicher Abgleich, Teil 2: Vorschläge des Modells prüfen und in Schreibaufträge übersetzen. Was nicht belegt oder erlaubt ist, fällt weg.
+// Abgleich, Teil 2: Vorschläge des Modells prüfen und in Schreibaufträge übersetzen. Was nicht belegt oder erlaubt ist, fällt weg.
 // Der Abgleich ergänzt nur: nie löschen, nie vorhandene Kontaktdaten überschreiben, Stufen nur vorwärts, abschließen darf nur ein Mensch.
 const cfg = $('Configuration').first().json, plan = $('Plan Reviews').first().json, state = load(), answers = plan.calls.length ? $('Evaluate Mails').all().map(x => x.json) : [], problem = answers.find(a => a.error)?.error;
-const AUTHOR = 'E-Mail-Abgleich', contacts = new Map(), deals = new Map(), entries = [], mails = [...plan.closed], stats = { logged: 0, created: 0, failed: 0, input: 0, output: 0 };
+const AUTHOR = 'E-Mail-Abgleich', contacts = new Map(), deals = new Map(), entries = [], mails = [...plan.closed], stats = { logged: 0, created: 0, failed: 0 };
 const clean = (v, n) => block(String(v ?? '').replace(/\b(?:https?:\/\/|www\.)\S+/gi, '[Link]'), n), one = (v, n) => line(clean(v, 4000), n);
 const contactOf = key => contacts.get(key) ?? (Number(key) > 0 && state.contactById.has(Number(key)) ? { key, id: Number(key), row: state.contactById.get(Number(key)), changed: false } : null);
 const dealOf = id => { const key = String(id); if (!deals.has(key)) { const d = state.dealById.get(Number(id)); if (!d) return null; deals.set(key, { key, id: Number(d.id), row: dealRow(d, {}, AUTHOR, '').row, contactKey: null, changed: false }); } return deals.get(key); };
@@ -13,7 +13,6 @@ plan.calls.forEach((call, i) => {
     for (const m of call.mails) { const attempts = m.attempts + 1, over = attempts >= cfg.maxAttempts; stats.failed++; mails.push({ id: m.id, status: over ? 'failed' : 'pending', result: why, attempts }); }
     return;
   }
-  stats.input += Number(a.usage?.inputTokens ?? 0); stats.output += Number(a.usage?.outputTokens ?? 0);
   const mailOf = n => call.mails[Number(n) - 1], parties = new Map(call.mails.flatMap(m => m.outside).map(p => [p.email, p]));
   // Bekannt im Gespräch dieser Firma: vorhandene Kontakte und die in diesem Lauf angelegten.
   const local = new Map(call.contactIds.map(id => [String(id), true]));
@@ -64,4 +63,4 @@ const original = new Map(rows('Read Mails').map(m => [Number(m.id), m])), keep =
 const needed = new Set([...deals.values()].map(x => x.contactKey).filter(Boolean));
 return [{ json: { contacts: [...contacts.values()].filter(c => c.changed && (c.id > 0 || needed.has(c.key))).map(({ key, id, row }) => ({ key, id, row })),
   deals: [...deals.values()].filter(x => x.changed).map(({ key, id, row, contactKey }) => ({ key, id, row, contactKey })), entries: entries.map(e => ({ ...e, dealId: Number(e.dealKey) || 0 })), mails: mails.map(keep),
-  stats: { ...stats, read: plan.read, calls: plan.calls.length, waiting: plan.waiting } } }];
+  stats: { ...stats, ...usageOf(answers), read: plan.read, calls: plan.calls.length, waiting: plan.waiting } } }];
