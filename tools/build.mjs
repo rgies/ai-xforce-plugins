@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
 const BASE = "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/";
-const PLUGIN_API = 9; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
+const PLUGIN_API = 10; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
 const meta = JSON.parse(readFileSync(join(root, "plugins.json"), "utf8"));
 const fail = (m) => { console.error("FEHLER: " + m); process.exit(1); };
 const ID = /^[a-z][a-z0-9-]{1,39}$/, VER = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/, TOOL = /^[A-Z][A-Za-z0-9]*(_[A-Z][A-Za-z0-9]*)*$/, KEY = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
@@ -132,6 +132,8 @@ export function validate(p, id) {
     // Strenger als der Kern: Wer Rechte vergibt, muss lesen können, was jede Stufe in diesem Plugin erlaubt.
     need(m?.levels && Object.keys(m.levels).every((k) => LEVELS.includes(k)) && LEVELS.every((k) => plain(m.levels[k], 160)), "Menüpunkt: levels braucht je einen Satz für reader, editor und manager");
   }
+  // Reiter im Profil (ab Vertrag 10): Jeder Portal-Benutzer öffnet dort nur seine eigene Seite.
+  if (p.profile !== undefined) need(p.pluginApi >= 10 && p.api !== undefined && plain(p.profile?.label, 30), "Reiter im Profil: erst ab Plugin-Vertrag 10, mit Plugin-Seite (api) und Namen bis 30 Zeichen");
   return err;
 }
 

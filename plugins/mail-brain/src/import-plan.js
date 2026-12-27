@@ -4,7 +4,8 @@ const lock = state.find(r => r.kind === 'import'), age = now - (Date.parse(lock?
 // Ein Lauf zur Zeit; nach lockMinutes gilt er als abgebrochen.
 if (start.continue !== true && age >= 0 && age < c.lockMinutes * 60000) return none;
 const iso = t => new Date(t).toISOString(), due = [];
-for (const box of active(rows('Read Mailboxes'))) {
+// Schaltet der Administrator persönliche Postfächer ab, ruht ihr Import.
+for (const box of active(rows('Read Mailboxes')).filter(b => !ownerOf(b) || set.personal)) {
   if (!ID.test(box.credentialId)) continue;
   const saved = parse(box.folderState, {}), months = Math.min(Number(box.history ?? 12), set.keepMonths), connected = Date.parse(box.createdAt ?? '') || now;
   // „Nur neue“ heißt: ab dem Tag der Verbindung.
