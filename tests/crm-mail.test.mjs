@@ -133,6 +133,12 @@ test("Neue Anfrage: Vorgang mit Kontakt; ohne Vorgang kein Kontakt; vorhandener 
   assert.equal(sync([row(1)], () => ({ entries: [E({ newDeal: "Neues Thema" })] })).out.deals[0].contactKey, "1", "bekannter Kunde: kein zweiter Kontakt");
 });
 
+test("Neue Person bei bekanntem Unternehmen: gehört zur bekannten Firma, egal wie die Signatur sie schreibt", () => {
+  const m = { ...row(1), sender: "neu@beispiel.de", senderName: "Nina Neu", participants: JSON.stringify([{ email: "neu@beispiel.de", name: "Nina Neu" }]) };
+  const { out } = sync([m], () => ({ entries: [E({ newDeal: "Schulung" })], contacts: [{ contact: 0, name: "Nina Neu", company: "BEISPIEL Gruppe", role: "", email: "neu@beispiel.de", phone: "" }] }));
+  assert.deepEqual(out.contacts.map((c) => [c.row.name, c.row.company]), [["Nina Neu", "Beispiel GmbH"]]);
+});
+
 test("Gescheiterte Auswertung: Antworten bleiben beim richtigen Kunden, drei Versuche, dann Schluss", () => {
   const mails = [row(1), row(2, { sender: "max.klein@gmail.com" }), row(3, { sender: "neu@kunde.de" })];
   // n8n liefert für den gescheiterten ersten Aufruf nichts: Die Antwort für Max darf nicht bei Erika landen.

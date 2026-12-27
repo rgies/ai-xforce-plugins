@@ -1,4 +1,4 @@
-// Seiten: Einrichtung (ohne page), Vorgänge, Offene Fragen, Kontakte und die Akte eines Eintrags. Angeboten wird nur, was die Stufe erlaubt.
+// Seiten: Einrichtung (ohne page), Unternehmen, Vorgänge, Offene Fragen, Kontakte und die Akte eines Eintrags. Angeboten wird nur, was die Stufe erlaubt.
 const b = $('Webhook').first().json.body ?? {}, state = load();
 const level = { reader: 1, editor: 2, manager: 3 }[b.viewer?.level] ?? 0, edit = level >= 2, manage = level >= 3;
 const DOC = 'https://github.com/rgies/ai-xforce-plugins/blob/main/plugins/crm/README.md';
@@ -90,7 +90,60 @@ const dealRows = (deals, target) => deals.map(d => {
 const DEAL_COLUMNS = [{ key: 'title', label: 'Vorgang' }, { key: 'nextStep', label: 'Nächster Schritt' }, { key: 'questions', label: 'Offen', as: 'chip', tone: 'warn' }, { key: 'owner', label: 'Wer', as: 'avatar' }];
 const contactCard = (c, head) => ({ type: 'status', id: 'contact', ...head,
   items: [c.email && { label: 'E-Mail', value: c.email, copy: true, icon: 'mail' }, c.phone && { label: 'Telefon', value: c.phone, copy: true, icon: 'phone' }, c.note && { label: 'Notiz', value: cut(c.note, 500) }].filter(Boolean) });
+/** Tage, an denen etwas war: ohne künftige Termine, Fragen und Stufenwechsel. */
+const datesOf = deals => deals.flatMap(d => state.entriesOf(d.id)).filter(e => e.kind !== 'Frage' && e.kind !== STAGE_CHANGE).map(e => e.date).filter(d => d && d <= today).sort();
+const nextOf = d => !d ? '' : d.nextStep || (d.stage === 'Abgerechnet' ? 'Zahlung offen' : 'Noch keiner');
+/** Der laufende Vorgang, um den es als Nächstes geht: mit Termin, sonst mit nächstem Schritt. */
+const nextDeal = live => live.find(d => d.dueDate) ?? live.find(d => d.nextStep) ?? live[0];
 const REPLY = { label: 'Antworten', action: 'answer', placeholder: 'Ein bis zwei Sätze reichen' };
+
+if (b.page === 'companies' && b.item === undefined) {
+  // Ein Eintrag je Unternehmen; Personen ohne Firma stehen für sich. Zuerst, wo etwas läuft, dann frühere, dann reine Kontakte.
+  const entries = [...companiesOf(state).map(g => ({ name: g.name, contacts: g.contacts, note: g.people.map(c => c.name || 'Weiterer Eintrag').join(', '), open: { item: String(g.id) } })),
+    ...state.contacts.filter(c => !norm(c.company)).map(c => ({ name: c.name, contacts: [c], note: [c.role, 'ohne Unternehmen'].filter(Boolean).join(', '), open: { page: 'contacts', item: String(c.id) } }))].map(x => {
+    const ids = new Set(x.contacts.map(c => Number(c.id))), deals = state.deals.filter(d => ids.has(Number(d.contactId))).sort(dealOrder), live = deals.filter(d => !isClosed(d));
+    return { ...x, deals, live, next: nextDeal(live), rank: live.length ? 0 : deals.length ? 1 : 2, last: datesOf(deals).pop() ?? '' };
+  }).sort((a, c) => a.rank - c.rank || (a.next?.dueDate || '9999').localeCompare(c.next?.dueDate || '9999') || Number(!a.next?.nextStep) - Number(!c.next?.nextStep) || c.last.localeCompare(a.last) || a.name.localeCompare(c.name, 'de'));
+  return page({ title: 'Unternehmen', ...LIST, sections: [
+    ...(edit ? [{ type: 'form', id: 'new', title: 'Neues Unternehmen', collapsed: true, primary: true, submit: { label: 'Anlegen', action: 'company-new' }, fields: [
+      { name: 'company', label: 'Unternehmen', type: 'text', required: true, placeholder: 'Beispiel GmbH' }, { name: 'name', label: 'Ansprechpartner', type: 'text', half: true, placeholder: 'Erika Muster', help: 'Leer = die Angaben gelten für das Unternehmen.' }, { name: 'role', label: 'Funktion', type: 'text', half: true },
+      { name: 'email', label: 'E-Mail', type: 'email', half: true }, { name: 'phone', label: 'Telefon', type: 'text', half: true }, { name: 'note', label: 'Notiz', type: 'textarea' }] }] : []),
+    { type: 'rows', id: 'companies', title: 'Unternehmen', search: true, statusLabel: 'Stand', text: entries.length > 500 ? 'Angezeigt werden 500 von ' + entries.length + ' Einträgen.' : entries.length ? 'Zuerst laufende Themen nach Termin, dann frühere, die jüngsten oben.' : 'Noch kein Unternehmen.' + (edit ? ' „Neues Unternehmen“ legt das erste an.' : ''),
+      columns: [{ key: 'name', label: 'Unternehmen' }, { key: 'nextStep', label: 'Nächster Schritt' }, { key: 'questions', label: 'Offen', as: 'chip', tone: 'warn' }, { key: 'deals', label: 'Vorgänge' }, { key: 'last', label: 'Zuletzt' }],
+      rows: entries.slice(0, 500).map((x, n) => { const d = x.next, late = !!d && isOverdue(d), open = x.deals.reduce((s, y) => s + openCount(y.id), 0), past = x.deals.length - x.live.length;
+        return { id: String(n + 1), avatar: cut(x.name, 120), note: cut(x.note, 200) || undefined, open: x.open, status: ['Laufend', 'Früher', 'Kontakt'][x.rank], tone: x.rank ? 'neutral' : late ? 'warn' : 'ok',
+          cells: { name: x.name, nextStep: nextOf(d), questions: open ? plural(open, 'Frage', 'Fragen') : '', deals: [x.live.length && x.live.length + ' laufend', past && past + ' früher'].filter(Boolean).join(', '), last: german(x.last) },
+          ...(d?.dueDate ? { hints: { nextStep: { text: german(d.dueDate) + (late ? ' · überfällig' : ''), icon: 'calendar', ...(late ? { tone: 'warn' } : {}) } } } : {}) }; }), actions: [] }] });
+}
+
+if (b.page === 'companies') {
+  const g = companyByItem(state, b.item); if (!g) return gone('Dieses Unternehmen gibt es nicht mehr.');
+  const ids = new Set(g.contacts.map(c => Number(c.id))), deals = state.deals.filter(d => ids.has(Number(d.contactId))).sort(dealOrder), live = deals.filter(d => !isClosed(d)), next = nextDeal(live), late = !!next && isOverdue(next);
+  const asked = questions.filter(e => ids.has(Number(state.dealById.get(Number(e.dealId)).contactId))), dates = datesOf(deals), first = dates[0], last = dates[dates.length - 1];
+  // Alles, was mit diesem Unternehmen war, in einem Verlauf; offene Fragen stehen darüber.
+  const history = deals.flatMap(d => state.entriesOf(d.id).filter(e => !isOpenQuestion(e)).map(e => ({ e, d }))).sort((a, c) => String(c.e.date).localeCompare(String(a.e.date)) || Number(c.e.id) - Number(a.e.id));
+  const nameOf = c => c.name || 'Allgemein', person = next ?? deals[0], h = g.head;
+  return page({ title: cut(g.name, 80), counts, avatar: g.name, subtitle: [g.people.length && plural(g.people.length, 'Person', 'Personen'), deals.length && plural(deals.length, 'Vorgang', 'Vorgänge')].filter(Boolean).join(' · ') || undefined, status: live.length ? { label: 'Laufend', tone: late ? 'warn' : 'ok' } : { label: deals.length ? 'Früher' : 'Kontakt', tone: 'neutral' }, sections: [
+    ...(edit ? [{ type: 'form', id: 'new', title: 'Neuer Vorgang', collapsed: true, primary: true, submit: { label: 'Anlegen', action: 'deal-new' }, fields: [
+      { name: 'title', label: 'Worum geht es?', type: 'text', required: true, placeholder: 'Workshop für das Führungsteam' },
+      { name: 'contact', label: 'Mit wem?', type: 'select', required: true, default: String((person ? state.contactById.get(Number(person.contactId)) : g.contacts[0]).id), options: [...g.contacts.slice(0, 199).map(c => ({ value: String(c.id), label: cut(nameOf(c), 120) })), { value: 'new', label: 'Neue Person (unten eintragen)' }] },
+      { name: 'name', label: 'Neue Person: Name', type: 'text', half: true }, { name: 'email', label: 'Neue Person: E-Mail', type: 'email', half: true },
+      { name: 'nextStep', label: 'Nächster Schritt', type: 'text', half: true }, { name: 'dueDate', label: 'Termin', type: 'date', half: true }, stageField('Kontakt'), { name: 'owner', label: 'Zuständig', type: 'text', half: true, default: line(b.viewer?.name, 120) || undefined }, { name: 'text', label: 'Erste Notiz', type: 'textarea' }] },
+    { type: 'form', id: 'person', title: 'Neue Person', collapsed: true, submit: { label: 'Anlegen', action: 'person-new' }, fields: contactFields().filter(x => x.name !== 'company').map(x => x.name === 'name' ? { ...x, required: true } : x.name === 'role' ? { ...x, half: true } : x) },
+    { type: 'form', id: 'edit', title: 'Bearbeiten', collapsed: true, submit: { label: 'Speichern', action: 'company-edit' }, fields: [
+      { name: 'company', label: 'Unternehmen', type: 'text', required: true, default: g.name, help: 'Gilt für alle Personen. Gibt es ein Unternehmen mit diesem Namen schon, werden beide zusammengeführt.' },
+      { name: 'email', label: 'E-Mail (Zentrale)', type: 'email', half: true, default: h?.email || undefined }, { name: 'phone', label: 'Telefon (Zentrale)', type: 'text', half: true, default: h?.phone || undefined }, { name: 'note', label: 'Notiz', type: 'textarea', default: h?.note || undefined }] }] : []),
+    ...(asked.length ? [{ type: 'timeline', id: 'questions', title: 'Offene Fragen', entries: asked.slice(0, 200).map(e => { const d = state.dealById.get(Number(e.dealId)); return { id: String(e.id), icon: 'question', title: cut(e.text, 300), ...(String(e.text).length > 300 ? { text: e.text } : {}), date: german(e.date) || undefined,
+      note: cut([d.title, e.author && 'gefragt von ' + e.author].filter(Boolean).join(' · '), 300), open: { page: 'deals', item: String(d.id) }, ...(edit ? { reply: REPLY } : {}) }; }) }] : []),
+    { type: 'rows', id: 'deals', title: 'Vorgänge', text: deals.length ? undefined : 'Noch kein Vorgang.', statusLabel: 'Stufe', columns: DEAL_COLUMNS, rows: dealRows(deals.slice(0, 500), d => ({ page: 'deals', item: String(d.id) })).map(r => ({ ...r, avatar: undefined, note: cut(state.contactById.get(Number(state.dealById.get(Number(r.id)).contactId)).name, 200) || undefined })), actions: [] },
+    ...(g.people.length ? [{ type: 'rows', id: 'people', title: 'Personen', columns: [{ key: 'name', label: 'Person' }, { key: 'email', label: 'E-Mail' }, { key: 'phone', label: 'Telefon' }], rows: g.people.slice().sort((a, c) => nameOf(a).localeCompare(nameOf(c), 'de')).slice(0, 500).map(c => ({ id: String(c.id), avatar: cut(nameOf(c), 120), note: cut(c.role, 200) || undefined, open: { page: 'contacts', item: String(c.id) }, cells: { name: nameOf(c), email: c.email || '', phone: c.phone || '' } })), actions: [] }] : []),
+    { type: 'timeline', id: 'history', title: 'Verlauf', text: history.length > 100 ? 'Angezeigt werden die neuesten 100 von ' + history.length + ' Einträgen.' : history.length ? undefined : 'Noch kein Eintrag.', entries: history.slice(0, 100).map(({ e, d }) => ({ id: String(e.id), icon: ICON[e.kind] ?? 'note', date: german(e.date) || undefined,
+      title: e.kind === 'Frage' || e.kind === STAGE_CHANGE ? cut(e.text, 300) : e.kind, text: e.kind === 'Frage' ? cut(e.answer, 4000) : e.kind === STAGE_CHANGE ? undefined : cut(e.text, 4000), note: cut([d.title, e.author].filter(Boolean).join(' · '), 300), open: { page: 'deals', item: String(d.id) } })) },
+    ...(next ? [{ type: 'status', id: 'glance', title: 'Auf einen Blick', highlight: true, items: [{ label: 'Nächster Schritt', value: nextOf(next) }, ...(next.dueDate ? [{ label: 'Termin', icon: 'calendar', value: german(next.dueDate) + (late ? ' · überfällig' : ''), ...(late ? { tone: 'warn' } : {}) }] : []), { label: 'Vorgang', value: next.title }] }] : []),
+    { type: 'status', id: 'company', title: 'Unternehmen', items: [h?.email && { label: 'E-Mail', value: h.email, copy: true, icon: 'mail' }, h?.phone && { label: 'Telefon', value: h.phone, copy: true, icon: 'phone' }, h?.note && { label: 'Notiz', value: cut(h.note, 500) },
+      { label: 'Vorgänge', value: [live.length && live.length + ' laufend', deals.length - live.length && deals.length - live.length + ' früher'].filter(Boolean).join(', ') || 'keine' }, last && { label: 'Zuletzt', value: german(last) }, first && first !== last && { label: 'Zuerst', value: german(first) }].filter(Boolean) },
+  ] });
+}
 
 if (b.page === 'deals' && b.item === undefined) {
   const deals = [...state.deals].sort(dealOrder);
@@ -133,7 +186,7 @@ if (b.page === 'deals') {
       stageField(stageOf(d.stage) ?? 'Kontakt'), { name: 'nextStep', label: 'Nächster Schritt', type: 'text', half: true, default: d.nextStep || undefined }, { name: 'dueDate', label: 'Termin', type: 'date', half: true, default: d.dueDate || undefined },
       { name: 'owner', label: 'Zuständig', type: 'text', half: true, default: d.owner || undefined }] }] : []),
     { type: 'timeline', id: 'history', title: 'Verlauf', text: shown.length > 200 ? 'Angezeigt werden die neuesten 200 von ' + shown.length + ' Einträgen.' : shown.length ? undefined : 'Noch kein Eintrag.', entries: shown.slice(0, 200).map(entry) },
-    { type: 'status', id: 'glance', title: 'Auf einen Blick', highlight: true, items: [{ label: 'Nächster Schritt', value: d.nextStep || (isClosed(d) ? 'Abgeschlossen' : 'Noch keiner') }, ...(d.dueDate ? [{ label: 'Termin', icon: 'calendar', value: german(d.dueDate) + (isOverdue(d) ? ' · überfällig' : ''), ...(isOverdue(d) ? { tone: 'warn' } : {}) }] : []), ...(d.owner ? [{ label: 'Zuständig', value: d.owner }] : [])] },
+    { type: 'status', id: 'glance', title: 'Auf einen Blick', highlight: true, items: [{ label: 'Nächster Schritt', value: isClosed(d) ? d.nextStep || 'Abgeschlossen' : nextOf(d) }, ...(d.dueDate ? [{ label: 'Termin', icon: 'calendar', value: german(d.dueDate) + (isOverdue(d) ? ' · überfällig' : ''), ...(isOverdue(d) ? { tone: 'warn' } : {}) }] : []), ...(d.owner ? [{ label: 'Zuständig', value: d.owner }] : [])] },
     ...(c ? [contactCard(c, { title: cut(c.name || c.company, 120), avatar: cut(c.name || c.company, 120), text: [c.role, c.name && c.company].filter(Boolean).join(', ') || undefined })] : []),
   ] });
 }
@@ -146,21 +199,23 @@ if (b.page === 'questions' && b.item === undefined) return page({ title: 'Offene
   }) }] });
 
 if (b.page === 'contacts' && b.item === undefined) {
-  const list = [...state.contacts].sort((a, c) => who(a).localeCompare(who(c), 'de'));
+  // Sortiert nach dem, was in der ersten Spalte steht.
+  const shown = c => c.name || c.company, list = [...state.contacts].sort((a, c) => shown(a).localeCompare(shown(c), 'de'));
   return page({ title: 'Kontakte', ...LIST, sections: [
     ...(edit ? [{ type: 'form', id: 'new', title: 'Neuer Kontakt', collapsed: true, primary: true, submit: { label: 'Anlegen', action: 'contact-new' }, fields: contactFields() }] : []),
-    { type: 'rows', id: 'contacts', title: 'Kontakte', search: true, text: list.length > 500 ? 'Angezeigt werden 500 von ' + list.length + ' Kontakten.' : manage && list.length ? 'Löschen entfernt den Kontakt endgültig, samt seinen Vorgängen und deren Verlauf.' : list.length ? undefined : 'Noch kein Kontakt.',
-      columns: [{ key: 'name', label: 'Kontakt' }, { key: 'email', label: 'E-Mail' }, { key: 'phone', label: 'Telefon' }, { key: 'deals', label: 'Laufende Vorgänge' }],
-      rows: list.slice(0, 500).map(c => ({ id: String(c.id), note: cut([c.role, c.name && c.company].filter(Boolean).join(', '), 200) || undefined, avatar: cut(c.name || c.company, 120), open: { item: String(c.id) }, cells: { name: c.name || c.company, email: c.email || '', phone: c.phone || '', deals: String(running.filter(d => Number(d.contactId) === Number(c.id)).length) } })),
+    { type: 'rows', id: 'contacts', title: 'Kontakte', search: true, text: list.length > 500 ? 'Angezeigt werden 500 von ' + list.length + ' Kontakten.' : list.length ? 'Alphabetisch nach Name.' + (manage ? ' Löschen entfernt den Kontakt endgültig, samt seinen Vorgängen und deren Verlauf.' : '') : 'Noch kein Kontakt.',
+      columns: [{ key: 'name', label: 'Kontakt' }, { key: 'company', label: 'Unternehmen' }, { key: 'email', label: 'E-Mail' }, { key: 'phone', label: 'Telefon' }],
+      rows: list.slice(0, 500).map(c => ({ id: String(c.id), note: cut(c.role, 200) || undefined, avatar: cut(shown(c), 120), open: { item: String(c.id) }, cells: { name: shown(c), company: c.company || '', email: c.email || '', phone: c.phone || '' } })),
       actions: manage ? [{ label: 'Löschen', action: 'contact-delete', danger: true }] : [] }] });
 }
 
 if (b.page === 'contacts') {
   const c = state.contactById.get(Number(b.item)); if (!c) return gone('Diesen Kontakt gibt es nicht mehr.');
-  const deals = state.deals.filter(d => Number(d.contactId) === Number(c.id)).sort(dealOrder);
+  const deals = state.deals.filter(d => Number(d.contactId) === Number(c.id)).sort(dealOrder), g = companyByItem(state, c.id);
   return page({ title: cut(c.name || c.company, 80), counts, avatar: cut(c.name || c.company, 120), subtitle: [c.role, c.name && c.company].filter(Boolean).join(', ') || undefined, sections: [
     ...(edit ? [{ type: 'form', id: 'edit', title: 'Kontakt bearbeiten', collapsed: true, submit: { label: 'Speichern', action: 'contact-edit' }, fields: contactFields(c) }] : []),
     { type: 'rows', id: 'deals', title: 'Vorgänge', text: deals.length ? undefined : 'Noch kein Vorgang.', statusLabel: 'Stufe', columns: DEAL_COLUMNS.filter(x => x.key !== 'owner'), rows: dealRows(deals.slice(0, 500), d => ({ page: 'deals', item: String(d.id) })).map(r => ({ ...r, avatar: undefined, note: undefined })), actions: [] },
+    ...(g ? [{ type: 'rows', id: 'company', title: 'Unternehmen', columns: [{ key: 'name', label: 'Unternehmen' }, { key: 'people', label: 'Personen' }], rows: [{ id: String(g.id), avatar: g.name, open: { page: 'companies', item: String(g.id) }, cells: { name: g.name, people: String(g.people.length) } }], actions: [] }] : []),
     contactCard(c, { title: 'Kontaktdaten', text: c.email || c.phone || c.note ? undefined : 'Noch keine hinterlegt.' }),
   ] });
 }

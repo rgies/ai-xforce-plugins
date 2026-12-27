@@ -25,11 +25,14 @@ const plan = () => {
   // Formulare schicken leere Felder nicht mit: Ein angezeigtes, geleertes Feld wird geleert.
   const all = (...keys) => Object.fromEntries(keys.map(k => [k, v[k] ?? '']));
   const answered = b.action.match(/^answer-(\d{1,15})$/);
+  const company = () => companyByItem(state, b.item) ?? no(404, 'Unternehmen nicht gefunden.');
   if (b.action === 'deal-new') {
     may(2);
+    // In der Akte eines Unternehmens steht die Firma fest.
+    if (b.page === 'companies') v.company = company().name;
     let found = v.contact && v.contact !== 'new' ? contact(v.contact) : null, create = null;
     if (!found) {
-      const c = contactRow(null, all('name', 'company', 'email', 'phone')), hits = findContacts(state, c);
+      const c = newContact(state, all('name', 'company', 'email', 'phone')), hits = findContacts(state, c);
       // Einen eindeutig vorhandenen Kontakt nicht doppelt anlegen. Nur eine Firma reicht dafür nicht, wenn dort schon Personen stehen.
       if (hits.length === 1 && (c.name || !hits[0].name)) found = hits[0]; else create = { id: -1, row: c };
     }
@@ -55,8 +58,32 @@ const plan = () => {
     const d = answered ? dealRow(old, all('nextStep', 'dueDate'), author, '') : null;
     return save({ deal: { id: Number(old.id), row: d?.changed ? d.row : null }, entries: [answerRow(e, v.text, author)], message: 'Antwort gespeichert.' });
   }
-  if (b.action === 'contact-new') { may(2); const row = contactRow(null, all('name', 'company', 'role', 'email', 'phone', 'note')); return save({ contact: { id: -1, row }, message: 'Kontakt angelegt.', open: 'contact' }); }
+  if (b.action === 'contact-new') { may(2); const row = newContact(state, all('name', 'company', 'role', 'email', 'phone', 'note')); return save({ contact: { id: -1, row }, message: 'Kontakt angelegt.', open: 'contact' }); }
   if (b.action === 'contact-edit') { may(2); const c = contact(b.item); return save({ contact: { id: Number(c.id), row: contactRow(c, all('name', 'company', 'role', 'email', 'phone', 'note')) }, message: 'Gespeichert.' }); }
+  if (b.action === 'company-new') {
+    may(2);
+    const row = newContact(state, all('name', 'company', 'role', 'email', 'phone', 'note')); if (!row.company) no(400, 'Name des Unternehmens fehlt.');
+    const old = companiesOf(state).find(g => g.key === norm(row.company)), hits = old ? findContacts(state, row) : [];
+    // Nichts doppelt anlegen: bekanntes Unternehmen ohne neue Person, oder die Person gibt es dort schon.
+    if (old && (!row.name || hits.length)) return { route: 'respond', status: 200, body: { version: 1, message: row.name ? row.name + ' gibt es schon, nichts angelegt.' : 'Dieses Unternehmen gibt es schon, nichts angelegt.', open: { page: 'companies', item: String(old.id) } } };
+    return save({ contact: { id: -1, row }, message: old ? 'Person bei „' + old.name + '“ angelegt.' : 'Unternehmen angelegt.', open: 'company' });
+  }
+  if (b.action === 'person-new') {
+    may(2);
+    const g = company(), row = contactRow(null, { ...all('name', 'role', 'email', 'phone', 'note'), company: g.name }); if (!row.name) no(400, 'Name fehlt.');
+    const twin = findContacts(state, row)[0]; if (twin) no(409, 'Diesen Kontakt gibt es schon: ' + who(twin) + '.');
+    return save({ contact: { id: -1, row }, message: 'Person angelegt.' });
+  }
+  if (b.action === 'company-edit') {
+    may(2);
+    const g = company(), name = line(v.company, 120) || no(400, 'Name des Unternehmens fehlt.'), own = all('email', 'phone', 'note'), target = companiesOf(state).find(x => x.key === norm(name) && x.key !== g.key);
+    // Der Name steht bei jeder Person. Trägt ein anderes Unternehmen ihn schon, gehören danach beide zusammen.
+    const spelled = target ? target.name : name, plain = c => Object.fromEntries([...Object.keys(CONTACT), 'note'].map(k => [k, String(c[k] ?? '')]));
+    const contacts = g.people.filter(c => c.company !== spelled).map(c => ({ id: Number(c.id), row: { ...plain(c), company: spelled } }));
+    if (g.head) contacts.push({ id: Number(g.head.id), row: contactRow(g.head, { ...own, company: spelled }) });
+    else if (own.email || own.phone || own.note) contacts.push({ id: -1, row: contactRow(null, { ...own, company: spelled }) });
+    return save({ contacts, message: target ? 'Mit „' + target.name + '“ zusammengeführt.' : 'Gespeichert.' });
+  }
   if (b.action === 'deal-delete') { may(3); const d = deal(b.rowId); return { route: 'delete', dealIds: [Number(d.id)], contactId: -1, message: 'Vorgang mit Verlauf gelöscht.' }; }
   if (b.action === 'contact-delete') {
     may(3);
