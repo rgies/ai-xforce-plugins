@@ -16,6 +16,8 @@ const fresh = (text, subject) => {
   return head.length >= 3 ? head : text.slice(0, 1500);
 };
 const first = v => Array.isArray(v) ? String(v[0] ?? '') : String(v ?? '');
+// Verschobene ältere E-Mails meldet der Server als neu: Es zählt nur, was ab dem Tag der Verbindung geschrieben wurde. Vermerke bleiben 30 Tage, danach schützt das Alter vor Dubletten.
+const DAY = 86400000, oldest = b => new Date(Math.max((Date.parse(b.createdAt ?? '') || 0) - DAY, Date.now() - 29 * DAY)).toISOString();
 const out = [];
 for (const { json: m } of $('Start').all()) {
   const box = boxes.find(b => Number(b.id) === Number(m.mailboxId)); if (!box) continue;
@@ -30,6 +32,7 @@ for (const { json: m } of $('Start').all()) {
     : (h('auto-submitted') && !/^no\b/i.test(h('auto-submitted'))) || h('x-autoreply') || h('x-autorespond') ? 'automatische Antwort'
     : /\bdmarc=fail\b/i.test(h('authentication-results')) ? 'Absender nicht vertrauenswürdig'
     : !outside.length ? 'intern'
+    : at < oldest(box) ? 'alte E-Mail'
     : bulk && !people.has(from.email) ? 'Newsletter oder automatische Nachricht'
     : box.unknown === 'ignore' && !contactsFor(contacts, emails).length ? 'unbekannter Kontakt' : '';
   const base = { mailboxId: Number(box.id), messageId, receivedAt: at, attempts: 0 };

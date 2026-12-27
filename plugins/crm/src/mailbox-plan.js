@@ -12,10 +12,12 @@ const v = j.values && typeof j.values === 'object' ? j.values : {}, address = ed
 if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) return fail(400, 'E-Mail-Adresse ungültig.');
 if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(host)) return fail(400, 'IMAP-Server ungültig: nur der Name, z. B. imap.example.org.');
 if (!Number.isInteger(port) || port < 1 || port > 65535) return fail(400, 'Port ungültig (üblich: 993).');
-// Mehrere Ordner mit Komma; INBOX heißt überall gleich, alle anderen Namen gibt der Anbieter vor.
-const folders = [...new Map(String(v.folder ?? '').split(/[,;\n]/).map(x => text(x, 120)).filter(Boolean).map(x => /^inbox$/i.test(x) ? 'INBOX' : x).map(x => [x.toLowerCase(), x])).values()], folder = folders.join(', ') || 'INBOX';
+// Ordner: angekreuzt (JSON-Liste) oder als Text mit Komma; ohne Angabe bleiben die bisherigen. INBOX heißt überall gleich, alle anderen Namen gibt der Anbieter vor.
+const raw = v.folder === undefined ? null : String(v.folder), listed = raw?.startsWith('[') ? (() => { try { return JSON.parse(raw); } catch { return null; } })() : null;
+const folders = [...new Map((Array.isArray(listed) ? listed : (raw ?? '').split(/[,;\n]/)).map(x => text(x, 120)).filter(Boolean).map(x => /^inbox$/i.test(x) ? 'INBOX' : x).map(x => [x.toLowerCase(), x])).values()];
+if (Array.isArray(listed) && !folders.length) return fail(400, 'Bitte mindestens einen Ordner ankreuzen.');
 if (folders.length > 10) return fail(400, 'Höchstens 10 Ordner je Postfach.');
-const twins = boxes.filter(b => String(b.address).toLowerCase() === address && String(b.host) === host && String(b.login) === login), old = edited ?? twins.find(b => b.folder === folder) ?? twins[0];
+const twins = boxes.filter(b => String(b.address).toLowerCase() === address && String(b.host) === host && String(b.login) === login), old = edited ?? twins.find(b => b.folder === folders.join(', ')) ?? twins[0], folder = folders.length ? folders.join(', ') : raw === null ? old?.folder || '' : 'INBOX';
 // Das gespeicherte Passwort geht nie an einen anderen Server oder Benutzer.
 if (edited && !password && (String(edited.host) !== host || Number(edited.port) !== port || String(edited.login) !== login)) return fail(400, 'Für einen anderen Server oder Benutzernamen bitte auch das Passwort eingeben.');
 if (!old && !password) return fail(400, 'Passwort fehlt.');
@@ -23,5 +25,5 @@ if (!old && boxes.length >= 20) return fail(409, 'Höchstens 20 Postfächer.');
 if (password.length > 1024) return fail(400, 'Passwort zu lang.');
 const row = { address, host, port, login, folder, unknown: v.unknown === 'ignore' ? 'ignore' : 'check' }, data = { host, port, user: login, ...(password ? { password } : {}), secure: port === 993, allowUnauthorizedCerts: false };
 const reuse = old && ID.test(old.credentialId);
-return [{ json: { route: 'save', edited: !!edited, box: { ...(old ?? { id: -1, credentialId: '', workflowId: '', status: '', lastMailAt: '', folderState: '' }), ...row }, created: !reuse, workflowUrl: base + '/workflows/' + (old && ID.test(old.workflowId) ? old.workflowId : 'none'),
+return [{ json: { route: 'save', edited: !!edited, box: { ...(old ?? { id: -1, credentialId: '', workflowId: '', status: '', lastMailAt: '', folderState: '', folders: '' }), ...row }, created: !reuse, workflowUrl: base + '/workflows/' + (old && ID.test(old.workflowId) ? old.workflowId : 'none'),
   method: reuse ? 'PATCH' : 'POST', url: base + '/credentials' + (reuse ? '/' + old.credentialId : ''), request: reuse ? { data, isPartialData: true } : { name: 'plugin crm · Postfach ' + address, type: 'imap', data } } }];
