@@ -35,7 +35,7 @@ Das CRM hält sich selbst aus deinen E-Mails aktuell, nachts, stündlich oder so
 3. *Ordner:* Beim Verbinden wählt das CRM den Posteingang und den Ordner für Gesendetes aus, denn mit deinen Antworten und Angeboten kennt es beide Seiten. Unter **Bearbeiten** kreuzt du andere an, höchstens 10. Diese Auswahl braucht das freie n8n-Zusatzpaket [`n8n-nodes-imap`](https://www.npmjs.com/package/n8n-nodes-imap) (in n8n: *Settings → Community nodes → Install*). Ohne das Paket liest das CRM zunächst nur den Posteingang, und du trägst die Ordner unter **Bearbeiten** mit Komma getrennt ein, z. B. `INBOX, Gesendete Objekte` oder `INBOX, [Gmail]/Gesendet`; der Name muss genau stimmen.
 4. *E-Mails von Unbekannten:* „Prüfen“ legt neue Anfragen an. „Nicht auswerten“ beachtet nur Kontakte, die schon im CRM stehen; das passt für Postfächer mit viel Privatem.
 
-5. *Takt und Kosten:* Unter **Abgleich einstellen** wählst du, wann neue E-Mails ausgewertet werden:
+5. *Takt und Kosten:* Unter **KI-Auswertung einstellen** wählst du, wann neue E-Mails ausgewertet werden:
 
 | Takt | Wann | Passt für |
 |---|---|---|
@@ -60,6 +60,14 @@ Gelesen wird ab dem Tag der Verbindung. Ältere E-Mails übergeht das CRM, auch 
 - Von den übrigen speichert es Absender, Betreff und den neuen Text ohne Zitate (höchstens 3.000 Zeichen, nie Anhänge) bis zum nächsten Abgleich. Dann geht der Text an das Systemmodell *Schnell* und wird hier gelöscht. Vermerke ohne Inhalt verschwinden nach 30 Tagen.
 - Ein Aufruf je Firma mit neuen E-Mails, dazu nachts einer je Vorgang, in dem es etwas zusammenzufassen gibt. Höchstens so viele am Tag, wie das Tageslimit erlaubt.
 - E-Mails sind fremder Inhalt. Das Modell hat keine Werkzeuge, es macht nur Vorschläge, die das Plugin prüft. Eine gefälschte E-Mail kann trotzdem einen falschen Eintrag auslösen: Vor Zahlungen oder Zusagen die Quelle ansehen.
+
+## Lage je Unternehmen
+Oben in der Akte steht in höchstens drei Sätzen, worum es geht, was offen ist und was als Nächstes ansteht. Fehlt einem laufenden Vorgang der nächste Schritt, macht die KI einen **Vorschlag**; eingetragen wird er nicht.
+
+- *Einschalten:* *Einstellungen → Plugins → CRM → KI-Auswertung einstellen → Lage je Unternehmen*. Mit verbundenem Postfach ist sie von Anfang an eingeschaltet, sonst aus. Beim Speichern beginnt der erste Lauf sofort, danach läuft er jede Nacht um 2:05 Uhr.
+- *Kosten:* ein Modellaufruf je Unternehmen, aber nur, wenn sich seit der letzten Lage etwas geändert hat. Je Lauf höchstens das halbe Tageslimit, laufende Kunden zuerst; bei vielen Unternehmen dauert der erste Durchgang deshalb mehrere Nächte. Mit einem kleinen Modell meist deutlich unter 0,001 $ je Aufruf.
+- *Was das Modell sieht:* Vorgänge, die neuesten 12 Einträge, offene Fragen, Namen und Funktionen. Keine E-Mail-Adressen, keine Telefonnummern.
+- *Grenzen:* Eine Lage mit einer Zahl, die nicht im CRM steht, wird verworfen. Trotzdem kann eine Zusammenfassung danebenliegen: Verbindlich sind Vorgänge und Verlauf. Kam nach der letzten Lage etwas dazu, steht „seitdem gab es Neues“ dabei. Unternehmen, bei denen nichts läuft und nur ein Eintrag steht, bekommen keine.
 
 ## So arbeitest du damit
 - **Unternehmen** (Startseite): ein Eintrag je Firma. Zuerst laufende Themen nach Termin, dann frühere (die jüngsten oben), dann reine Kontakte. Die Suche findet auch Personen; wer zu keiner Firma gehört, steht für sich.
@@ -96,7 +104,7 @@ Steht ein Unternehmen doppelt in der Liste, öffne eines davon, wähle **Bearbei
 | KI-Mitarbeiter: „in Läufen von außen nicht verfügbar“ | Lauf kam von einem fremden Absender | gewollt; intern beauftragen |
 
 ## Daten und Betrieb ohne Portal
-- Tabellen *plugin crm · Contacts*, *· Deals*, *· Entries*, auch direkt in n8n pflegbar: `Deals.contactId` und `Entries.dealId` verweisen auf die `id`, Datumsfelder sind Text `JJJJ-MM-TT`, eine offene Frage ist ein Eintrag mit `kind` = `Frage` und leerem `answer`. Ein Unternehmen hat keine eigene Tabelle: Es sind alle Zeilen in *Contacts* mit derselben `company`; eine Zeile ohne `name` trägt seine eigenen Angaben (Zentrale, Notiz).
+- Tabellen *plugin crm · Contacts*, *· Deals*, *· Entries*, auch direkt in n8n pflegbar: `Deals.contactId` und `Entries.dealId` verweisen auf die `id`, Datumsfelder sind Text `JJJJ-MM-TT`, eine offene Frage ist ein Eintrag mit `kind` = `Frage` und leerem `answer`. Ein Unternehmen hat keine eigene Tabelle: Es sind alle Zeilen in *Contacts* mit derselben `company`; eine Zeile ohne `name` trägt seine eigenen Angaben (Zentrale, Notiz). `brief`, `briefKey` und `briefAt` schreibt nur der Workflow *plugin crm · Briefs*; geleert entsteht die Lage in der nächsten Nacht neu.
 - E-Mail-Abgleich: *· Mailboxes* (Postfächer ohne Passwort), *· Mails* (vorgemerkte E-Mails), *· MailRuns* (Protokoll); `Entries.mailId` ist die Kennung der E-Mail. Je Postfach gibt es einen Workflow *plugin crm · Postfach …*, nicht von Hand ändern. Uhrzeit und Grenzen stehen im Workflow *plugin crm · Mail Sync*.
 - Das Plugin läuft ohne Portal weiter, auch der Abgleich; KI-Mitarbeiter nutzen es dann wie gewohnt.
 - Löschen eines Kontakts entfernt ihn samt Vorgängen und Verlauf endgültig. In Sicherungen der Datenbank bleibt er bis zu deren Ablauf.
