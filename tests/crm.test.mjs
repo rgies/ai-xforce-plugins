@@ -50,7 +50,7 @@ const actions = (r) => r.sections.flatMap((s) => [s.submit?.action, ...(s.action
 
 test("Seiten: jede Stufe bekommt nur ihre Aktionen; Einrichtungsseite ohne Betrachter", () => {
   const d = db(SEED);
-  assert.deepEqual(d.page(null, { action: "describe" }).sections.map((s) => s.id), ["users", "agents", "mail", "mailbox", "sync"]);
+  assert.deepEqual(d.page(null, { action: "describe" }).sections.map((s) => s.id), ["users", "agents", "mail", "ai", "mailbox", "sync"]);
   for (const b of [{ page: "deals" }, { page: "deals", item: "1" }, { page: "questions" }, { page: "contacts" }, { page: "contacts", item: "1" }]) assert.deepEqual(actions(d.page("reader", { action: "describe", ...b })), [], JSON.stringify(b));
   assert.deepEqual(actions(d.page("editor", { action: "describe", page: "deals" })), ["deal-new"]);
   assert.deepEqual(actions(d.page("manager", { action: "describe", page: "contacts" })), ["contact-new", "contact-delete"]);
