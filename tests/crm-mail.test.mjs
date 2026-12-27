@@ -187,6 +187,7 @@ test("Einrichtungsseite: Zustände der Postfächer und Läufe, nie Zugangsdaten"
   assert.ok(!/CR1|RD1/.test(JSON.stringify(s)));
   const form = s.sections.find((x) => x.id === "mailbox-2"); assert.deepEqual([form.title, form.submit.action, form.collapsed], ["b@firma.de bearbeiten", "mailbox-edit-2", true]);
   assert.deepEqual(Object.fromEntries(form.fields.map((f) => [f.name, f.default])), { folder: "INBOX, Sennt", unknown: "check", host: BOX.host, port: String(BOX.port), login: BOX.login, password: undefined });
+  assert.ok(rows("mailboxes").every((r) => r.form.section === "mailbox-" + r.id && s.sections.some((x) => x.id === r.form.section)));
   const many = show(Array.from({ length: 20 }, (_, i) => ({ ...BOX, id: i + 1, address: "p" + i + "@firma.de" })), [{ id: 1, startedAt: ago(30), finishedAt: ago(30) }]).sections;
-  assert.equal(many.length, 12, "Das Portal zeigt höchstens 12 Abschnitte"); assert.match(many.find((x) => x.id === "mailbox").text, /ohne eigenen Knopf/);
+  assert.equal(many.length, 12, "Das Portal zeigt höchstens 12 Abschnitte"); assert.match(many.find((x) => x.id === "mailbox").text, /ohne eigenen Knopf/); assert.equal(many.find((x) => x.id === "mailboxes").rows.filter((r) => r.form).length, 6);
 });
