@@ -18,8 +18,8 @@ const DAY = 86400000, ago = (d) => new Date(Date.now() - d * DAY).toISOString();
 const BOX = { id: 1, address: "vertrieb@firma.de", host: "imap.firma.de", port: 993, login: "vertrieb@firma.de", folder: "INBOX", history: 12, bulk: "skip", credentialId: "CR1", status: "ok", statusText: "", folderState: "", folders: "", createdAt: ago(0) };
 const usage = (n = 10) => ({ usage: { inputTokens: n }, costUsd: 0.001 });
 
-test("Prüfliste, Vertrag 9, keine gespeicherten Läufe, nur lesend", () => {
-  assert.deepEqual(validate(p, "mail-brain"), []); assert.equal(p.pluginApi, 9);
+test("Prüfliste, Vertrag 10, keine gespeicherten Läufe, nur lesend", () => {
+  assert.deepEqual(validate(p, "mail-brain"), []); assert.equal(p.pluginApi, 10); assert.deepEqual(p.profile, { label: "Mein Postfach" });
   assert.deepEqual(p.managed, { table: "Mailboxes", credential: "credentialId" });
   for (const w of p.workflows) assert.deepEqual([w.workflow.settings.saveDataSuccessExecution, w.workflow.settings.saveDataErrorExecution, w.workflow.settings.saveManualExecutions], ["none", "none", false], w.key);
   assert.ok(!p.workflows.some((w) => w.workflow.nodes.some((n) => /emailSend|gmail|outlook/i.test(n.type))));
@@ -140,7 +140,7 @@ test("Antwort: nur vorhandene Quellen, sonst nicht belegt; Ausfall des Modells z
 // ---------------- Seite ----------------
 const page = (boxes, state = [], count) => run("Page", "Describe", { "Read Mailboxes": boxes, "Read State": state, ...(count ? { "Count Mails": [count] } : {}) })[0].body;
 test("Einrichtungsseite: Abschnitte, Zustände, Kosten; nie ein Passwort", () => {
-  const empty = page([]); assert.deepEqual([empty.title, empty.status.label, empty.sections.map((s) => s.id)], ["Mail Brain", "Postfach verbinden", ["mail", "agents", "mailbox"]]);
+  const empty = page([]); assert.deepEqual([empty.title, empty.status.label, empty.sections.map((s) => s.id)], ["Mail Brain", "Postfach verbinden", ["mail", "agents", "mailbox", "settings"]]);
   const many = Array.from({ length: 20 }, (_, i) => ({ ...BOX, id: i + 1, address: i + "@x.de", folders: '["INBOX","Gesendet"]', folderState: S(i ? {} : { done: false }), ...(i === 1 ? { status: "failed", statusText: "kaputt" } : {}) })), full = page(many, [], { total: 1234 });
   assert.ok(full.sections.length <= 12); assert.equal(full.status.label, "Postfach prüfen"); assert.match(full.sections[0].body, /1\.234 E-Mails/); const rows = full.sections.find((s) => s.id === "mailboxes").rows; assert.deepEqual(rows.slice(0, 2).map((r) => r.status), ["Liest ein", "Gestört"]);
   assert.deepEqual(full.sections.find((s) => s.id === "mailbox-1").fields.find((f) => f.name === "folder").options.map((o) => o.label), ["Posteingang", "Gesendet"]);
@@ -151,5 +151,59 @@ test("Einrichtungsseite: Abschnitte, Zustände, Kosten; nie ein Passwort", () =>
 test("Aktionen der Seite: nur Bekanntes, Einstellungen geprüft", () => {
   const act = (body, state = []) => run("Page", "Plan Request", { Webhook: [{ body }], "Read Mailboxes": [BOX], "Read State": state })[0];
   assert.deepEqual([act({ action: "describe" }).route, act({ action: "describe" }).count.scopes], ["describe", ["postfach:1"]]); assert.equal(act({ action: "mailbox-edit-1", values: {} }).call.mailboxId, "1"); assert.equal(act({ action: "x" }).status, 400); assert.equal(act({ action: "describe", page: "x" }).status, 404);
-  assert.deepEqual(act({ action: "settings", values: { keepMonths: "24", dailyQuestions: "50" } }, [{ id: 7, kind: "settings", keepMonths: 12, dailyQuestions: 1 }]), { route: "settings", id: 7, row: { kind: "settings", keepMonths: 24, dailyQuestions: 50 } }); assert.equal(act({ action: "settings", values: { keepMonths: "1", dailyQuestions: "50" } }).status, 400);
+  assert.deepEqual(act({ action: "settings", values: { keepMonths: "24", dailyQuestions: "50" } }, [{ id: 7, kind: "settings", keepMonths: 12, dailyQuestions: 1 }]), { route: "settings", id: 7, row: { kind: "settings", keepMonths: 24, dailyQuestions: 50, personal: "off" } }); assert.equal(act({ action: "settings", values: { keepMonths: "1", dailyQuestions: "50" } }).status, 400);
+});
+
+// ---------------- Persönliche Postfächer ----------------
+const ADA = "portal:" + "a".repeat(40), BEN = "portal:" + "b".repeat(40), ON = [{ id: 1, kind: "settings", keepMonths: 36, dailyQuestions: 100, personal: "on" }];
+const MINE = { ...BOX, id: 11, address: "ada@firma.de", login: "ada@firma.de", owner: ADA, ownerName: "Ada" }, HIS = { ...BOX, id: 12, address: "ben@firma.de", login: "ben@firma.de", owner: BEN, ownerName: "Ben" };
+const own = (person = ADA, over = {}) => ({ ...X, personalChat: true, userContext: { type: "human", personId: person }, ...over });
+test("Persönlich: nur der Besitzer, nur im eigenen Einzelchat, nur auf Wunsch, nur wenn erlaubt", () => {
+  const ask = (input, state = ON, boxes = [BOX, MINE, HIS]) => search({ question: "Was habe ich zugesagt?", ...input }, { boxes, state });
+  assert.deepEqual([ask({ xforce: own(), mailbox: "persönlich" }).scopes, ask({ xforce: own(BEN), mailbox: "mein Postfach" }).scopes], [["postfach:11"], ["postfach:12"]]);
+  const plain = ask({ xforce: own() }); assert.deepEqual([plain.scopes, plain.personal, plain.elsewhere], [["postfach:1"], false, true], "ohne Wunsch nur gemeinsame Postfächer");
+  assert.deepEqual(ask({ xforce: own() }, ON, [MINE, HIS]).scopes, ["postfach:11"], "ohne gemeinsames Postfach das eigene");
+  for (const [xforce, re] of [[own(ADA, { personalChat: false }), /eigenen Einzelchat/], [own(ADA, { personalChat: "true" }), /eigenen Einzelchat/], [own(ADA, { external: true }), /von außen/], [own("portal:" + "c".repeat(40)), /Kein persönliches Postfach/], [own(ADA, { userContext: null }), /Kein persönliches Postfach/]]) assert.match(ask({ xforce, mailbox: "persönlich" }).result.error, re);
+  assert.match(ask({ xforce: own(), mailbox: "persönlich" }, []).result.error, /nicht freigegeben/);
+  // Über die Adresse kommt man nicht an fremde, und ein Aufgabenlauf nicht an eigene; die Fehlermeldung nennt sie nicht.
+  for (const [r, re] of [[ask({ xforce: own(), mailbox: "ben@firma.de" }), /ben@/], [ask({ xforce: own(ADA, { personalChat: false }), mailbox: "ada@firma.de" }), /ada@|ben@/]]) { assert.equal(r.route, "respond"); assert.doesNotMatch(r.result.error, re); }
+  for (const state of [ON, []]) assert.deepEqual(ask({ xforce: own(ADA, { personalChat: false }) }, state).scopes, ["postfach:1"], "gemeinsame Suche kennt keine persönlichen Bereiche");
+  assert.match(ask({ xforce: own(ADA, { personalChat: false }) }, ON, [MINE]).result.error, /Noch kein Postfach/);
+  assert.deepEqual(ask({ xforce: own(), mailbox: "meinefirma" }, ON, [{ ...BOX, address: "info@meinefirma.de" }, MINE]).scopes, ["postfach:1"]);
+});
+test("Persönlich: Jede Antwort mit gelesenen E-Mails trägt xforcePrivate, eine gemeinsame nie", () => {
+  const out = (plan, mails = [{ nr: 1, datum: "2026-11-01", von: "A", betreff: "X" }], data = { found: true, answer: "Ja [1]", sources: [1] }) => run("Tool", "Answer", { "Plan Search": [{ ...PLAN, ...plan }], "Search Mails": [{ ref: "match", total: 1, hits: [hit(1)], ...usage() }], ...(mails ? { Prompt: [{ mails }], "Answer Question": [data ? { data, ...usage() } : { error: "x" }] } : {}) })[0].result;
+  assert.equal(out({ personal: true }).xforcePrivate, true); assert.equal(out({ personal: true }, undefined, null).xforcePrivate, true, "auch die Fundstellen ohne Modell");
+  assert.equal("xforcePrivate" in out({ personal: true }, null), false, "nichts gelesen"); assert.equal("xforcePrivate" in out({ personal: false }), false);
+  assert.match(out({ elsewhere: true }, null).note, /mailbox = persönlich/); assert.equal(out({ elsewhere: true }).note, undefined);
+});
+test("Persönlich: Postfach verwalten nur für sich selbst, Administratoren dürfen nur entfernen", () => {
+  const boxes = [BOX, MINE, HIS], r = plan({ action: "save", values: { ...V, address: "ada2@firma.de" }, owner: ADA, ownerName: "Ada" }, boxes);
+  assert.deepEqual([r.box.owner, r.box.ownerName, r.created, r.request.name], [ADA, "Ada", true, "plugin mail-brain · Persönliches Postfach ada2@firma.de"]);
+  assert.equal(plan({ action: "save", values: V }, boxes).box.owner, "");
+  // Dieselbe Adresse als gemeinsames Postfach bleibt getrennt: eigener Zugang, eigener Bereich.
+  const twin = plan({ action: "save", values: V, owner: ADA }, boxes); assert.deepEqual([twin.box.id, twin.created], [-1, true]);
+  for (const j of [{ action: "check", mailboxId: "12", owner: ADA }, { action: "remove", mailboxId: "12", owner: ADA }, { action: "save", mailboxId: "12", values: V, owner: ADA }, { action: "remove", mailboxId: "1", owner: ADA }, { action: "check", mailboxId: "11" }, { action: "save", mailboxId: "11", values: V }, { action: "check", mailboxId: "11", anyOwner: true }, { action: "remove", mailboxId: "11" }]) assert.equal(plan(j, boxes).status, 404, JSON.stringify(j));
+  assert.equal(plan({ action: "remove", mailboxId: "11", anyOwner: true }, boxes).route, "remove"); assert.equal(plan({ action: "remove", mailboxId: "11", owner: ADA }, boxes).route, "remove");
+  assert.equal(plan({ action: "save", values: V, owner: "admin" }, boxes).status, 400);
+  assert.match(plan({ action: "save", values: V, owner: ADA }, [1, 2, 3].map((id) => ({ ...MINE, id, address: id + "@x.de" }))).body.error, /Höchstens 3/);
+  assert.equal(run("Mailbox", "Login", { Plan: [{ box: MINE, created: false }], Access: [{ credentialId: "CR1" }] }, [{ path: "INBOX" }])[0].row.owner, ADA, "Besitzer bleibt beim Speichern");
+});
+test("Persönlich: Import ruht, solange es nicht erlaubt ist", () => {
+  assert.deepEqual(due([BOX, MINE]).map((d) => d.box), [1]); assert.deepEqual(due([BOX, MINE], { state: ON }).map((d) => d.box), [1, 11]);
+});
+const pageOf = (body, { boxes = [BOX, MINE, HIS], state = ON } = {}) => { const nodes = { Webhook: [{ body }], "Read Mailboxes": boxes, "Read State": state }, plan = run("Page", "Plan Request", nodes)[0]; return { plan, body: plan.route === "describe" ? run("Page", "Describe", { ...nodes, "Plan Request": [plan] })[0].body : plan.body }; };
+test("Profil-Reiter: nur eigene Postfächer; Einrichtungsseite nennt fremde nur mit Namen", () => {
+  const viewer = { personId: ADA, name: "Ada" }, mine = pageOf({ action: "describe", profile: true, viewer });
+  assert.deepEqual([mine.plan.count.scopes, mine.body.sections.map((s) => s.id)], [["postfach:11"], ["about", "mailbox", "mailboxes", "mailbox-11"]]); assert.doesNotMatch(JSON.stringify(mine.body), /ben@|vertrieb@firma|"Ben"/);
+  assert.deepEqual(pageOf({ action: "mailbox-save", profile: true, viewer, values: { a: 1 } }).plan.call, { action: "save", values: { a: 1 }, owner: ADA, ownerName: "Ada" });
+  const admin = pageOf({ action: "describe" }); assert.deepEqual(admin.plan.count.scopes, ["postfach:1"]); assert.doesNotMatch(JSON.stringify(admin.body), /ada@|ben@/);
+  assert.deepEqual(admin.body.sections.find((s) => s.id === "personal").rows.map((r) => r.cells.name), ["Ada", "Ben"]);
+  assert.deepEqual(pageOf({ action: "personal-remove", rowId: "12" }).plan.call, { action: "remove", mailboxId: "12", anyOwner: true });
+  for (const b of [{ profile: true }, { profile: true, viewer: { personId: "admin" } }, { viewer }, { profile: false }, { profile: "true", viewer }]) assert.equal(pageOf({ action: "describe", ...b }).plan.status, 403, JSON.stringify(b));
+  for (const action of ["settings", "personal-remove", "x"]) assert.equal(pageOf({ action, profile: true, viewer, rowId: "12", values: { keepMonths: "12", dailyQuestions: "5" } }).plan.status, 400, action);
+  // Abgeschaltet: verbinden geht nicht, das eigene Postfach entfernen immer.
+  const off = pageOf({ action: "describe", profile: true, viewer }, { state: [] }); assert.deepEqual(off.body.sections.map((s) => s.id), ["about", "mailboxes"]); assert.deepEqual(off.body.sections[1].actions.map((a) => a.action), ["mailbox-remove"]);
+  assert.equal(pageOf({ action: "mailbox-save", profile: true, viewer, values: {} }, { state: [] }).plan.status, 403); assert.equal(pageOf({ action: "mailbox-remove", profile: true, viewer, rowId: "11" }, { state: [] }).plan.route, "mailbox");
+  const many = Array.from({ length: 20 }, (_, i) => ({ ...BOX, id: i + 1, address: i + "@x.de" })); assert.ok(pageOf({ action: "describe" }, { boxes: [...many, MINE] }).body.sections.length <= 12, "eine Seite fasst 12 Abschnitte");
 });

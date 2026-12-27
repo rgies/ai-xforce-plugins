@@ -8,5 +8,5 @@ const sent = found.filter(x => /^(sent([ -]?(messages|items|mail|objects))?|gese
 const b = p.box, folder = b.folder || ['INBOX', ...sent].join(', '), now = new Date().toISOString();
 // Lesestand behalten, Fehler zurücksetzen: Nach dem Speichern wird sofort wieder gelesen.
 const state = Object.fromEntries(Object.entries(parse(b.folderState, {})).filter(([f]) => foldersOf({ folder }).includes(f)).map(([f, s]) => [f, { ...s, ...(ok ? { error: '', tries: 0, at: '' } : {}) }]));
-return [{ json: { ok, missing, write: ok || !p.created, undo: !ok && p.created, statusText, id: Number(b.id), row: { address: b.address, host: b.host, port: Number(b.port), login: b.login, folder, history: Number(b.history), bulk: b.bulk || 'skip', credentialId: $('Access').first().json.credentialId,
+return [{ json: { ok, missing, write: ok || !p.created, undo: !ok && p.created, statusText, id: Number(b.id), row: { address: b.address, host: b.host, port: Number(b.port), login: b.login, folder, history: Number(b.history), bulk: b.bulk || 'skip', owner: b.owner || '', ownerName: b.ownerName || '', credentialId: $('Access').first().json.credentialId,
   status: ok ? 'ok' : 'failed', statusText, checkedAt: now, folderState: JSON.stringify(state), folders: found.length ? JSON.stringify(found) : b.folders || '' } } }];
