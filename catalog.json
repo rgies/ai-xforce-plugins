@@ -11,7 +11,7 @@
    "tier": "official",
    "pluginApi": 8,
    "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/crm-1.6.1.xforce-plugin.json",
-   "sha256": "5d66d55dc6c68dd695a2ca3b627519640680a6edff4ce4a0127af35b6158ae72",
+   "sha256": "599d97c39caea6894f5a7f09fc727d63c307650ad1fa28077df20e5182300b36",
    "access": {
     "internet": [
      "IMAP-Server der verbundenen Postfächer (nur lesend)"

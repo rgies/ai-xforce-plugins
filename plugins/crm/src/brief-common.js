@@ -1,5 +1,5 @@
 // Lage je Unternehmen (Plugin crm): was das Modell sieht und woran Seite und nächtlicher Lauf erkennen, ob sich etwas geändert hat.
-const BRIEF_VERSION = 1;
+const BRIEF_VERSION = 2; // Mit einer neuen Anweisung hochzählen: Dann entstehen alle Lagen neu.
 /** Unternehmen und Personen ohne Firma, jeweils mit ihren Vorgängen. Die Zeile mit der kleinsten Nummer trägt die Lage. */
 const unitsOf = state => [...companiesOf(state), ...state.contacts.filter(c => !norm(c.company)).map(c => ({ id: Number(c.id), name: c.name, head: null, contacts: [c], people: [c] }))].map(g => {
   const ids = new Set(g.contacts.map(c => Number(c.id))), deals = state.deals.filter(d => ids.has(Number(d.contactId))).sort(dealOrder);
