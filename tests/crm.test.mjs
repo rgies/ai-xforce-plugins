@@ -194,3 +194,65 @@ test("Paket: gemeinsame Regeln wortgleich, keine Läufe, keine Modelle, Dokument
   const http = p.workflows.flatMap((w) => w.workflow.nodes.filter((n) => n.type.endsWith("httpRequest")).map((n) => [w.key, n.parameters.nodeCredentialType, n.parameters.url]));
   assert.ok(http.length && http.every(([k, cred, url]) => k === "Mailbox" && cred === "n8nApi" && !/https?:/.test(url)), "HTTP nur an die eigene n8n-API; das Postfach liest nur der IMAP-Knoten");
 });
+
+const FIRMS = {
+  Contacts: [{ id: 1, name: "Erika Muster", company: "Beispiel GmbH & Co. KG", role: "Leitung", email: "erika@beispiel.example", phone: "", note: "" }, { id: 2, name: "Ben Beispiel", company: "beispiel gmbh & co. kg", role: "", email: "", phone: "1", note: "" },
+    { id: 3, name: "Carl Alt", company: "Alt AG", role: "", email: "carl@gmail.com", phone: "", note: "" }, { id: 4, name: "Dora Solo", company: "", role: "", email: "", phone: "", note: "" }, { id: 5, name: "", company: "Leer KG", role: "", email: "", phone: "", note: "" }],
+  Deals: [{ id: 1, title: "Workshop", contactId: 1, stage: "Angebot", nextStep: "Nachfassen", dueDate: "2027-02-02", owner: "" }, { id: 2, title: "Vortrag", contactId: 2, stage: "Bezahlt", nextStep: "", dueDate: "", owner: "" }, { id: 3, title: "Training", contactId: 3, stage: "Beendet", nextStep: "", dueDate: "", owner: "" }],
+  Entries: [{ id: 1, dealId: 1, kind: "Telefonat", text: "Neu", date: "2026-12-18", author: "Erik", source: "", answer: "" }, { id: 2, dealId: 2, kind: "Notiz", text: "Alt", date: "2024-05-01", author: "Erik", source: "", answer: "" }, { id: 3, dealId: 1, kind: "Frage", text: "Budget?", date: "2026-12-20", author: "Bea", source: "", answer: "" }, { id: 4, dealId: 1, kind: "Termin", text: "Kommt", date: "2027-03-01", author: "Erik", source: "", answer: "" }] };
+
+test("Unternehmen: entstehen aus den Kontakten, laufende zuerst, Personen ohne Firma für sich", () => {
+  const d = db(FIRMS), r = section(d.page("reader", { action: "describe", page: "companies" }), "companies");
+  assert.deepEqual(r.rows.map((x) => [x.cells.name, x.status, x.cells.deals, x.cells.last]), [["Beispiel GmbH & Co. KG", "Laufend", "1 laufend, 1 früher", "18.12.2026"], ["Alt AG", "Früher", "1 früher", ""], ["Dora Solo", "Kontakt", "", ""], ["Leer KG", "Kontakt", "", ""]], "Zuletzt zählt weder künftige Termine noch offene Fragen");
+  assert.equal(r.rows[0].note, "Erika Muster, Ben Beispiel", "über die Suche findet man auch die Person");
+  assert.deepEqual([r.rows[0].open, r.rows[2].open], [{ item: "1" }, { page: "contacts", item: "4" }]);
+  assert.deepEqual(actions(d.page("reader", { action: "describe", page: "companies" })), []);
+  assert.deepEqual(actions(d.page("editor", { action: "describe", page: "companies", item: "1" })), ["deal-new", "person-new", "company-edit", "answer"]);
+});
+test("Unternehmen: Akte mit Personen, Vorgängen, Fragen und gemeinsamem Verlauf; jede Kontaktnummer führt hin", () => {
+  const d = db(FIRMS), a = d.page("editor", { action: "describe", page: "companies", item: "2" });
+  assert.deepEqual([a.title, a.subtitle, a.status.label], ["Beispiel GmbH & Co. KG", "2 Personen · 2 Vorgänge", "Laufend"]);
+  assert.deepEqual(section(a, "history").entries.map((e) => e.id), ["4", "1", "2"]);
+  assert.deepEqual(section(a, "questions").entries.map((e) => e.id), ["3"]);
+  assert.equal(section(a, "people").rows.length, 2);
+  assert.equal(d.page("editor", { action: "describe", page: "companies", item: "4" }).status, 404, "Person ohne Firma hat keine Unternehmensakte");
+  assert.equal(section(d.page("reader", { action: "describe", page: "contacts", item: "2" }), "company").rows[0].open.page, "companies");
+  assert.equal(d.page("editor", { action: "answer", page: "companies", item: "1", rowId: "3", values: { text: "10.000 €" } }).status, 200);
+});
+test("Unternehmen: umbenennen, eigene Angaben, zusammenführen; Personen bleiben unverändert", () => {
+  const d = db(FIRMS), edit = (item, values) => d.page("editor", { action: "company-edit", page: "companies", item, values });
+  assert.equal(d.page("reader", { action: "company-edit", page: "companies", item: "1", values: { company: "X" } }).status, 403);
+  assert.equal(edit("1", { company: "Neu GmbH", phone: "0800" }).message, "Gespeichert.");
+  assert.deepEqual(d.t.Contacts.filter((c) => c.company === "Neu GmbH").map((c) => [c.name, c.email, c.phone, c.role]), [["Erika Muster", "erika@beispiel.example", "", "Leitung"], ["Ben Beispiel", "", "1", ""], ["", "", "0800", ""]]);
+  assert.equal(edit("1", { company: "Neu GmbH", phone: "0900" }).status, 200);
+  assert.equal(d.t.Contacts.filter((c) => !c.name && c.company === "Neu GmbH").length, 1, "die Zeile des Unternehmens wird geändert, nicht verdoppelt");
+  assert.match(edit("3", { company: "neu gmbh" }).message, /Mit „Neu GmbH“ zusammengeführt/);
+  assert.equal(section(d.page("reader", { action: "describe", page: "companies" }), "companies").rows.length, 3);
+  assert.equal(d.t.Deals.length, 3);
+});
+test("Unternehmen: anlegen, neue Person, neuer Vorgang aus der Akte", () => {
+  const d = db(FIRMS), n = d.t.Contacts.length;
+  assert.deepEqual(d.page("editor", { action: "company-new", page: "companies", values: { company: "Beispiel" } }).open, { page: "companies", item: "1" }, "auch ohne Rechtsform erkannt");
+  assert.equal(d.t.Contacts.length, n);
+  const fresh = d.page("editor", { action: "company-new", page: "companies", values: { company: "Frisch e.V.", name: "Fay Frisch" } });
+  assert.deepEqual([fresh.message, fresh.open.page], ["Unternehmen angelegt.", "companies"]);
+  assert.equal(d.page("editor", { action: "person-new", page: "companies", item: "1", values: { name: "Erika Muster" } }).status, 409);
+  assert.equal(d.page("editor", { action: "person-new", page: "companies", item: "1", values: { name: "Gerd Neu" } }).status, 200);
+  assert.equal(d.t.Contacts.at(-1).company, "Beispiel GmbH & Co. KG");
+  const deal = d.page("editor", { action: "deal-new", page: "companies", item: "1", values: { title: "Schulung", contact: "new", name: "Hanna Neu", stage: "Kontakt" } });
+  assert.equal(deal.open.page, "deals");
+  assert.deepEqual([d.t.Contacts.at(-1).name, d.t.Contacts.at(-1).company, d.t.Deals.at(-1).contactId], ["Hanna Neu", "Beispiel GmbH & Co. KG", d.t.Contacts.at(-1).id]);
+  // Ohne Person gilt der Vorgang dem Unternehmen selbst; ein zweiter legt es nicht noch einmal an.
+  for (const title of ["A", "B"]) assert.equal(d.page("editor", { action: "deal-new", page: "companies", item: "1", values: { title, contact: "new", stage: "Kontakt" } }).status, 200);
+  assert.equal(d.t.Contacts.filter((c) => !c.name && c.company.startsWith("Beispiel")).length, 1);
+});
+test("Unternehmen erkennen: Schreibweise und E-Mail-Domain, nie Freemail, nie mehrdeutig", () => {
+  const d = db(FIRMS), add = (v) => { d.page("editor", { action: "contact-new", page: "contacts", values: v }); return d.t.Contacts.at(-1).company; };
+  assert.equal(add({ name: "A", email: "a@beispiel.example" }), "Beispiel GmbH & Co. KG");
+  assert.equal(add({ name: "B", company: "BEISPIEL GmbH" }), "Beispiel GmbH & Co. KG");
+  assert.equal(add({ name: "C", email: "c@gmail.com" }), "");
+  assert.equal(add({ name: "D", company: "Beispiel Süd GmbH", email: "d@beispiel.example" }), "Beispiel Süd GmbH", "eine andere Firma bleibt, was eingetragen wurde");
+  assert.equal(add({ name: "E", email: "e@beispiel.example" }), "", "Domain jetzt mehrdeutig");
+  assert.equal(d.tool({ action: "create", title: "Neu", contact: "Ida", company: "Alt" }).ok, true);
+  assert.equal(d.t.Contacts.at(-1).company, "Alt AG");
+});

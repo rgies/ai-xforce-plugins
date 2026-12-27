@@ -21,7 +21,8 @@ plan.calls.forEach((call, i) => {
   const values = c => Object.fromEntries(Object.keys(CONTACT).map(k => [k, one(c[k], CONTACT[k])]).filter(([, v]) => v));
   const fill = (key, v) => { const c = contactOf(key), add = Object.fromEntries(Object.entries(v).filter(([k]) => !String(c.row[k] ?? '').trim())); if (Object.keys(add).length) contacts.set(key, { ...c, row: contactRow(c.row, add), changed: true }); };
   const createContact = v => { const twin = findContacts(state, v); if (twin.length === 1 && v.email && String(twin[0].email ?? '').toLowerCase() === v.email) { local.set(String(twin[0].id), true); return String(twin[0].id); }
-    const key = 'neu-' + (contacts.size + 1) + '-' + i; contacts.set(key, { key, id: -1, row: contactRow(null, v), changed: true }); local.set(key, true); return key; };
+    const key = 'neu-' + (contacts.size + 1) + '-' + i, row = newContact(state, v); // Die Domain zählt mehr als die Schreibweise in einer Signatur.
+    row.company = companyByDomain(state, v.email) || row.company; contacts.set(key, { key, id: -1, row, changed: true }); local.set(key, true); return key; };
   for (const c of wanted) { const v = values(c), key = Number(c.contact) > 0 && local.has(String(c.contact)) ? String(c.contact) : c.email ? findLocal(c.email) : null; if (key) { if (Object.keys(v).length) fill(key, v); } }
   const partner = m => {
     const emails = m.direction === 'in' ? [m.sender] : m.outside.map(p => p.email), key = emails.map(findLocal).find(Boolean); if (key) return key;

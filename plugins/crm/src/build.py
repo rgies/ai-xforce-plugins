@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.4.0'
+VERSION = '1.5.0'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
 CORE = src('core.js')
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
@@ -79,7 +79,7 @@ def write_chain(nodes, c, plan, x, end):
     """Schreibt Kontakt → Vorgang → Verlauf; jede Stufe nur, wenn der Plan sie enthält. Seite und Werkzeug nutzen dieselbe Kette."""
     P = f"$('{plan}').first().json"
     nodes += [
-        code('Prepare Contact', f"const p = {P};\nreturn [{{ json: p.contact ? {{ write: true, ...p.contact }} : {{ write: false }} }}];", [x, 0]),
+        code('Prepare Contact', f"const p = {P}, list = p.contact ? [p.contact] : p.contacts ?? [];\nreturn list.length ? list.map(c => ({{ json: {{ write: true, ...c }} }})) : [{{ json: {{ write: false }} }}];", [x, 0]),
         iff('Write Contact?', '={{ $json.write === true }}', [x + 220, 0]),
         upsert('Save Contact', 'Contacts', CONTACTS, [x + 440, -120]),
         code('Prepare Deal', f"""// Neuer Kontakt: seine Nummer steht erst nach dem Speichern fest.
@@ -328,27 +328,27 @@ for a, b in [('Webhook', 'Read Contacts'), ('Read Contacts', 'Read Deals'), ('Re
              ('Delete Entries', 'Deals Again'), ('Deals Again', 'Delete Deals'), ('Delete Deals', 'Contact To Delete'), ('Contact To Delete', 'Delete Contact'), ('Delete Contact', 'Deleted'), ('Deleted', 'Respond')]: link(pc, a, b)
 write_chain(pn, pc, 'Plan Request', 1320, """const p = $('Plan Request').first().json;
 // Nach dem Anlegen direkt in die neue Akte.
-const id = p.open === 'deal' ? $('Save Deal').first().json.id : p.open === 'contact' ? $('Save Contact').first().json.id : null;
-return [{ json: { status: 200, body: { version: 1, message: p.message, ...(id !== null ? { open: { item: String(id) } } : {}) } } }];""")
+const id = p.open === 'deal' ? $('Save Deal').first().json.id : p.open ? $('Save Contact').first().json.id : null;
+return [{ json: { status: 200, body: { version: 1, message: p.message, ...(id !== null ? { open: { page: { deal: 'deals', contact: 'contacts', company: 'companies' }[p.open], item: String(id) } } : {}) } } }];""")
 link(pc, 'Saved', 'Respond')
 link(pc, 'Route', 'Prepare Contact', 'Deals To Delete', 'Describe', 'Mailbox Call', 'Settings Row', 'Respond'); link(pc, 'Sync Now?', 'Start Sync', 'Respond')
 pn.append(note("""## 📇 CRM - Seite
-**Funktion:** Seiten des Plugins crm im Portal (`POST /webhook/ai-xforce/plugin/crm`, Header-Auth des Portals): Hauptmenü *CRM* mit *Vorgänge*, *Offene Fragen*, *Kontakte* und der Akte je Eintrag; ohne `page` die Einrichtungsseite für Administratoren, dort auch die Postfächer des E-Mail-Abgleichs (*CRM - Postfach*, *CRM - E-Mail-Abgleich*).
+**Funktion:** Seiten des Plugins crm im Portal (`POST /webhook/ai-xforce/plugin/crm`, Header-Auth des Portals): Hauptmenü *CRM* mit *Unternehmen*, *Vorgänge*, *Offene Fragen*, *Kontakte* und der Akte je Eintrag; ohne `page` die Einrichtungsseite für Administratoren, dort auch die Postfächer des E-Mail-Abgleichs (*CRM - Postfach*, *CRM - E-Mail-Abgleich*).
 
 **Rechte:** Das Portal prüft Person und Stufe und schickt sie als `viewer`. Lesen = ansehen, Bearbeiten = anlegen, ändern, antworten, Verwalten = zusätzlich endgültig löschen. *Describe* bietet nur Erlaubtes an, *Plan Request* prüft jede Schreibaktion erneut.
 
-**Daten:** *plugin crm · Contacts*, *· Deals*, *· Entries*; auch direkt in n8n pflegbar (Datum als JJJJ-MM-TT). Löschen: Verlauf → Vorgänge → Kontakt.
+**Daten:** *plugin crm · Contacts*, *· Deals*, *· Entries*; auch direkt in n8n pflegbar (Datum als JJJJ-MM-TT). Ein Unternehmen sind alle Kontakte mit derselben Firma (`company`); eine Zeile ohne `name` trägt seine eigenen Angaben. Löschen: Verlauf → Vorgänge → Kontakt.
 
 **Läufe** werden nicht gespeichert (Kundendaten).""", 380))
-page_wf = {'name': '📇 CRM - Seite', 'description': 'Seiten des Plugins crm im Hauptmenü des Portals: Vorgänge, offene Fragen und Kontakte ansehen und pflegen (Plugin-API).', 'nodes': pn, 'connections': pc, 'settings': {**SETTINGS, 'callerPolicy': 'none'}}
+page_wf = {'name': '📇 CRM - Seite', 'description': 'Seiten des Plugins crm im Hauptmenü des Portals: Unternehmen, Vorgänge, offene Fragen und Kontakte ansehen und pflegen (Plugin-API).', 'nodes': pn, 'connections': pc, 'settings': {**SETTINGS, 'callerPolicy': 'none'}}
 
 bundle = {'format': 1, 'id': 'crm', 'name': 'CRM', 'version': VERSION, 'pluginApi': 8,
-  'description': 'Einfaches CRM im Hauptmenü: Kontakte, Vorgänge mit Stufe und nächstem Schritt, Verlauf und offene Fragen zum Beantworten. Hält sich auf Wunsch aus E-Mail-Postfächern aktuell: sofort, stündlich oder nachts. Rechte je Benutzer; KI-Mitarbeiter arbeiten über das Werkzeug Crm mit.',
+  'description': 'Einfaches CRM im Hauptmenü: Unternehmen mit Personen, Vorgängen, nächstem Schritt, gemeinsamem Verlauf und offenen Fragen zum Beantworten. Hält sich auf Wunsch aus E-Mail-Postfächern aktuell: sofort, stündlich oder nachts. Rechte je Benutzer; KI-Mitarbeiter arbeiten über das Werkzeug Crm mit.',
   'requires': ['WORKFLOW:Autonomy Gate', 'WORKFLOW:Model Text', 'TABLE:Personnel', 'CREDENTIAL:Portal Header Auth', 'CREDENTIAL:n8n API', 'CONFIG:n8n API Base URL'],
   'access': {'internet': ['IMAP-Server der verbundenen Postfächer (nur lesend)'], 'coreData': ['Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)', 'Name und Recht des angemeldeten Benutzers (vom Portal)', 'n8n-API: Zugang und Lese-Workflow je Postfach anlegen', 'E-Mail-Adressen der KI-Mitarbeiter (gelten beim Abgleich als intern)'],
              'notes': ['Speichert Kontaktdaten und Kundenverlauf in eigenen Tabellen dieser Installation.', 'E-Mail-Abgleich nur mit verbundenem Postfach: Text möglicher Kunden-E-Mails geht an das Systemmodell Schnell (Kosten je Aufruf, Tageslimit einstellbar); danach wird er hier gelöscht.', 'Läufe werden nicht gespeichert.']},
-  'menu': {'label': 'CRM', 'pages': [{'key': 'deals', 'label': 'Vorgänge'}, {'key': 'questions', 'label': 'Offene Fragen'}, {'key': 'contacts', 'label': 'Kontakte'}],
-           'levels': {'reader': 'Vorgänge, Fragen und Kontakte ansehen.', 'editor': 'Zusätzlich anlegen, ändern und Fragen beantworten.', 'manager': 'Zusätzlich Vorgänge und Kontakte endgültig löschen.'}},
+  'menu': {'label': 'CRM', 'pages': [{'key': 'companies', 'label': 'Unternehmen'}, {'key': 'deals', 'label': 'Vorgänge'}, {'key': 'questions', 'label': 'Offene Fragen'}, {'key': 'contacts', 'label': 'Kontakte'}],
+           'levels': {'reader': 'Unternehmen, Vorgänge, Fragen und Kontakte ansehen.', 'editor': 'Zusätzlich anlegen, ändern und Fragen beantworten.', 'manager': 'Zusätzlich Vorgänge und Kontakte endgültig löschen.'}},
   'tables': [{'key': k, 'columns': [{'name': c, 'type': t} for c, t in cols]} for k, cols in [('Contacts', CONTACTS), ('Deals', DEALS), ('Entries', ENTRIES + [('mailId', 'string')]), ('Mailboxes', MAILBOX + MAILBOX_STATE + [('lastMailAt', 'string')]), ('Mails', MAILS), ('MailRuns', RUNS + [('mode', 'string'), ('dailyCalls', 'number'), ('day', 'string')])]],
   'managed': {'table': 'Mailboxes', 'workflow': 'workflowId', 'credential': 'credentialId'},
   'workflows': [{'key': 'Tool', 'workflow': tool_wf}, {'key': 'Mailbox', 'workflow': mailbox_wf}, {'key': 'Mail Intake', 'workflow': intake_wf}, {'key': 'Mail Sync', 'workflow': sync_wf}, {'key': 'Page', 'workflow': page_wf}],

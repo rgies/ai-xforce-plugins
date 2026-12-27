@@ -1,6 +1,6 @@
 # CRM
 
-Ein einfaches CRM im Hauptmenü des Portals: Wer ist der Kontakt, worum geht es, was ist der nächste Schritt, und was ist noch offen? Menschen und KI-Mitarbeiter arbeiten mit denselben Vorgängen. Fehlt eine Information, steht sie als **offene Frage** im CRM und lässt sich dort direkt beantworten.
+Ein einfaches CRM im Hauptmenü des Portals: Bei welchem Unternehmen läuft was, mit wem, was ist der nächste Schritt, und was ist noch offen? Menschen und KI-Mitarbeiter arbeiten mit denselben Vorgängen. Fehlt eine Information, steht sie als **offene Frage** im CRM und lässt sich dort direkt beantworten.
 
 **Aufwand:** etwa 2 Minuten, mit E-Mail-Abgleich 5.
 
@@ -18,7 +18,7 @@ Ein einfaches CRM im Hauptmenü des Portals: Wer ist der Kontakt, worum geht es,
 | Recht | Erlaubt |
 |---|---|
 | Keine | Der Menüpunkt fehlt. |
-| Lesen | Vorgänge, Fragen und Kontakte ansehen |
+| Lesen | Unternehmen, Vorgänge, Fragen und Kontakte ansehen |
 | Bearbeiten | zusätzlich anlegen, ändern und Fragen beantworten |
 | Verwalten | zusätzlich Vorgänge und Kontakte endgültig löschen |
 
@@ -62,11 +62,18 @@ Gelesen wird ab dem Tag der Verbindung. Ältere E-Mails übergeht das CRM, auch 
 - E-Mails sind fremder Inhalt. Das Modell hat keine Werkzeuge, es macht nur Vorschläge, die das Plugin prüft. Eine gefälschte E-Mail kann trotzdem einen falschen Eintrag auslösen: Vor Zahlungen oder Zusagen die Quelle ansehen.
 
 ## So arbeitest du damit
+- **Unternehmen** (Startseite): ein Eintrag je Firma. Zuerst laufende Themen nach Termin, dann frühere (die jüngsten oben), dann reine Kontakte. Die Suche findet auch Personen; wer zu keiner Firma gehört, steht für sich.
+- **Akte eines Unternehmens** (Klick darauf): Personen, Vorgänge, offene Fragen und ein gemeinsamer Verlauf über alle Vorgänge, rechts der nächste Schritt. Neue Vorgänge und Personen legst du direkt dort an.
 - **Vorgänge:** ein Thema mit einem Kontakt, einer Stufe, einem nächsten Schritt und einem Termin. Oben stehen die Kennzahlen, der Balken zeigt die Stufe. Überfällige Termine sind markiert, beendete Vorgänge stehen am Ende; suchen und nach Stufe filtern geht über der Liste.
 - **Akte** (Klick auf einen Vorgang): oben die Stufenleiste, darunter offene Fragen und Verlauf, rechts nächster Schritt und Kontakt. Beim Antworten lassen sich nächster Schritt und Termin gleich mit ändern. *Eintrag hinzufügen* hält Telefonate, E-Mails, Termine, Notizen und neue Fragen fest.
 - **Offene Fragen:** alle unbeantworteten Fragen an einem Ort, die Zahl steht am Reiter. Eine Antwort landet mit Name und Datum im Verlauf des Vorgangs.
-- **Kontakte:** Personen und Firmen mit ihren Vorgängen.
+- **Kontakte:** alle Personen alphabetisch nach Name.
 - **Stufen:** Kontakt, Interesse, Angebot, Beauftragt, Geleistet, Abgerechnet, Bezahlt, Beendet. Jeder Wechsel steht im Verlauf. *Bezahlt* und *Beendet* gelten als abgeschlossen.
+
+### Woher die Unternehmen kommen
+Es gibt nichts anzulegen oder zu verknüpfen: Alle Kontakte mit derselben Firma bilden ein Unternehmen. Bei neuen Kontakten erkennt das CRM die Firma auch ohne Rechtsform („Beispiel“ statt „Beispiel GmbH“) und, wenn sie fehlt, an der Domain der E-Mail-Adresse. Das gilt für dich, KI-Mitarbeiter und den E-Mail-Abgleich, aber nur bei einem eindeutigen Treffer und nie bei Adressen wie `gmail.com`.
+
+Steht ein Unternehmen doppelt in der Liste, öffne eines davon, wähle **Bearbeiten** und gib ihm den Namen des anderen: Beide werden zusammengeführt. Das lässt sich nur von Hand wieder trennen (Firma bei den einzelnen Kontakten ändern).
 
 ## Was das Werkzeug tut
 `Crm`: `search`, `read`, `questions` (Wirkung Lesen); `create`, `update`, `log`, `answer` (Wirkung Intern). Löschen können KI-Mitarbeiter nicht.
@@ -89,14 +96,14 @@ Gelesen wird ab dem Tag der Verbindung. Ältere E-Mails übergeht das CRM, auch 
 | KI-Mitarbeiter: „in Läufen von außen nicht verfügbar“ | Lauf kam von einem fremden Absender | gewollt; intern beauftragen |
 
 ## Daten und Betrieb ohne Portal
-- Tabellen *plugin crm · Contacts*, *· Deals*, *· Entries*, auch direkt in n8n pflegbar: `Deals.contactId` und `Entries.dealId` verweisen auf die `id`, Datumsfelder sind Text `JJJJ-MM-TT`, eine offene Frage ist ein Eintrag mit `kind` = `Frage` und leerem `answer`.
+- Tabellen *plugin crm · Contacts*, *· Deals*, *· Entries*, auch direkt in n8n pflegbar: `Deals.contactId` und `Entries.dealId` verweisen auf die `id`, Datumsfelder sind Text `JJJJ-MM-TT`, eine offene Frage ist ein Eintrag mit `kind` = `Frage` und leerem `answer`. Ein Unternehmen hat keine eigene Tabelle: Es sind alle Zeilen in *Contacts* mit derselben `company`; eine Zeile ohne `name` trägt seine eigenen Angaben (Zentrale, Notiz).
 - E-Mail-Abgleich: *· Mailboxes* (Postfächer ohne Passwort), *· Mails* (vorgemerkte E-Mails), *· MailRuns* (Protokoll); `Entries.mailId` ist die Kennung der E-Mail. Je Postfach gibt es einen Workflow *plugin crm · Postfach …*, nicht von Hand ändern. Uhrzeit und Grenzen stehen im Workflow *plugin crm · Mail Sync*.
 - Das Plugin läuft ohne Portal weiter, auch der Abgleich; KI-Mitarbeiter nutzen es dann wie gewohnt.
 - Löschen eines Kontakts entfernt ihn samt Vorgängen und Verlauf endgültig. In Sicherungen der Datenbank bleibt er bis zu deren Ablauf.
 - Entfernen des Plugins ohne Haken *mit Daten* lässt Tabellen und Postfächer stehen; gelesen wird dann nichts mehr. Nach einer Neuinstallation verbindet der nächste Abgleich die Postfächer wieder. Mit Haken verschwinden auch die gespeicherten Zugänge.
 
 ## Grenzen
-- Eine Stufenliste für alle; keine Beträge, keine Umsatzprognose, keine eigene Firmenverwaltung.
+- Eine Stufenliste für alle; keine Beträge, keine Umsatzprognose, keine Konzernstrukturen; eine Person gehört zu höchstens einem Unternehmen.
 - Verlaufseinträge lassen sich nicht nachträglich ändern; einen Fehler mit einem neuen Eintrag richtigstellen.
 - Der E-Mail-Abgleich liest keine Anhänge und keine Kalender; Termine kann ein KI-Mitarbeiter eintragen.
 - Gedacht für einige tausend Einträge: Jeder Aufruf liest die drei Tabellen ganz. Listen zeigen höchstens 500 Zeilen, ein Verlauf die neuesten 200.

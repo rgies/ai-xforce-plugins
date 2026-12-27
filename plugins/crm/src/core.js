@@ -48,13 +48,38 @@ const contactRow = (old, v) => {
   if (row.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email)) no(400, 'E-Mail-Adresse ungültig.');
   return row;
 };
+// Adressen, deren Domain nichts über das Unternehmen sagt.
+const FREE = new Set(['gmail.com', 'googlemail.com', 'gmx.de', 'gmx.net', 'gmx.at', 'gmx.ch', 'web.de', 't-online.de', 'freenet.de', 'outlook.com', 'outlook.de', 'hotmail.com', 'hotmail.de', 'live.com', 'live.de', 'msn.com', 'icloud.com', 'me.com', 'mac.com', 'yahoo.com', 'yahoo.de', 'aol.com', 'posteo.de', 'mailbox.org', 'proton.me', 'protonmail.com', 'arcor.de', 'bluewin.ch', 'online.de', '1und1.de', 'email.de', 'mail.de', 'vodafone.de', 'kabelmail.de']);
+const domainOf = m => String(m ?? '').toLowerCase().split('@')[1] ?? '';
+// Unternehmen stehen in keiner eigenen Tabelle: Kontakte mit derselben Firma gehören zusammen, und ein Kontakt ohne Namen trägt die Angaben des Unternehmens selbst.
+// So entsteht jedes Unternehmen von allein, und wer die Firma direkt in n8n ändert, sieht es sofort.
+const companiesOf = state => {
+  const groups = new Map();
+  for (const c of state.contacts) { const k = norm(c.company); if (!k) continue; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
+  return [...groups].map(([key, list]) => { const all = list.sort((a, b) => Number(a.id) - Number(b.id)), head = all.find(c => !c.name) ?? null; return { key, id: Number(all[0].id), name: line((head ?? all[0]).company, 120), head, contacts: all, people: all.filter(c => c !== head) }; });
+};
+/** Jede Kontaktnummer führt zu ihrem Unternehmen; so bleibt ein Link auch nach dem Umbenennen gültig. */
+const companyByItem = (state, item) => { const c = state.contactById.get(Number(item)), k = norm(c?.company); return k ? companiesOf(state).find(g => g.key === k) ?? null : null; };
+const oneCompany = list => { const names = new Map(list.filter(c => norm(c.company)).map(c => [norm(c.company), line(c.company, 120)])); return names.size === 1 ? [...names.values()][0] : ''; };
+const companyByDomain = (state, mail) => { const d = domainOf(mail); return d && !FREE.has(d) ? oneCompany(state.contacts.filter(c => domainOf(c.email) === d)) : ''; };
+const LEGAL = new Set(['gmbh', 'ggmbh', 'mbh', 'ag', 'kgaa', 'kg', 'ohg', 'gbr', 'ug', 'se', 'eg', 'co', 'inc', 'ltd', 'llc', 'plc', 'sa', 'sarl', 'bv', '&', '+', '(haftungsbeschränkt)']);
+const coreName = v => norm(v).replace(/ e v$/, '').split(' ').filter(w => !LEGAL.has(w)).join(' ') || norm(v);
+/** Firma eines neuen Kontakts: die schon bekannte Schreibweise (auch ohne Rechtsform genannt), ohne Angabe die der E-Mail-Domain. Nur eindeutige Treffer. */
+const knownCompany = (state, v) => {
+  const name = line(v.company, 120); if (!name) return companyByDomain(state, v.email);
+  return oneCompany(state.contacts.filter(c => norm(c.company) === norm(name))) || oneCompany(state.contacts.filter(c => norm(c.company) && coreName(c.company) === coreName(name))) || name;
+};
+/** Neuer Kontakt mit erkanntem Unternehmen. */
+const newContact = (state, v) => { const row = contactRow(null, v); return { ...row, company: knownCompany(state, row) }; };
 /** Vorhandenen Kontakt finden: E-Mail, sonst Name (und Firma, wenn beide sie nennen), sonst nur die Firma. Mehrere Treffer entscheidet der Aufrufer. */
 const findContacts = (state, v) => {
   const mail = line(v.email, 200).toLowerCase(), name = norm(v.name), company = norm(v.company);
   const byMail = mail ? state.contacts.filter(c => String(c.email ?? '').toLowerCase() === mail) : [];
   if (byMail.length) return byMail;
   if (name) return state.contacts.filter(c => norm(c.name) === name && (!company || !norm(c.company) || norm(c.company) === company));
-  return company ? state.contacts.filter(c => norm(c.company) === company) : [];
+  // Nur die Firma genannt: der Eintrag des Unternehmens selbst, sonst alle seine Personen.
+  const all = company ? state.contacts.filter(c => norm(c.company) === company) : [], head = all.filter(c => !c.name);
+  return head.length ? head.slice(0, 1) : all;
 };
 /** Angaben zum Vorgang übernehmen; undefined = unverändert, '' = leeren. Ein Stufenwechsel steht immer im Verlauf. */
 const dealRow = (old, v, author, source) => {
@@ -79,5 +104,5 @@ const answerRow = (e, text, author) => {
   const answer = block(text, 4000); if (!answer) no(400, 'Antwort fehlt.');
   return { id: Number(e.id), row: { dealId: Number(e.dealId), kind: 'Frage', text: String(e.text ?? ''), date: String(e.date ?? ''), author: String(e.author ?? ''), source: String(e.source ?? ''), answer, answeredBy: line(author, 120), answeredAt: today } };
 };
-/** Schreibauftrag für die folgenden Knoten: Kontakt, dann Vorgang, dann Verlauf; id -1 = neu. */
-const save = (o) => ({ route: 'save', contact: null, deal: null, entries: [], message: '', ...o });
+/** Schreibauftrag für die folgenden Knoten: Kontakt (contacts = mehrere vorhandene, ohne Vorgang), dann Vorgang, dann Verlauf; id -1 = neu. */
+const save = (o) => ({ route: 'save', contact: null, contacts: [], deal: null, entries: [], message: '', ...o });

@@ -32,7 +32,7 @@ const plan = () => {
   }
   if (action === 'create') {
     const c = given(['company', 'role', 'email', 'phone']); if (line(i.contact, 120)) c.name = i.contact;
-    const wanted = contactRow(null, c), byId = /^\d{1,15}$/.test(line(i.contact, 120)) ? state.contactById.get(Number(i.contact)) ?? no(404, 'Kontakt ' + Number(i.contact) + ' gibt es nicht.') : null, hits = byId ? [byId] : findContacts(state, wanted);
+    const wanted = newContact(state, c), byId = /^\d{1,15}$/.test(line(i.contact, 120)) ? state.contactById.get(Number(i.contact)) ?? no(404, 'Kontakt ' + Number(i.contact) + ' gibt es nicht.') : null, hits = byId ? [byId] : findContacts(state, wanted);
     if (hits.length > 1) no(409, 'Mehrere Kontakte passen. contact = contactId des richtigen Kontakts angeben.', { contacts: hits.slice(0, 10).map(card) });
     const found = hits.length && (byId || wanted.name || !hits[0].name) ? hits[0] : null;
     const twin = found && state.deals.find(d => Number(d.contactId) === Number(found.id) && !isClosed(d) && norm(d.title) === norm(i.title));
