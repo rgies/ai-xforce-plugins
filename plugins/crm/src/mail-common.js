@@ -18,3 +18,7 @@ const contactsFor = (contacts, emails) => {
   const domains = new Set(emails.map(domainOf).filter(d => d && !FREE.has(d)));
   return contacts.filter(c => domains.has(domainOf(c.email)));
 };
+/** Zusatz im Eintrag, wenn der Abgleich einen nächsten Schritt ersetzt hat. */
+const PREVIOUS = /\nNächster Schritt vorher: [^\n]*$/;
+/** Verbrauch der Modellaufrufe; ohne bekannten Preis zählt der Aufruf als unpriced, nie als kostenlos. */
+const usageOf = answers => answers.filter(a => a?.usage).reduce((s, a) => { const priced = typeof a.costUsd === 'number'; return { tokens: s.tokens + Number(a.usage.inputTokens ?? 0) + Number(a.usage.outputTokens ?? 0), cost: s.cost + (priced ? a.costUsd : 0), unpriced: s.unpriced + (priced ? 0 : 1) }; }, { tokens: 0, cost: 0, unpriced: 0 });

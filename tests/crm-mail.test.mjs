@@ -84,7 +84,7 @@ test("Eingang: Text ohne Zitate, HTML, Richtung, Beteiligte und Dubletten", () =
 const CFG = { maxCalls: 40, maxMailsPerCall: 8, maxAttempts: 3 };
 const row = (id, over = {}) => ({ id, mailboxId: 1, messageId: "m" + id, receivedAt: "2027-01-04T09:0" + (id % 10) + ":00.000Z", sender: "erika@beispiel.de", senderName: "Erika Muster", participants: JSON.stringify([{ email: over.sender ?? "erika@beispiel.de", name: "Erika Muster" }]), direction: "in", subject: "Betreff " + id, text: "Text " + id, status: "pending", result: "", attempts: 0, ...over });
 const sync = (mails, answer, { entries = [], cfg = {}, boxes = [BOX], deals = DEALS } = {}) => {
-  const nodes = { Configuration: [{ ...CFG, ...cfg }], "Read Mailboxes": boxes, "Read Mails": mails, "Read Contacts": CONTACTS, "Read Deals": deals, "Read Entries": entries };
+  const nodes = { Gate: [{ kind: "manual", mode: "night", left: cfg.left ?? 40 }], Configuration: [{ ...CFG, ...cfg }], "Read Mailboxes": boxes, "Read Mails": mails, "Read Contacts": CONTACTS, "Read Deals": deals, "Read Entries": entries };
   const plan = run("Mail Sync", "Plan Reviews", nodes)[0], inputs = plan.calls.map((c) => JSON.parse(c.request.input));
   const answers = plan.calls.map((c, i) => { const d = answer?.(inputs[i], i); return d === null ? null : { ref: c.ref, data: { entries: [], contacts: [], question: { mail: 0, deal: 0, text: "" }, ...d }, usage: { inputTokens: 10, outputTokens: 2 } }; }).filter(Boolean);
   return { plan, inputs, out: run("Mail Sync", "Apply Reviews", { ...nodes, "Plan Reviews": [plan], "Evaluate Mails": answers.length ? answers : [{ error: "Modell nicht erreichbar" }] })[0] };
@@ -146,9 +146,8 @@ test("Speichern: neue Nummern landen bei den richtigen Zeilen; laufender Abgleic
   const plan = { contacts: [{ key: "1", id: 1, row: {} }, { key: "neu-1", id: -1, row: {} }], deals: [{ key: "10", id: 10, contactKey: null, row: { contactId: 1 } }, { key: "neu-0-0", id: -1, contactKey: "neu-1", row: { contactId: 0 } }, { key: "neu-1-0", id: -1, contactKey: "2", row: { contactId: 0 } }], entries: [{ dealKey: "10", dealId: 10, row: {} }, { dealKey: "neu-1-0", dealId: 0, row: {} }] };
   assert.deepEqual(run("Mail Sync", "Prepare Deals", { "Apply Reviews": [plan], "Save Contacts": [{ id: 1 }, { id: 77 }] }).map((d) => d.row.contactId), [1, 77, 2]);
   assert.deepEqual(run("Mail Sync", "Prepare Entries", { "Apply Reviews": [plan], "Save Deals": [{ id: 10 }, { id: 88 }, { id: 89 }] }).map((e) => e.row.dealId), [10, 89]);
-  const list = (boxes, runs) => run("Mail Sync", "Mailbox List", { Configuration: [{ maxRunMinutes: 60 }], "Read Mailboxes": boxes, "Read MailRuns": runs }), ago = (min) => new Date(Date.now() - min * 60000).toISOString();
-  assert.deepEqual(list([BOX], []), [{ action: "check", mailboxId: 1 }]); assert.deepEqual(list([{}], []), []);
-  assert.deepEqual(list([BOX], [{ id: 1, startedAt: ago(5), finishedAt: "" }]), []); assert.equal(list([BOX], [{ id: 1, startedAt: ago(90), finishedAt: "" }]).length, 1, "abgebrochener Lauf blockiert nicht");
+  const twoStarted = (own, others) => run("Mail Sync", "First In Line", { "Start Run": [{ id: own }], Configuration: [{ maxRunMinutes: 60 }] }, others)[0].write, t = new Date().toISOString();
+  assert.deepEqual([twoStarted(1, [{ id: 1, startedAt: t, finishedAt: "" }, { id: 2, startedAt: t, finishedAt: "" }]), twoStarted(2, [{ id: 1, startedAt: t, finishedAt: "" }, { id: 2, startedAt: t, finishedAt: "" }]), twoStarted(2, [{ id: 1, startedAt: t, finishedAt: t }, { id: 2, startedAt: t, finishedAt: "" }])], [true, false, true], "zwei Läufe zugleich: nur der erste");
 });
 
 test("Postfach verwalten: Angaben prüfen, Passwort nur in den n8n-Zugang, nur auf der Einrichtungsseite", () => {
@@ -212,11 +211,77 @@ test("Einrichtungsseite: Zustände der Postfächer und Läufe, nie Zugangsdaten"
     [{ id: 1, startedAt: ago(30), finishedAt: ago(30), read: 5, logged: 2 }, { id: 2, startedAt: ago(5), finishedAt: "" }, { id: 3, startedAt: ago(0.1), finishedAt: "" }, { id: 4, startedAt: ago(40), finishedAt: ago(40), failed: 1, waiting: 2 }]);
   const rows = (id) => s.sections.find((x) => x.id === id).rows;
   assert.deepEqual(rows("mailboxes").map((r) => r.status), ["Prüfen", "Gestört", "Verbunden", "Verbunden"]); assert.equal(rows("mailboxes")[0].note, "Noch nichts gelesen aus „Sennt“. Stimmt der Name?"); assert.equal(s.status.tone, "warn");
-  assert.deepEqual(rows("runs").map((r) => r.status), ["Läuft", "Abgebrochen", "Fertig", "Teilweise"]); assert.equal(rows("runs")[3].note, "1 E-Mail wird erneut versucht · 2 E-Mails folgen in der nächsten Nacht");
+  assert.deepEqual(rows("runs").map((r) => r.status), ["Läuft", "Abgebrochen", "Fertig", "Teilweise"]); assert.equal(rows("runs")[3].note, "1 E-Mail wird erneut versucht · 2 E-Mails folgen in einem späteren Lauf");
   assert.ok(!/CR1|RD1/.test(JSON.stringify(s)));
   const form = s.sections.find((x) => x.id === "mailbox-2"); assert.deepEqual([form.title, form.submit.action, form.collapsed], ["b@firma.de bearbeiten", "mailbox-edit-2", true]);
   assert.deepEqual(Object.fromEntries(form.fields.map((f) => [f.name, f.default])), { folder: "INBOX, Sennt", unknown: "check", host: BOX.host, port: String(BOX.port), login: BOX.login, password: undefined });
   assert.ok(rows("mailboxes").every((r) => r.form.section === "mailbox-" + r.id && s.sections.some((x) => x.id === r.form.section)));
   const many = show(Array.from({ length: 20 }, (_, i) => ({ ...BOX, id: i + 1, address: "p" + i + "@firma.de" })), [{ id: 1, startedAt: ago(30), finishedAt: ago(30) }]).sections;
-  assert.equal(many.length, 12, "Das Portal zeigt höchstens 12 Abschnitte"); assert.match(many.find((x) => x.id === "mailbox").text, /ohne eigenen Knopf/); assert.equal(many.find((x) => x.id === "mailboxes").rows.filter((r) => r.form).length, 6);
+  assert.equal(many.length, 12, "Das Portal zeigt höchstens 12 Abschnitte"); assert.match(many.find((x) => x.id === "mailbox").text, /ohne eigenen Knopf/); assert.equal(many.find((x) => x.id === "mailboxes").rows.filter((r) => r.form).length, 5);
+});
+
+// Takt, Tageslimit, Kosten und nächtliches Aufräumen.
+const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
+const gate = (trigger, { mode, daily, used = 0, waiting = 1, boxes = [BOX], runs = [], start = {} } = {}) => run("Mail Sync", "Gate", { Configuration: [{ dailyCalls: 40, maxRunMinutes: 60 }], [trigger]: [start], "Read Mailboxes": boxes, "Read MailRuns": runs, "Read Settings": mode ? [{ id: 1, mode, dailyCalls: daily ?? 40 }] : [{}], "Read Usage": [{ id: 1, day: TODAY, calls: used }, { id: 2, day: "2027-01-03", calls: 999 }], "Read Waiting": Array.from({ length: waiting }, (_, i) => ({ id: i + 1 })) })[0];
+
+test("Takt: nachts, stündlich, sofort; ohne neue E-Mails, bei laufendem Abgleich oder erreichtem Limit kein Lauf", () => {
+  assert.deepEqual(gate("Every Night"), { kind: "night", mode: "night", left: 40, check: true, boxes: [1] }, "Voreinstellung nachts");
+  assert.equal(gate("Every Hour"), undefined); assert.deepEqual([gate("Every Hour", { mode: "hour" }).kind, gate("Every Hour", { mode: "now" }).check, gate("Every Hour", { mode: "hour", waiting: 0 })], ["hour", false, undefined]);
+  const live = { start: { live: true } }; assert.deepEqual([gate("Start", live), gate("Start", { ...live, mode: "hour" }), gate("Start", { ...live, mode: "now" }).kind], [undefined, undefined, "live"]);
+  assert.deepEqual([gate("Start", { start: { more: true } }).kind, gate("Start").kind, gate("Start").check], ["more", "manual", true]);
+  assert.equal(gate("Start", { ...live, mode: "now", daily: 100, used: 99 }).left, 1); assert.equal(gate("Start", { ...live, mode: "now", used: 40 }), undefined); assert.equal(gate("Every Night", { used: 60 }).left, 0, "nachts trotzdem Postfächer prüfen");
+  for (const boxes of [[], [{}]]) assert.equal(gate("Every Night", { boxes }), undefined);
+  assert.equal(gate("Every Night", { runs: [{ id: 1, startedAt: ago(5), finishedAt: "" }] }), undefined); assert.ok(gate("Every Night", { runs: [{ id: 1, startedAt: ago(90), finishedAt: "" }] }), "abgebrochener Lauf blockiert nicht");
+  const intake = (mode, status) => run("Mail Intake", "Live", { "Read Settings": [mode ? { id: 1, mode } : {}], "Sort Mails": [{ row: { status } }] })[0]; assert.deepEqual([intake("now", "pending"), intake("now", "ignored").write, intake("hour", "pending").write, intake("", "pending").write], [{ write: true, live: true }, false, false, false]);
+  const limited = sync([row(1), row(2, { sender: "max.klein@gmail.com" })], () => ({}), { cfg: { left: 1 } }); assert.deepEqual([limited.plan.calls.length, limited.plan.waiting], [1, 1], "Tageslimit gilt im Lauf");
+  const more = (g, r, rest, closed = []) => run("Mail Sync", "More", { Gate: [g], "Run Result": [{ row: r }], "Plan Reviews": [{ closed }] }, rest)[0].write, one = [{ id: 1, attempts: 0 }];
+  assert.deepEqual([more({ mode: "now", left: 9 }, { calls: 1, waiting: 0 }, one), more({ mode: "hour", left: 9 }, { calls: 1, waiting: 0 }, one), more({ mode: "night", left: 90 }, { calls: 40, waiting: 5 }, one), more({ mode: "now", left: 1 }, { calls: 1, waiting: 0 }, one), more({ mode: "now", left: 9 }, { calls: 0, waiting: 0 }, one), more({ mode: "now", left: 9 }, { calls: 1, waiting: 0 }, [{ id: 1, attempts: 1 }]), more({ mode: "now", left: 9 }, { calls: 1, waiting: 0 }, [{}])], [true, false, true, false, false, false, false], "weiter nur mit Arbeit, Fortschritt und Limit");
+});
+
+const entry = (id, over = {}) => ({ id, dealId: 10, kind: "E-Mail", text: "Text " + id, date: "2027-01-03", author: "E-Mail-Abgleich", source: "E-Mail vom 03.01.2027 von Erika: „B" + id + "“", answer: "", mailId: "m" + id, createdAt: ago(600), ...over });
+const tidy = (entries, answer, { mode = "now", kind = "night", left = 40 } = {}) => {
+  const nodes = { Gate: [{ kind, mode, left }], Configuration: [CFG], "Plan Reviews": [{ calls: [] }], "Read Contacts": CONTACTS, "Read Deals": DEALS, "Read Entries Again": entries };
+  const plan = run("Mail Sync", "Plan Tidy", nodes)[0], inputs = plan.calls.map((c) => JSON.parse(c.request.input));
+  return { plan, inputs, out: run("Mail Sync", "Apply Tidy", { ...nodes, "Plan Tidy": [plan], "Tidy Entries": plan.calls.map((c, i) => ({ ref: c.ref, data: { merged: [], answers: [], ...answer?.(inputs[i]) }, usage: { inputTokens: 100, outputTokens: 10 }, costUsd: 0.0001 })) })[0] };
+};
+
+test("Aufräumen: fasst nur eigene Einträge vom Vortag zusammen, der jüngste behält Quelle und Kennung", () => {
+  const entries = [entry(1, { text: "Termin 5.1. vorgeschlagen.\nNächster Schritt vorher: Nachfassen" }), entry(2, { text: "Kunde kann am 5.1. nicht." }), entry(3, { text: "Termin 12.1. um 10 Uhr steht.\nNächster Schritt vorher: Antwort abwarten" }), entry(4, { author: "Erik" }), entry(5, { author: "Bernd" }), entry(6, { date: "2027-01-02" }), entry(7, { dealId: 12 })];
+  const { inputs, out } = tidy(entries, () => ({ merged: [{ entries: [3, 1, 2], text: "Termin am 12.1. um 10:00 vereinbart. https://x.de/y" }] }));
+  assert.deepEqual([inputs.length, inputs[0].eintraege.map((e) => e.text)], [1, ["Termin 5.1. vorgeschlagen.", "Kunde kann am 5.1. nicht.", "Termin 12.1. um 10 Uhr steht."]], "ein einzelner Eintrag kostet nichts");
+  assert.deepEqual(out.saves.map((x) => [x.id, x.row.text, x.row.source, x.row.dealId, "mailId" in x.row]), [[3, "Termin am 12.1. um 10:00 vereinbart. [Link]\nNächster Schritt vorher: Nachfassen", "3 E-Mails vom 03.01.2027, zuletzt von Erika: „B3“", 10, false]]);
+  assert.deepEqual(out.removes, [1, 2]); assert.deepEqual(out.stats, { tokens: 110, cost: 0.0001, unpriced: 0, calls: 1 });
+  for (const bad of [{ entries: [1, 2], text: "Termin am 19.1." }, { entries: [1], text: "Allein." }, { entries: [1, 9], text: "Fremd." }, { entries: [1, 2], text: " " }, null]) assert.deepEqual(tidy(entries, () => ({ merged: [bad] })).out.removes, [], "im Zweifel nichts ändern");
+  assert.deepEqual(tidy(entries, () => ({ merged: [{ entries: [1, 2], text: "Eins." }, { entries: [2, 3], text: "Zwei." }] })).out.removes, [1], "kein Eintrag zweimal");
+  for (const off of [{ mode: "night" }, { kind: "live" }, { kind: "manual" }, { left: 0 }]) assert.equal(tidy(entries, null, off).plan.calls.length, 0);
+});
+
+test("Aufräumen: schließt eigene Fragen nur mit neuer Antwort im Verlauf", () => {
+  const q = entry(1, { kind: "Frage", text: "Wer leitet?", date: "2027-01-01" }), later = entry(2, { author: "Erik", kind: "Telefonat", text: "Erika leitet." });
+  const { inputs, out } = tidy([q, later], () => ({ answers: [{ question: 1, text: "Erika leitet." }, { question: 7, text: "x" }] }), { mode: "night" });
+  assert.deepEqual([inputs[0].fragen.map((f) => f.text), inputs[0].verlauf.map((v) => v.text)], [["Wer leitet?"], ["Erika leitet."]]);
+  assert.deepEqual(out.saves.map((x) => [x.id, x.row.text, x.row.answer, x.row.answeredBy]), [[1, "Wer leitet?", "Erika leitet.", "E-Mail-Abgleich"]]); assert.deepEqual(out.removes, []);
+  for (const l of [[q], [{ ...q, author: "Erik" }, later], [{ ...q, answer: "Ja" }, later], [q, { ...later, date: "2027-01-01", createdAt: ago(3000) }]]) assert.equal(tidy(l).plan.calls.length, 0);
+});
+
+test("Kosten: je Lauf und Tag gezählt, unbekannter Preis nie als kostenlos; Einstellung nur auf der Einrichtungsseite", () => {
+  const result = run("Mail Sync", "Run Result", { Gate: [{ kind: "live" }], "Apply Reviews": [{ stats: { read: 1, logged: 1, created: 0, failed: 0, waiting: 0, calls: 2, tokens: 500, cost: 0.0002, unpriced: 1 } }], "Apply Tidy": [{ removes: [4], stats: { calls: 1, tokens: 100, cost: 0.0001, unpriced: 0 } }], "Read MailRuns": [], "Read Mails": [], "Start Run": [{ id: 7, startedAt: ago(1) }] })[0];
+  assert.deepEqual([result.id, result.row.calls, result.row.tokens, result.row.cost, result.row.unpriced, result.row.tidied], [7, 3, 600, 0.0003, 1, 1]);
+  const usage = (old) => run("Mail Sync", "Usage Row", { "Run Result": [result] }, old)[0]; assert.deepEqual(usage([{ id: 3, day: TODAY, calls: 5, tokens: 10, cost: 0.001, unpriced: null }]), { id: 3, row: { kind: "day", day: TODAY, calls: 8, tokens: 610, cost: 0.0013, unpriced: 1 } }); assert.equal(usage([{ id: 3, day: "2027-01-03", calls: 5 }]).id, -1);
+  assert.deepEqual(sync([row(1)], () => ({})).out.stats.unpriced, 1, "älterer Kern ohne Preis");
+  const show = (usageRows, settings = {}, runs = [{ id: 1, startedAt: ago(9), finishedAt: ago(8), calls: 2, cost: 0.00031, unpriced: 0, tidied: 2 }]) => run("Page", "Describe", { Webhook: [{ body: { action: "describe" } }], "Read Contacts": [], "Read Deals": [], "Read Entries": [], "Read Mailboxes": [BOX], "Read MailRuns": runs, "Read Settings": [settings], "Read Usage": usageRows })[0].body.sections;
+  const s = show([{ id: 1, day: TODAY, calls: 40, tokens: 9, cost: 0.02, unpriced: 0 }, { id: 2, day: "2026-12-31", calls: 60, cost: 0.03, unpriced: 0 }], { id: 1, mode: "now", dailyCalls: 40 }), runs = s.find((x) => x.id === "runs"), form = s.find((x) => x.id === "sync");
+  assert.equal(runs.text, "Diesen Monat: 0,02 $ · 40 Modellaufrufe. Heute: 40 von höchstens 40. Tageslimit erreicht, weiter geht es nach Mitternacht."); assert.deepEqual([runs.rows[0].cells.cost, runs.rows[0].note], ["0,0003 $", "2 Einträge zusammengefasst"]);
+  assert.deepEqual([form.fields[0].default, form.fields[1].default, form.fields[1].options[1].label], ["now", "40", "100 Aufrufe (rund 0,05 $)"]); assert.match(form.text, /sofort/);
+  assert.match(show([{ id: 1, day: TODAY, calls: 3, cost: 0, unpriced: 3 }]).find((x) => x.id === "runs").text, /Kosten unbekannt/); assert.match(show([{ id: 1, day: TODAY, calls: 3, cost: 0.0004, unpriced: 0 }]).find((x) => x.id === "runs").text, /unter 0,01 \$/); assert.equal(show([], {}, [{ id: 1, startedAt: ago(9), finishedAt: ago(8), calls: 2, cost: null }]).find((x) => x.id === "runs").rows[0].cells.cost, "–");
+  const page = (body, settings = []) => run("Page", "Plan Request", { Webhook: [{ body }], "Read Contacts": [], "Read Deals": [], "Read Entries": [], "Read Settings": settings })[0], values = { mode: "hour", dailyCalls: "100" };
+  assert.deepEqual(page({ action: "mailbox-settings", values }, [{ id: 4 }]).settings, { id: 4, row: { kind: "settings", mode: "hour", dailyCalls: 100 } }); assert.equal(page({ action: "mailbox-settings", values }).settings.id, -1);
+  assert.equal(page({ action: "mailbox-settings", page: "deals", viewer: { level: "manager" }, values }).status, 403); for (const bad of [{ mode: "immer" }, { dailyCalls: "0" }, { dailyCalls: "x" }]) assert.equal(page({ action: "mailbox-settings", values: { ...values, ...bad } }).status, 400);
+});
+
+test("Einstellung und Verbrauch liegen in MailRuns: kein Lauf, nie als alt gelöscht, keine neue Tabelle", () => {
+  const extra = [{ id: 1, kind: "settings", mode: "now", dailyCalls: 40, startedAt: null, finishedAt: null }, { id: 2, kind: "day", day: "2025-01-01", calls: 5, startedAt: null, finishedAt: null }];
+  assert.equal(gate("Every Night", { runs: extra }).kind, "night"); assert.equal(run("Mail Sync", "First In Line", { "Start Run": [{ id: 9 }], Configuration: [{ maxRunMinutes: 60 }] }, extra)[0].write, true);
+  const old = run("Mail Sync", "Outdated", { Configuration: [{ keepDays: 30 }], "Read Mails": [], "Read MailRuns": [...extra, { id: 3, startedAt: ago(60 * 24 * 40), finishedAt: "x" }, ...Array.from({ length: 202 }, (_, i) => ({ id: 10 + i, startedAt: ago(500 - i), finishedAt: "x" }))] }).map((x) => x.run).filter((x) => x > 0);
+  assert.deepEqual(old, [3, 10, 11]); assert.deepEqual(p.tables.map((t) => t.key), ["Contacts", "Deals", "Entries", "Mailboxes", "Mails", "MailRuns"]);
 });
