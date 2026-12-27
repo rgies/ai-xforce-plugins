@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.2.3'
+VERSION = '1.3.0'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
 CORE = src('core.js')
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
@@ -15,7 +15,7 @@ ENTRIES = [('dealId', 'number'), ('kind', 'string'), ('text', 'string'), ('date'
 # E-Mail-Abgleich: Beleg je Eintrag (mailId), Postfächer, vorgemerkte E-Mails und Protokoll der Läufe.
 MAIL_ENTRIES = [e for e in ENTRIES if e[0] not in ('answer', 'answeredBy', 'answeredAt')] + [('mailId', 'string')]
 MAILBOX = [('address', 'string'), ('host', 'string'), ('port', 'number'), ('login', 'string'), ('folder', 'string'), ('unknown', 'string')]
-MAILBOX_STATE = [('credentialId', 'string'), ('workflowId', 'string'), ('status', 'string'), ('statusText', 'string'), ('checkedAt', 'string'), ('folderState', 'string')]
+MAILBOX_STATE = [('credentialId', 'string'), ('workflowId', 'string'), ('status', 'string'), ('statusText', 'string'), ('checkedAt', 'string'), ('folderState', 'string'), ('folders', 'string')]
 MAILS = [('mailboxId', 'number'), ('messageId', 'string'), ('receivedAt', 'string'), ('sender', 'string'), ('senderName', 'string'), ('participants', 'string'), ('direction', 'string'), ('subject', 'string'), ('text', 'string'), ('status', 'string'), ('result', 'string'), ('attempts', 'number')]
 MAIL_DONE = [m for m in MAILS if m[0] in ('sender', 'senderName', 'participants', 'subject', 'text', 'status', 'result', 'attempts')]
 RUNS = [('startedAt', 'string'), ('finishedAt', 'string'), ('read', 'number'), ('ignored', 'number'), ('logged', 'number'), ('created', 'number'), ('failed', 'number'), ('waiting', 'number'), ('calls', 'number'), ('tokens', 'number')]
@@ -51,6 +51,13 @@ def call(name, workflow, p, mode='each', wait=True, **more):
     return {'name': name, 'type': 'n8n-nodes-base.executeWorkflow', 'typeVersion': 1.2, 'position': p, **more, 'parameters': {'source': 'database', 'workflowId': {'__rl': True, 'mode': 'id', 'value': value if workflow.startswith('WORKFLOW:') else "={{ '" + value + "' }}"},
             'workflowInputs': {'mappingMode': 'autoMapInputData', 'value': {}, 'matchingColumns': [], 'schema': [], 'attemptToConvertTypes': False, 'convertFieldsToString': False}, 'mode': mode, 'options': {'waitForSubWorkflow': wait}}}
 def passthrough(name, p): return {'name': name, 'type': 'n8n-nodes-base.executeWorkflowTrigger', 'typeVersion': 1.1, 'position': p, 'parameters': {'inputSource': 'passthrough'}}
+def list_folders(name, p):
+    # n8n selbst kann Ordner nicht auflisten. Eingebettet statt als Knoten: Ohne das Zusatzpaket schlägt nur dieser Aufruf fehl, nicht der ganze Workflow.
+    inner = {'nodes': [{'id': 'start', 'name': 'Start', 'type': 'n8n-nodes-base.executeWorkflowTrigger', 'typeVersion': 1.1, 'position': [0, 0], 'parameters': {'inputSource': 'passthrough'}},
+                       {'id': 'list', 'name': 'List', 'type': 'n8n-nodes-imap.imap', 'typeVersion': 1, 'position': [220, 0], 'parameters': {'authentication': 'coreImapAccount', 'resource': 'mailbox', 'operation': 'loadMailboxList', 'includeStatusFields': []}, 'credentials': {'imap': {'id': '@ID@', 'name': 'Postfach'}}}],
+             'connections': {'Start': {'main': [[{'node': 'List', 'type': 'main', 'index': 0}]]}}, 'settings': {'executionOrder': 'v1', 'saveDataSuccessExecution': 'none', 'saveDataErrorExecution': 'none'}}
+    return {'name': name, 'type': 'n8n-nodes-base.executeWorkflow', 'typeVersion': 1.2, 'position': p, 'onError': 'continueRegularOutput', 'alwaysOutputData': True, 'parameters': {'source': 'parameter', 'mode': 'once', 'options': {'waitForSubWorkflow': True},
+            'workflowJson': '=' + json.dumps(inner, ensure_ascii=False).replace('@ID@', "{{ $('Access').first().json.credentialId }}")}}
 def config(p, **values):
     return {'name': 'Configuration', 'type': 'n8n-nodes-base.set', 'typeVersion': 3.4, 'position': p, 'parameters': {'mode': 'manual', 'includeOtherFields': True, 'assignments': {'assignments': [
         {'id': 'cfg-' + k, 'name': k, 'value': v, 'type': 'string' if isinstance(v, str) else 'number'} for k, v in values.items()]}, 'options': {}}}
@@ -160,12 +167,9 @@ const p = $('Plan').first().json, r = $input.first().json, ok = Number(r.statusC
 return [{ json: { ok, write: ok || !p.created, undo: !ok && p.created, statusText: ok ? '' : 'Anmeldung fehlgeschlagen' + (detail ? ': ' + detail : '') } }];""", [1980, -100]),
        iff('Keep?', '={{ $json.write === true }}', [2200, -100]),
        http('Undo Access', 'DELETE', "={{ $('Access').first().json.base + '/credentials/' + $('Access').first().json.credentialId }}", [2420, 120]),
-       code('Mailbox Row', """const p = $('Plan').first().json, l = $('Login').first().json, b = p.box, now = new Date().toISOString(); let s; try { s = JSON.parse(b.folderState || '{}') ?? {}; } catch { s = {}; }
-// Je Ordner: seit wann er gelesen wird und wann zuletzt etwas kam.
-const folderState = JSON.stringify(Object.fromEntries(String(b.folder || 'INBOX').split(',').map(x => x.trim()).filter(Boolean).map(f => [f, s[f] ?? { since: now }])));
-return [{ json: { id: Number(b.id), row: { address: b.address, host: b.host, port: Number(b.port), login: b.login, folder: b.folder, unknown: b.unknown || 'check', credentialId: $('Access').first().json.credentialId, workflowId: b.workflowId || '', status: l.ok ? 'ok' : 'failed', statusText: l.statusText, checkedAt: now, folderState } } }];""", [2420, -200]),
-       upsert('Save Mailbox', 'Mailboxes', MAILBOX + MAILBOX_STATE, [2640, -200]),
-       code('Reader Needed?', "return [{ json: { write: $('Login').first().json.ok } }];", [2860, -200]), iff('Login OK?', '={{ $json.write === true }}', [3080, -200]),
+       list_folders('List Folders', [2420, -200]), code('Mailbox Row', src('mailbox-row.js'), [2640, -200]),
+       upsert('Save Mailbox', 'Mailboxes', MAILBOX + MAILBOX_STATE, [2860, -200]),
+       code('Reader Needed?', "return [{ json: { write: $('Login').first().json.ok } }];", [3080, -200]), iff('Login OK?', '={{ $json.write === true }}', [3300, -200]),
        http('Get Reader', 'GET', "={{ $('Plan').first().json.workflowUrl }}", [3300, -300]), code('Plan Reader', src('mailbox-reader.js'), [3520, -300]), iff('Write Reader?', '={{ $json.write === true }}', [3740, -300]),
        http('Write Reader', '={{ $json.method }}', '={{ $json.url }}', [3960, -400], '={{ JSON.stringify($json.body) }}'),
        code('Reader Id', "const r = $input.first().json, id = String(r.body?.id ?? '');\nreturn [{ json: { id, url: $('Access').first().json.base + '/workflows/' + (/^[A-Za-z0-9]{1,64}$/.test(id) && Number(r.statusCode) === 200 ? id : 'none') + '/activate' } }];", [4180, -400]),
@@ -188,15 +192,17 @@ if (!$('Access').first().json.write) return say(502, { error: 'Zugang konnte in 
 const l = $('Login').first().json, s = done('Save Reader') ? $('Save Reader').first().json : null;
 if (l.undo) return say(400, { error: l.statusText + '. Adresse, Server und Passwort prüfen (oft ist ein App-Passwort nötig).' });
 if (!l.ok || s?.status === 'failed') return say(502, { error: (s?.statusText || l.statusText) + '.' });
-return say(200, { message: p.edited ? 'Gespeichert. Gilt für neue E-Mails ab jetzt.' : p.route === 'save' ? 'Postfach verbunden. Neue E-Mails werden ab jetzt gelesen, der Abgleich läuft nachts.' : 'Postfach geprüft.' });""", [5500, 0])]
+if (p.route !== 'save') return say(200, { message: 'Postfach geprüft.' });
+const row = $('Mailbox Row').first().json.row, choice = row.folders ? 'Andere Ordner kreuzt du unter „Bearbeiten“ an.' : 'Den Ordner für Gesendetes trägst du unter „Bearbeiten“ ein.';
+return say(200, { message: (p.edited ? 'Gespeichert' : 'Postfach verbunden') + '. Gelesen werden neue E-Mails aus: ' + row.folder + '.' + (p.edited ? '' : ' ' + choice) });""", [5500, 0])]
 chain(mc, 'Start', 'Configuration', 'Read Mailboxes', 'Plan', 'Route'); link(mc, 'Route', 'Save Access', 'Access', 'Stop Reader', 'Result')
-chain(mc, 'Save Access', 'Access', 'Access Saved?'); link(mc, 'Access Saved?', 'Test Access', 'Result'); chain(mc, 'Test Access', 'Login', 'Keep?'); link(mc, 'Keep?', 'Mailbox Row', 'Undo Access'); link(mc, 'Undo Access', 'Result')
-chain(mc, 'Mailbox Row', 'Save Mailbox', 'Reader Needed?', 'Login OK?'); link(mc, 'Login OK?', 'Get Reader', 'Result'); chain(mc, 'Get Reader', 'Plan Reader', 'Write Reader?'); link(mc, 'Write Reader?', 'Write Reader', 'Result')
+chain(mc, 'Save Access', 'Access', 'Access Saved?'); link(mc, 'Access Saved?', 'Test Access', 'Result'); chain(mc, 'Test Access', 'Login', 'Keep?'); link(mc, 'Keep?', 'List Folders', 'Undo Access'); link(mc, 'Undo Access', 'Result')
+chain(mc, 'List Folders', 'Mailbox Row', 'Save Mailbox', 'Reader Needed?', 'Login OK?'); link(mc, 'Login OK?', 'Get Reader', 'Result'); chain(mc, 'Get Reader', 'Plan Reader', 'Write Reader?'); link(mc, 'Write Reader?', 'Write Reader', 'Result')
 chain(mc, 'Write Reader', 'Reader Id', 'Activate Reader', 'Reader State', 'Save Reader', 'Result'); chain(mc, 'Reader Failed', 'Read Failed', 'Failure', 'Save Failure'); chain(mc, 'Stop Reader', 'Settle', 'Delete Reader', 'Delete Access', 'Removed', 'Removed?'); link(mc, 'Removed?', 'Delete Mails', 'Result'); chain(mc, 'Delete Mails', 'Delete Mailbox', 'Result')
 mn.append(note("""## 📇 CRM - Postfach
 **Funktion:** legt ein Lesekonto für den E-Mail-Abgleich an, prüft oder entfernt es. Aufrufer: *CRM - Seite* (Einrichtung) und *CRM - E-Mail-Abgleich* (jede Nacht).
 
-**Ablauf:** Zugang (IMAP) in n8n speichern → Anmeldung prüfen → Zeile in *plugin crm · Mailboxes* → eigener Lese-Workflow je Postfach. n8n kann Postfächer nur über einen Auslöser mit fest eingetragenem Zugang lesen, daher ein Workflow je Postfach und darin ein Auslöser je Ordner. Fehlt er (z. B. nach einer Neuinstallation), legt ihn die nächste Prüfung wieder an. Fällt das Lesen aus, meldet n8n es hierher (*Reader Failed*), und die Einrichtungsseite zeigt „Gestört“.
+**Ablauf:** Zugang (IMAP) in n8n speichern → Anmeldung prüfen → Zeile in *plugin crm · Mailboxes* → eigener Lese-Workflow je Postfach. n8n kann Postfächer nur über einen Auslöser mit fest eingetragenem Zugang lesen, daher ein Workflow je Postfach und darin ein Auslöser je Ordner. *List Folders* liest die Ordnernamen zur Auswahl mit dem n8n-Zusatzpaket `n8n-nodes-imap`; es steckt in einem eingebetteten Workflow, damit das Plugin auch ohne das Paket läuft (dann Ordner als Text). Fehlt der Lese-Workflow (z. B. nach einer Neuinstallation), legt ihn die nächste Prüfung wieder an. Fällt das Lesen aus, meldet n8n es hierher (*Reader Failed*), und die Einrichtungsseite zeigt „Gestört“.
 
 **Schutz:** Das Passwort steht nur im n8n-Zugang. Scheitert die erste Anmeldung, bleibt nichts zurück. Beim Entfernen des Plugins räumt der Kern Lese-Workflows und Zugänge mit auf (`managed`).""", 380))
 mailbox_wf = {'name': '📇 CRM - Postfach', 'description': 'Legt Lesekonten für den E-Mail-Abgleich des CRM an, prüft und entfernt sie (Plugin crm).', 'nodes': mn, 'connections': mc, 'settings': OWN}
