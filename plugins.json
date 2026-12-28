@@ -7,6 +7,7 @@
   "crm": { "author": "AI-XForce", "license": "Apache-2.0", "tier": "official" },
   "linkedin": { "author": "AI-XForce", "license": "Apache-2.0", "tier": "official" },
   "mail-brain": { "author": "AI-XForce", "license": "Apache-2.0", "tier": "official" },
-  "whatsapp": { "author": "AI-XForce", "license": "Apache-2.0", "tier": "official" }
+  "whatsapp": { "author": "AI-XForce", "license": "Apache-2.0", "tier": "official" },
+  "zoom": { "author": "AI-XForce", "license": "Apache-2.0", "tier": "official" }
  }
 }
