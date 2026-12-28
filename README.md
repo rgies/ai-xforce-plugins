@@ -12,6 +12,7 @@ Geprüfter Katalog der Plugins für [AI-XForce](https://github.com/rgies/ai-xfor
 | [LinkedIn](plugins/linkedin/README.md) | Offiziell | `LinkedIn_Post_Publish`, `LinkedIn_Stats_Read`, Menüpunkt *LinkedIn* |
 | [Mail Brain](plugins/mail-brain/README.md) | Offiziell | `Mail_Brain_Ask` |
 | [WhatsApp](plugins/whatsapp/README.md) | Offiziell | `Whatsapp_Send`, Auslöser *WhatsApp-Nachrichten* |
+| [Zoom](plugins/zoom/README.md) | Offiziell | `Zoom_Meeting` |
 
 ## Aufbau
 - `plugins/<id>/plugin.json`: Quelle des Plugins (Paketformat 1, Plugin-Vertrag 10, siehe [Workforce-Integration](https://github.com/rgies/ai-xforce-community/blob/main/docs/workforce-integration.md#plugin-paket-format-1-plugin-vertrag-10)); optional `icon.png` (PNG, quadratisch, höchstens 128×128 Pixel und 12 KB).

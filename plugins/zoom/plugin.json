@@ -1,0 +1,2520 @@
+{
+ "format": 1,
+ "id": "zoom",
+ "name": "Zoom",
+ "version": "1.0.0",
+ "pluginApi": 2,
+ "description": "KI-Mitarbeiter legen Zoom-Meetings an, ändern sie, sagen sie ab und melden Gäste an, auch für Webinare als Meeting mit Anmeldung. Danach zeigen sie, wer dabei war und wer fehlte. Anmeldung bei Zoom direkt im Plugin (OAuth).",
+ "requires": [
+  "WORKFLOW:Autonomy Gate",
+  "CREDENTIAL:Portal Header Auth",
+  "CREDENTIAL:n8n API",
+  "CONFIG:n8n API Base URL",
+  "CONFIG:Public n8n URL"
+ ],
+ "access": {
+  "internet": [
+   "api.zoom.us",
+   "zoom.us"
+  ],
+  "coreData": [
+   "Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)",
+   "n8n-API: eigenen Zoom-Zugang einrichten"
+  ],
+  "notes": [
+   "Arbeitet mit genau einem Zoom-Konto. Wer das Werkzeug hat, sieht alle Meetings dieses Kontos samt Namen und E-Mail-Adressen der Gäste.",
+   "Gäste anmelden löst sofort eine E-Mail von Zoom an sie aus, Absagen an alle Angemeldeten.",
+   "Speichert Titel, Beginn und Dauer der hier angelegten Meetings, keine Gästelisten.",
+   "Kein Sprachmodell, keine Modellkosten. Läufe werden nicht gespeichert."
+  ]
+ },
+ "tables": [
+  {
+   "key": "Settings",
+   "columns": [
+    {
+     "name": "status",
+     "type": "string"
+    },
+    {
+     "name": "statusText",
+     "type": "string"
+    },
+    {
+     "name": "checkedAt",
+     "type": "string"
+    },
+    {
+     "name": "name",
+     "type": "string"
+    },
+    {
+     "name": "email",
+     "type": "string"
+    },
+    {
+     "name": "licensed",
+     "type": "string"
+    },
+    {
+     "name": "capacity",
+     "type": "number"
+    }
+   ]
+  },
+  {
+   "key": "Meetings",
+   "columns": [
+    {
+     "name": "meetingId",
+     "type": "string"
+    },
+    {
+     "name": "title",
+     "type": "string"
+    },
+    {
+     "name": "startAt",
+     "type": "string"
+    },
+    {
+     "name": "duration",
+     "type": "number"
+    },
+    {
+     "name": "registration",
+     "type": "string"
+    },
+    {
+     "name": "createdBy",
+     "type": "string"
+    },
+    {
+     "name": "status",
+     "type": "string"
+    },
+    {
+     "name": "changedAt",
+     "type": "string"
+    }
+   ]
+  }
+ ],
+ "credentials": [
+  {
+   "key": "Zoom",
+   "type": "zoomOAuth2Api",
+   "data": {
+    "clientId": "not-configured",
+    "clientSecret": "not-configured"
+   }
+  }
+ ],
+ "workflows": [
+  {
+   "key": "Meeting",
+   "workflow": {
+    "name": "🎥 Zoom - Meeting",
+    "description": "Legt Zoom-Meetings an, meldet Gäste an und liest Anmeldungen und Teilnahme für KI-Mitarbeiter (Plugin zoom).",
+    "nodes": [
+     {
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+       0,
+       0
+      ],
+      "parameters": {
+       "workflowInputs": {
+        "values": [
+         {
+          "name": "action"
+         },
+         {
+          "name": "meetingId"
+         },
+         {
+          "name": "meeting"
+         },
+         {
+          "name": "past",
+          "type": "boolean"
+         },
+         {
+          "name": "title"
+         },
+         {
+          "name": "start"
+         },
+         {
+          "name": "duration",
+          "type": "number"
+         },
+         {
+          "name": "agenda"
+         },
+         {
+          "name": "registration",
+          "type": "boolean"
+         },
+         {
+          "name": "guests"
+         },
+         {
+          "name": "language"
+         },
+         {
+          "name": "mcpContextHeader"
+         },
+         {
+          "name": "xforce",
+          "type": "object"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "name": "Read Settings",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       220,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Settings}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Read Meetings",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       440,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Meetings}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       660,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Gemeinsame Regeln aller Zoom-Workflows (in jeden Code-Knoten eingebettet).\nconst rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);\nconst line = (v, n) => String(v ?? '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst settingsOf = list => list.sort((a, c) => Number(a.id) - Number(c.id))[0] ?? { id: -1 };\nconst API = 'https://api.zoom.us/v2';\nconst zone = () => $now.zoneName;\n/** Tag und Uhrzeit in der Zeitzone der Installation. */\nconst local = (at, z = zone()) => { const d = new Date(at); if (Number.isNaN(d.getTime())) return null; const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: z, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(x => [x.type, x.value])); return { day: p.year + '-' + p.month + '-' + p.day, time: p.hour + ':' + p.minute }; };\nconst german = at => { const l = at ? local(at) : null; return l ? l.day.split('-').reverse().join('.') + ', ' + l.time + ' Uhr' : ''; };\n/** Zeitpunkt als ISO 8601 mit Ortszeit und Abstand zu UTC, so wie ihn Kalender-Werkzeuge erwarten. */\nconst isoLocal = at => { const l = at ? local(at) : null; if (!l) return null; const m = Math.round((Date.parse(l.day + 'T' + l.time + ':00Z') - Math.floor(Date.parse(new Date(at).toISOString()) / 60000) * 60000) / 60000), a = Math.abs(m); return l.day + 'T' + l.time + ':00' + (m < 0 ? '-' : '+') + String(Math.floor(a / 60)).padStart(2, '0') + ':' + String(a % 60).padStart(2, '0'); };\n/** Ortszeit → ISO; null, wenn ungültig oder wegen der Zeitumstellung nicht vorhanden. */\nconst toIso = (day, time, z = zone()) => {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(day) || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(time)) return null;\n  const wall = Date.parse(day + 'T' + time + ':00Z'); if (Number.isNaN(wall)) return null;\n  let t = wall; for (let i = 0; i < 2; i++) { const l = local(t, z); t += wall - Date.parse(l.day + 'T' + l.time + ':00Z'); }\n  const l = local(t, z); return l.day === day && l.time === time ? new Date(t).toISOString() : null;\n};\n/** Eingabe JJJJ-MM-TT HH:MM (Ortszeit) oder ISO 8601 mit Zeitzone → ISO in UTC, sonst null. */\nconst parseStart = v => {\n  const s = String(v ?? '').trim(), m = /^(\\d{4}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2})(?::\\d{2}(?:\\.\\d+)?)?$/.exec(s); if (m) return toIso(m[1], m[2]);\n  if (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})$/i.test(s)) return null;\n  const t = Date.parse(s); return Number.isNaN(t) ? null : new Date(t).toISOString();\n};\nconst utc = at => new Date(at).toISOString().replace(/\\.\\d{3}Z$/, 'Z');\nconst same = (a, c) => line(a, 300).toLowerCase() === line(c, 300).toLowerCase();\nconst good = r => Number(r?.statusCode) >= 200 && Number(r?.statusCode) < 300;\n/** Unklar heißt: Zoom hat vielleicht ausgeführt, aber nicht bestätigt. Dann nie von selbst wiederholen. */\nconst unclear = r => !Number(r?.statusCode) || Number(r.statusCode) >= 500;\nconst RIGHTS = ['user:read:user', 'user:read:settings', 'meeting:read:list_meetings', 'meeting:read:meeting', 'meeting:write:meeting', 'meeting:update:meeting', 'meeting:delete:meeting', 'meeting:read:list_registrants', 'meeting:write:registrant', 'meeting:read:list_past_participants'];\nconst RELOGIN = 'Einstellungen → Plugins → Zoom, Schritt 2';\n/** Verständliche Ursache zu einer Antwort von Zoom (ohne Punkt am Ende). */\nconst reason = r => {\n  const st = Number(r?.statusCode ?? 0), b = r?.body ?? {}, c = Number(b?.code ?? 0), detail = typeof b?.message === 'string' ? line(b.message, 200) : '';\n  // Fehlt die Anmeldung oder ist sie abgelaufen, bricht n8n selbst ab und nennt dem Code keine Ursache.\n  if (!st) return 'Die Anmeldung bei Zoom fehlt oder ist abgelaufen, oder Zoom ist nicht erreichbar (' + RELOGIN + ')';\n  if (c === 4711 || /does not contain scopes/i.test(detail)) { const need = RIGHTS.filter(x => new RegExp(x + '(?![:\\\\w])').test(detail)); return 'Der Zoom-App fehlen Rechte' + (need.length ? ' (' + need.join(', ') + ')' : '') + ': in der Zoom-App unter „Scopes“ ergänzen und neu anmelden (' + RELOGIN + ')'; }\n  if (st === 401) return 'Die Anmeldung bei Zoom ist abgelaufen: neu anmelden (' + RELOGIN + ')';\n  if (c === 200 || /only available for paid|paid (user|account)/i.test(detail)) return 'Dafür braucht das Zoom-Konto eine bezahlte Lizenz';\n  if (c === 12702) return 'Das Meeting liegt mehr als ein Jahr zurück, Zoom gibt dazu nichts mehr heraus';\n  if (c === 3043) return 'Das Meeting ist voll, Zoom nimmt keine Anmeldungen mehr an';\n  if (c === 3001 || st === 404) return 'Dieses Meeting gibt es im verbundenen Zoom-Konto nicht (mehr)';\n  if (st === 429) return 'Das Limit der Zoom-Schnittstelle ist erreicht, bitte später erneut versuchen';\n  if (st >= 500) return 'Zoom ist gerade gestört (HTTP ' + st + ')';\n  return 'Zoom lehnt ab' + (detail ? ' (' + detail + ')' : ' (HTTP ' + st + ')');\n};\n/** Was ein KI-Mitarbeiter über ein Meeting erfährt; nie den Startlink des Gastgebers. */\nconst meetingOf = m => ({ meetingId: String(m.id), title: line(m.topic, 200), start: isoLocal(m.start_time), startText: german(m.start_time), ...(m.start_time && m.duration ? { end: isoLocal(Date.parse(m.start_time) + Number(m.duration) * 60000) } : {}), duration: Number(m.duration) || null, ...([3, 8].includes(Number(m.type)) ? { recurring: true } : {}) });\nconst needsRegistration = m => [0, 1].includes(Number(m?.settings?.approval_type ?? 2));\n// Zoom_Meeting: prüft Aufrufer und Angaben und wählt den Weg. Aufrufer und Herkunft stehen nur in xforce (Autonomy Gate).\nconst i = $('Start').first().json, x = i.xforce, s = settingsOf(rows('Read Settings')), saved = rows('Read Meetings');\nconst no = error => [{ json: { route: 'respond', result: { ok: false, error } } }];\nif (!x || typeof x !== 'object' || x.version !== 1) return no('Kein gültiger Laufkontext.');\nif (x.external) return no('Zoom-Meetings gibt es nur aus internen Aufträgen.');\nif (!s.status || s.status === 'open') return no('Zoom ist noch nicht verbunden (Einstellungen → Plugins → Zoom).');\nconst action = String(i.action ?? '').trim().toLowerCase(), basic = s.licensed === 'no';\nif (!['list', 'read', 'registrants', 'attendance', 'create', 'update', 'cancel', 'register'].includes(action)) return no('Unbekannte Aktion: list, read, registrants, attendance, create, update, cancel oder register.');\nif (action === 'list') return [{ json: { route: 'get', action, past: i.past === true, url: API + '/users/me/meetings?page_size=100&type=' + (i.past === true ? 'previous_meetings' : 'upcoming') } }];\n\n// Angaben zum Meeting (create und update).\nconst title = line(i.title, 201), agenda = String(i.agenda ?? '').replace(/\\r\\n?/g, '\\n').trim(), duration = Number(i.duration ?? 0), given = String(i.start ?? '').trim();\nlet startAt = '';\nif (action === 'create' || action === 'update') {\n  if (title.length > 200) return no('title ist zu lang (höchstens 200 Zeichen).');\n  if (agenda.length > 2000) return no('agenda hat ' + agenda.length + ' Zeichen, Zoom erlaubt 2000.');\n  if (duration && !(Number.isInteger(duration) && duration >= 5 && duration <= 1440)) return no('duration ungültig: 5 bis 1440 Minuten.');\n  if (given) {\n    startAt = parseStart(given) ?? ''; if (!startAt) return no('start ungültig: JJJJ-MM-TT HH:MM in Ortszeit (' + zone() + ').');\n    if (Date.parse(startAt) < Date.now() + 60000) return no('Der Beginn (' + german(startAt) + ') liegt in der Vergangenheit.');\n    if (Date.parse(startAt) > Date.now() + 730 * 86400000) return no('Der Beginn liegt mehr als zwei Jahre voraus.');\n  }\n}\nif (action === 'create') {\n  if (!title) return no('title fehlt.'); if (!startAt) return no('start fehlt.');\n  const registration = i.registration === true, minutes = duration || 60;\n  if (registration && basic) return no('Eine Anmeldung bietet Zoom nur mit bezahlter Lizenz an, das verbundene Konto ist kostenlos. Ohne registration anlegen oder die Lizenz ändern lassen.');\n  const twin = saved.find(m => m.status === 'active' && same(m.title, title) && m.startAt === startAt);\n  if (twin) return no('Dieses Meeting ist schon angelegt (meetingId ' + twin.meetingId + '). Es wurde nichts angelegt.');\n  // approval_type 0: Anmeldungen sofort bestätigt, 2: keine Anmeldung. Ohne die beiden E-Mail-Schalter bekäme ein Gast keinen Link.\n  return [{ json: { route: 'check', action, basic, url: API + '/users/me', target: API + '/users/me/meetings', body: { topic: title, type: 2, start_time: utc(startAt), timezone: zone(), duration: minutes, ...(agenda ? { agenda } : {}),\n    settings: registration ? { approval_type: 0, registrants_email_notification: true, registrants_confirmation_email: true } : { approval_type: 2 } },\n    id: -1, row: { meetingId: '', title, startAt, duration: minutes, registration: registration ? 'yes' : 'no', createdBy: line(x.agentName, 120) || 'KI-Mitarbeiter', status: 'active' } } }];\n}\n\nconst meetingId = String(i.meetingId ?? '').replace(/[\\s-]/g, '');\nif (!/^\\d{9,12}$/.test(meetingId)) return no('meetingId fehlt oder ist ungültig (9 bis 12 Ziffern, aus list).');\nconst at = API + '/meetings/' + meetingId;\nif (action === 'read') return [{ json: { route: 'get', action, url: at } }];\nif (action === 'registrants') return [{ json: { route: 'get', action, meetingId, url: at + '/registrants?status=approved&page_size=300' } }];\nif (action === 'attendance') return [{ json: { route: 'attendance', action, meetingId, host: String(s.email ?? '').toLowerCase(), url: API + '/past_meetings/' + meetingId + '/participants?page_size=300&include_fields=registrant_id', registrants: at + '/registrants?status=approved&page_size=300' } }];\n\n// Ab hier nach außen: Der Titel gehört dazu, damit ein Mensch in der Freigabe sieht, worum es geht („Check Meeting“ vergleicht ihn).\nconst meeting = line(i.meeting, 200); if (!meeting) return no('meeting fehlt: den genauen Titel des Meetings angeben (aus list).');\nconst own = saved.find(m => m.meetingId === meetingId && m.status === 'active'), base = { route: 'check', action, meetingId, meeting, own: own ?? null, url: at };\nif (action !== 'register' && !own) return no('Dieses Meeting hat AI-XForce nicht angelegt. Ich darf es weder ändern noch absagen.');\nif (action === 'cancel') return [{ json: base }];\nif (action === 'update') {\n  if (!title && !startAt && !duration && !agenda) return no('Nichts zu ändern: title, start, duration oder agenda angeben.');\n  return [{ json: { ...base, body: { ...(title ? { topic: title } : {}), ...(agenda ? { agenda } : {}), ...(duration ? { duration } : {}), ...(startAt ? { start_time: utc(startAt), timezone: zone() } : {}) } } }];\n}\n// register: je Zeile oder durch Semikolon getrennt „Vorname Nachname <E-Mail>“.\nconst guests = [], bad = [];\nfor (const raw of String(i.guests ?? '').split(/[\\n;]+/).map(v => line(v, 300)).filter(Boolean)) {\n  const mail = (/[^\\s<>,()\"']+@[^\\s<>,()\"']+/.exec(raw) ?? [''])[0], email = mail.toLowerCase(), name = line(raw.replace(mail, ' ').replace(/[<>,()\"]/g, ' '), 120), parts = name.split(' ');\n  if (!name || email.length > 128 || !/^[^\\s@]+@[^\\s@.]+(\\.[^\\s@.]+)+$/.test(email)) { bad.push(raw.slice(0, 80)); continue; }\n  if (!guests.some(g => g.email === email)) guests.push({ email, name, first_name: parts[0].slice(0, 64), ...(parts.length > 1 ? { last_name: parts.slice(1).join(' ').slice(0, 64) } : {}) });\n}\nif (bad.length) return no('Diese Angaben in guests sind unvollständig: ' + bad.slice(0, 5).join(' | ') + '. Je Gast „Vorname Nachname <E-Mail>“. Es wurde niemand angemeldet.');\nif (!guests.length) return no('guests fehlt: je Gast „Vorname Nachname <E-Mail>“, mehrere durch Semikolon getrennt.');\nif (guests.length > 30) return no('Höchstens 30 Gäste je Aufruf, das sind ' + guests.length + '. Es wurde niemand angemeldet.');\nconst language = { de: 'de-DE', en: 'en-US' }[String(i.language ?? '').trim().toLowerCase() || 'de']; if (!language) return no('language ungültig: de oder en.');\nreturn [{ json: { ...base, guests, language, registrants: at + '/registrants?status=approved&page_size=300' } }];"
+      }
+     },
+     {
+      "name": "Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+       880,
+       0
+      ],
+      "parameters": {
+       "rules": {
+        "values": [
+         {
+          "outputKey": "get",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "get",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "attendance",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "attendance",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "check",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "check",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "respond",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "respond",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Zoom Read",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       1100,
+       -400
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "zoomOAuth2Api": {
+        "id": "{{PLUGIN_CREDENTIAL:Zoom}}",
+        "name": "plugin zoom · Zoom"
+       }
+      },
+      "parameters": {
+       "method": "GET",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "zoomOAuth2Api",
+       "options": {
+        "timeout": 30000,
+        "redirect": {
+         "redirect": {
+          "followRedirects": false
+         }
+        },
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Zoom Create",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       1760,
+       -80
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "zoomOAuth2Api": {
+        "id": "{{PLUGIN_CREDENTIAL:Zoom}}",
+        "name": "plugin zoom · Zoom"
+       }
+      },
+      "parameters": {
+       "method": "POST",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "zoomOAuth2Api",
+       "sendBody": true,
+       "specifyBody": "json",
+       "jsonBody": "={{ JSON.stringify($json.body) }}",
+       "options": {
+        "timeout": 30000,
+        "redirect": {
+         "redirect": {
+          "followRedirects": false
+         }
+        },
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Participants",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       1100,
+       0
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "zoomOAuth2Api": {
+        "id": "{{PLUGIN_CREDENTIAL:Zoom}}",
+        "name": "plugin zoom · Zoom"
+       }
+      },
+      "parameters": {
+       "method": "GET",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "zoomOAuth2Api",
+       "options": {
+        "timeout": 30000,
+        "redirect": {
+         "redirect": {
+          "followRedirects": false
+         }
+        },
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Registrants Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1320,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "return [{ json: { url: $('Plan').first().json.registrants } }];"
+      }
+     },
+     {
+      "name": "Registrants",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       1540,
+       0
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "zoomOAuth2Api": {
+        "id": "{{PLUGIN_CREDENTIAL:Zoom}}",
+        "name": "plugin zoom · Zoom"
+       }
+      },
+      "parameters": {
+       "method": "GET",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "zoomOAuth2Api",
+       "options": {
+        "timeout": 30000,
+        "redirect": {
+         "redirect": {
+          "followRedirects": false
+         }
+        },
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Zoom Check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       1100,
+       300
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "zoomOAuth2Api": {
+        "id": "{{PLUGIN_CREDENTIAL:Zoom}}",
+        "name": "plugin zoom · Zoom"
+       }
+      },
+      "parameters": {
+       "method": "GET",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "zoomOAuth2Api",
+       "options": {
+        "timeout": 30000,
+        "redirect": {
+         "redirect": {
+          "followRedirects": false
+         }
+        },
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Check Meeting",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1320,
+       300
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Gemeinsame Regeln aller Zoom-Workflows (in jeden Code-Knoten eingebettet).\nconst rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);\nconst line = (v, n) => String(v ?? '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst settingsOf = list => list.sort((a, c) => Number(a.id) - Number(c.id))[0] ?? { id: -1 };\nconst API = 'https://api.zoom.us/v2';\nconst zone = () => $now.zoneName;\n/** Tag und Uhrzeit in der Zeitzone der Installation. */\nconst local = (at, z = zone()) => { const d = new Date(at); if (Number.isNaN(d.getTime())) return null; const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: z, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(x => [x.type, x.value])); return { day: p.year + '-' + p.month + '-' + p.day, time: p.hour + ':' + p.minute }; };\nconst german = at => { const l = at ? local(at) : null; return l ? l.day.split('-').reverse().join('.') + ', ' + l.time + ' Uhr' : ''; };\n/** Zeitpunkt als ISO 8601 mit Ortszeit und Abstand zu UTC, so wie ihn Kalender-Werkzeuge erwarten. */\nconst isoLocal = at => { const l = at ? local(at) : null; if (!l) return null; const m = Math.round((Date.parse(l.day + 'T' + l.time + ':00Z') - Math.floor(Date.parse(new Date(at).toISOString()) / 60000) * 60000) / 60000), a = Math.abs(m); return l.day + 'T' + l.time + ':00' + (m < 0 ? '-' : '+') + String(Math.floor(a / 60)).padStart(2, '0') + ':' + String(a % 60).padStart(2, '0'); };\n/** Ortszeit → ISO; null, wenn ungültig oder wegen der Zeitumstellung nicht vorhanden. */\nconst toIso = (day, time, z = zone()) => {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(day) || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(time)) return null;\n  const wall = Date.parse(day + 'T' + time + ':00Z'); if (Number.isNaN(wall)) return null;\n  let t = wall; for (let i = 0; i < 2; i++) { const l = local(t, z); t += wall - Date.parse(l.day + 'T' + l.time + ':00Z'); }\n  const l = local(t, z); return l.day === day && l.time === time ? new Date(t).toISOString() : null;\n};\n/** Eingabe JJJJ-MM-TT HH:MM (Ortszeit) oder ISO 8601 mit Zeitzone → ISO in UTC, sonst null. */\nconst parseStart = v => {\n  const s = String(v ?? '').trim(), m = /^(\\d{4}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2})(?::\\d{2}(?:\\.\\d+)?)?$/.exec(s); if (m) return toIso(m[1], m[2]);\n  if (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})$/i.test(s)) return null;\n  const t = Date.parse(s); return Number.isNaN(t) ? null : new Date(t).toISOString();\n};\nconst utc = at => new Date(at).toISOString().replace(/\\.\\d{3}Z$/, 'Z');\nconst same = (a, c) => line(a, 300).toLowerCase() === line(c, 300).toLowerCase();\nconst good = r => Number(r?.statusCode) >= 200 && Number(r?.statusCode) < 300;\n/** Unklar heißt: Zoom hat vielleicht ausgeführt, aber nicht bestätigt. Dann nie von selbst wiederholen. */\nconst unclear = r => !Number(r?.statusCode) || Number(r.statusCode) >= 500;\nconst RIGHTS = ['user:read:user', 'user:read:settings', 'meeting:read:list_meetings', 'meeting:read:meeting', 'meeting:write:meeting', 'meeting:update:meeting', 'meeting:delete:meeting', 'meeting:read:list_registrants', 'meeting:write:registrant', 'meeting:read:list_past_participants'];\nconst RELOGIN = 'Einstellungen → Plugins → Zoom, Schritt 2';\n/** Verständliche Ursache zu einer Antwort von Zoom (ohne Punkt am Ende). */\nconst reason = r => {\n  const st = Number(r?.statusCode ?? 0), b = r?.body ?? {}, c = Number(b?.code ?? 0), detail = typeof b?.message === 'string' ? line(b.message, 200) : '';\n  // Fehlt die Anmeldung oder ist sie abgelaufen, bricht n8n selbst ab und nennt dem Code keine Ursache.\n  if (!st) return 'Die Anmeldung bei Zoom fehlt oder ist abgelaufen, oder Zoom ist nicht erreichbar (' + RELOGIN + ')';\n  if (c === 4711 || /does not contain scopes/i.test(detail)) { const need = RIGHTS.filter(x => new RegExp(x + '(?![:\\\\w])').test(detail)); return 'Der Zoom-App fehlen Rechte' + (need.length ? ' (' + need.join(', ') + ')' : '') + ': in der Zoom-App unter „Scopes“ ergänzen und neu anmelden (' + RELOGIN + ')'; }\n  if (st === 401) return 'Die Anmeldung bei Zoom ist abgelaufen: neu anmelden (' + RELOGIN + ')';\n  if (c === 200 || /only available for paid|paid (user|account)/i.test(detail)) return 'Dafür braucht das Zoom-Konto eine bezahlte Lizenz';\n  if (c === 12702) return 'Das Meeting liegt mehr als ein Jahr zurück, Zoom gibt dazu nichts mehr heraus';\n  if (c === 3043) return 'Das Meeting ist voll, Zoom nimmt keine Anmeldungen mehr an';\n  if (c === 3001 || st === 404) return 'Dieses Meeting gibt es im verbundenen Zoom-Konto nicht (mehr)';\n  if (st === 429) return 'Das Limit der Zoom-Schnittstelle ist erreicht, bitte später erneut versuchen';\n  if (st >= 500) return 'Zoom ist gerade gestört (HTTP ' + st + ')';\n  return 'Zoom lehnt ab' + (detail ? ' (' + detail + ')' : ' (HTTP ' + st + ')');\n};\n/** Was ein KI-Mitarbeiter über ein Meeting erfährt; nie den Startlink des Gastgebers. */\nconst meetingOf = m => ({ meetingId: String(m.id), title: line(m.topic, 200), start: isoLocal(m.start_time), startText: german(m.start_time), ...(m.start_time && m.duration ? { end: isoLocal(Date.parse(m.start_time) + Number(m.duration) * 60000) } : {}), duration: Number(m.duration) || null, ...([3, 8].includes(Number(m.type)) ? { recurring: true } : {}) });\nconst needsRegistration = m => [0, 1].includes(Number(m?.settings?.approval_type ?? 2));\n// Direkt vor dem Schreiben bei Zoom nachsehen: richtiges Meeting, noch nicht begonnen, Anmeldung eingeschaltet?\nconst p = $('Plan').first().json, r = $input.first().json, m = r.body ?? {};\nconst no = error => [{ json: { route: 'respond', result: { ok: false, meetingId: p.meetingId, error } } }];\n// Anlegen: erst fragen, ob die Anmeldung gilt. Scheitert schon das, ist sicher nichts angelegt.\nif (p.action === 'create') return good(r) ? [{ json: { ...p, route: 'create', url: p.target } }] : [{ json: { route: 'respond', result: { ok: false, error: reason(r) + '. Es wurde nichts angelegt.' } } }];\nif (!good(r)) return no(reason(r) + '.');\nif (!same(m.topic, p.meeting)) return no('Das Meeting ' + p.meetingId + ' heißt „' + line(m.topic, 200) + '“, nicht „' + p.meeting + '“. Es wurde nichts geändert.');\nconst begin = Date.parse(m.start_time ?? ''), minutes = Number(m.duration) || 60, over = !Number.isNaN(begin) && ![3, 8].includes(Number(m.type)) && begin + minutes * 60000 < Date.now();\nif (over) return no('Das Meeting ist schon vorbei.');\nif (p.action === 'register') {\n  if (!needsRegistration(m)) return no('Dieses Meeting hat keine Anmeldung. Gästen den Link aus read schicken oder ein neues Meeting mit registration anlegen.');\n  return [{ json: { ...p, route: 'register', title: line(m.topic, 200) } }];\n}\nif (m.status === 'started') return no('Das Meeting läuft gerade.');\nconst now = { title: line(m.topic, 200), startAt: Number.isNaN(begin) ? '' : new Date(begin).toISOString(), duration: minutes, registration: needsRegistration(m) ? 'yes' : 'no', createdBy: p.own.createdBy ?? '' };\nif (p.action === 'cancel') return [{ json: { route: 'cancel', action: 'cancel', meetingId: p.meetingId, url: p.url + '?cancel_meeting_reminder=true', id: Number(p.own.id), row: { meetingId: p.meetingId, ...now, status: 'cancelled' } } }];\nreturn [{ json: { route: 'change', action: 'update', meetingId: p.meetingId, url: p.url, body: p.body, id: Number(p.own.id),\n  row: { meetingId: p.meetingId, ...now, ...(p.body.topic ? { title: p.body.topic } : {}), ...(p.body.start_time ? { startAt: new Date(p.body.start_time).toISOString() } : {}), ...(p.body.duration ? { duration: p.body.duration } : {}), status: 'active' } } }];"
+      }
+     },
+     {
+      "name": "Next",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+       1540,
+       300
+      ],
+      "parameters": {
+       "rules": {
+        "values": [
+         {
+          "outputKey": "create",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "create",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "change",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "change",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "cancel",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "cancel",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "register",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "register",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "respond",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "respond",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Zoom Change",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       1760,
+       100
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "zoomOAuth2Api": {
+        "id": "{{PLUGIN_CREDENTIAL:Zoom}}",
+        "name": "plugin zoom · Zoom"
+       }
+      },
+      "parameters": {
+       "method": "PATCH",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "zoomOAuth2Api",
+       "sendBody": true,
+       "specifyBody": "json",
+       "jsonBody": "={{ JSON.stringify($json.body) }}",
+       "options": {
+        "timeout": 30000,
+        "redirect": {
+         "redirect": {
+          "followRedirects": false
+         }
+        },
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Zoom Cancel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       1760,
+       280
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "zoomOAuth2Api": {
+        "id": "{{PLUGIN_CREDENTIAL:Zoom}}",
+        "name": "plugin zoom · Zoom"
+       }
+      },
+      "parameters": {
+       "method": "DELETE",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "zoomOAuth2Api",
+       "options": {
+        "timeout": 30000,
+        "redirect": {
+         "redirect": {
+          "followRedirects": false
+         }
+        },
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Meeting Row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1980,
+       -100
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Gemeinsame Regeln aller Zoom-Workflows (in jeden Code-Knoten eingebettet).\nconst rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);\nconst line = (v, n) => String(v ?? '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst settingsOf = list => list.sort((a, c) => Number(a.id) - Number(c.id))[0] ?? { id: -1 };\nconst API = 'https://api.zoom.us/v2';\nconst zone = () => $now.zoneName;\n/** Tag und Uhrzeit in der Zeitzone der Installation. */\nconst local = (at, z = zone()) => { const d = new Date(at); if (Number.isNaN(d.getTime())) return null; const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: z, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(x => [x.type, x.value])); return { day: p.year + '-' + p.month + '-' + p.day, time: p.hour + ':' + p.minute }; };\nconst german = at => { const l = at ? local(at) : null; return l ? l.day.split('-').reverse().join('.') + ', ' + l.time + ' Uhr' : ''; };\n/** Zeitpunkt als ISO 8601 mit Ortszeit und Abstand zu UTC, so wie ihn Kalender-Werkzeuge erwarten. */\nconst isoLocal = at => { const l = at ? local(at) : null; if (!l) return null; const m = Math.round((Date.parse(l.day + 'T' + l.time + ':00Z') - Math.floor(Date.parse(new Date(at).toISOString()) / 60000) * 60000) / 60000), a = Math.abs(m); return l.day + 'T' + l.time + ':00' + (m < 0 ? '-' : '+') + String(Math.floor(a / 60)).padStart(2, '0') + ':' + String(a % 60).padStart(2, '0'); };\n/** Ortszeit → ISO; null, wenn ungültig oder wegen der Zeitumstellung nicht vorhanden. */\nconst toIso = (day, time, z = zone()) => {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(day) || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(time)) return null;\n  const wall = Date.parse(day + 'T' + time + ':00Z'); if (Number.isNaN(wall)) return null;\n  let t = wall; for (let i = 0; i < 2; i++) { const l = local(t, z); t += wall - Date.parse(l.day + 'T' + l.time + ':00Z'); }\n  const l = local(t, z); return l.day === day && l.time === time ? new Date(t).toISOString() : null;\n};\n/** Eingabe JJJJ-MM-TT HH:MM (Ortszeit) oder ISO 8601 mit Zeitzone → ISO in UTC, sonst null. */\nconst parseStart = v => {\n  const s = String(v ?? '').trim(), m = /^(\\d{4}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2})(?::\\d{2}(?:\\.\\d+)?)?$/.exec(s); if (m) return toIso(m[1], m[2]);\n  if (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})$/i.test(s)) return null;\n  const t = Date.parse(s); return Number.isNaN(t) ? null : new Date(t).toISOString();\n};\nconst utc = at => new Date(at).toISOString().replace(/\\.\\d{3}Z$/, 'Z');\nconst same = (a, c) => line(a, 300).toLowerCase() === line(c, 300).toLowerCase();\nconst good = r => Number(r?.statusCode) >= 200 && Number(r?.statusCode) < 300;\n/** Unklar heißt: Zoom hat vielleicht ausgeführt, aber nicht bestätigt. Dann nie von selbst wiederholen. */\nconst unclear = r => !Number(r?.statusCode) || Number(r.statusCode) >= 500;\nconst RIGHTS = ['user:read:user', 'user:read:settings', 'meeting:read:list_meetings', 'meeting:read:meeting', 'meeting:write:meeting', 'meeting:update:meeting', 'meeting:delete:meeting', 'meeting:read:list_registrants', 'meeting:write:registrant', 'meeting:read:list_past_participants'];\nconst RELOGIN = 'Einstellungen → Plugins → Zoom, Schritt 2';\n/** Verständliche Ursache zu einer Antwort von Zoom (ohne Punkt am Ende). */\nconst reason = r => {\n  const st = Number(r?.statusCode ?? 0), b = r?.body ?? {}, c = Number(b?.code ?? 0), detail = typeof b?.message === 'string' ? line(b.message, 200) : '';\n  // Fehlt die Anmeldung oder ist sie abgelaufen, bricht n8n selbst ab und nennt dem Code keine Ursache.\n  if (!st) return 'Die Anmeldung bei Zoom fehlt oder ist abgelaufen, oder Zoom ist nicht erreichbar (' + RELOGIN + ')';\n  if (c === 4711 || /does not contain scopes/i.test(detail)) { const need = RIGHTS.filter(x => new RegExp(x + '(?![:\\\\w])').test(detail)); return 'Der Zoom-App fehlen Rechte' + (need.length ? ' (' + need.join(', ') + ')' : '') + ': in der Zoom-App unter „Scopes“ ergänzen und neu anmelden (' + RELOGIN + ')'; }\n  if (st === 401) return 'Die Anmeldung bei Zoom ist abgelaufen: neu anmelden (' + RELOGIN + ')';\n  if (c === 200 || /only available for paid|paid (user|account)/i.test(detail)) return 'Dafür braucht das Zoom-Konto eine bezahlte Lizenz';\n  if (c === 12702) return 'Das Meeting liegt mehr als ein Jahr zurück, Zoom gibt dazu nichts mehr heraus';\n  if (c === 3043) return 'Das Meeting ist voll, Zoom nimmt keine Anmeldungen mehr an';\n  if (c === 3001 || st === 404) return 'Dieses Meeting gibt es im verbundenen Zoom-Konto nicht (mehr)';\n  if (st === 429) return 'Das Limit der Zoom-Schnittstelle ist erreicht, bitte später erneut versuchen';\n  if (st >= 500) return 'Zoom ist gerade gestört (HTTP ' + st + ')';\n  return 'Zoom lehnt ab' + (detail ? ' (' + detail + ')' : ' (HTTP ' + st + ')');\n};\n/** Was ein KI-Mitarbeiter über ein Meeting erfährt; nie den Startlink des Gastgebers. */\nconst meetingOf = m => ({ meetingId: String(m.id), title: line(m.topic, 200), start: isoLocal(m.start_time), startText: german(m.start_time), ...(m.start_time && m.duration ? { end: isoLocal(Date.parse(m.start_time) + Number(m.duration) * 60000) } : {}), duration: Number(m.duration) || null, ...([3, 8].includes(Number(m.type)) ? { recurring: true } : {}) });\nconst needsRegistration = m => [0, 1].includes(Number(m?.settings?.approval_type ?? 2));\n// Merkt sich, was AI-XForce angelegt hat: nur das darf ein KI-Mitarbeiter später ändern oder absagen.\nconst r = $input.first().json, p = $('Check Meeting').first().json;\nif (!good(r) || (p.action === 'create' && !/^\\d{9,12}$/.test(String(r.body?.id ?? '')))) return [{ json: { write: false } }];\nreturn [{ json: { write: true, id: p.id, row: { ...p.row, ...(p.action === 'create' ? { meetingId: String(r.body.id) } : {}), changedAt: new Date().toISOString() } } }];"
+      }
+     },
+     {
+      "name": "Save?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       2200,
+       -100
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.write === true }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Save Meeting",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       2420,
+       -200
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "operation": "upsert",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Meetings}}"
+       },
+       "matchType": "allConditions",
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $json.id }}"
+         }
+        ]
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "meetingId": "={{ $json.row.meetingId }}",
+         "title": "={{ $json.row.title }}",
+         "startAt": "={{ $json.row.startAt }}",
+         "duration": "={{ $json.row.duration }}",
+         "registration": "={{ $json.row.registration }}",
+         "createdBy": "={{ $json.row.createdBy }}",
+         "status": "={{ $json.row.status }}",
+         "changedAt": "={{ $json.row.changedAt }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "meetingId",
+          "displayName": "meetingId",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "title",
+          "displayName": "title",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "startAt",
+          "displayName": "startAt",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "duration",
+          "displayName": "duration",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "number",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "registration",
+          "displayName": "registration",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "createdBy",
+          "displayName": "createdBy",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "status",
+          "displayName": "status",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "changedAt",
+          "displayName": "changedAt",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Already Registered",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       1760,
+       460
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "zoomOAuth2Api": {
+        "id": "{{PLUGIN_CREDENTIAL:Zoom}}",
+        "name": "plugin zoom · Zoom"
+       }
+      },
+      "parameters": {
+       "method": "GET",
+       "url": "={{ $json.registrants }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "zoomOAuth2Api",
+       "options": {
+        "timeout": 30000,
+        "redirect": {
+         "redirect": {
+          "followRedirects": false
+         }
+        },
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Guests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1980,
+       460
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Gemeinsame Regeln aller Zoom-Workflows (in jeden Code-Knoten eingebettet).\nconst rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);\nconst line = (v, n) => String(v ?? '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst settingsOf = list => list.sort((a, c) => Number(a.id) - Number(c.id))[0] ?? { id: -1 };\nconst API = 'https://api.zoom.us/v2';\nconst zone = () => $now.zoneName;\n/** Tag und Uhrzeit in der Zeitzone der Installation. */\nconst local = (at, z = zone()) => { const d = new Date(at); if (Number.isNaN(d.getTime())) return null; const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: z, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(x => [x.type, x.value])); return { day: p.year + '-' + p.month + '-' + p.day, time: p.hour + ':' + p.minute }; };\nconst german = at => { const l = at ? local(at) : null; return l ? l.day.split('-').reverse().join('.') + ', ' + l.time + ' Uhr' : ''; };\n/** Zeitpunkt als ISO 8601 mit Ortszeit und Abstand zu UTC, so wie ihn Kalender-Werkzeuge erwarten. */\nconst isoLocal = at => { const l = at ? local(at) : null; if (!l) return null; const m = Math.round((Date.parse(l.day + 'T' + l.time + ':00Z') - Math.floor(Date.parse(new Date(at).toISOString()) / 60000) * 60000) / 60000), a = Math.abs(m); return l.day + 'T' + l.time + ':00' + (m < 0 ? '-' : '+') + String(Math.floor(a / 60)).padStart(2, '0') + ':' + String(a % 60).padStart(2, '0'); };\n/** Ortszeit → ISO; null, wenn ungültig oder wegen der Zeitumstellung nicht vorhanden. */\nconst toIso = (day, time, z = zone()) => {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(day) || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(time)) return null;\n  const wall = Date.parse(day + 'T' + time + ':00Z'); if (Number.isNaN(wall)) return null;\n  let t = wall; for (let i = 0; i < 2; i++) { const l = local(t, z); t += wall - Date.parse(l.day + 'T' + l.time + ':00Z'); }\n  const l = local(t, z); return l.day === day && l.time === time ? new Date(t).toISOString() : null;\n};\n/** Eingabe JJJJ-MM-TT HH:MM (Ortszeit) oder ISO 8601 mit Zeitzone → ISO in UTC, sonst null. */\nconst parseStart = v => {\n  const s = String(v ?? '').trim(), m = /^(\\d{4}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2})(?::\\d{2}(?:\\.\\d+)?)?$/.exec(s); if (m) return toIso(m[1], m[2]);\n  if (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})$/i.test(s)) return null;\n  const t = Date.parse(s); return Number.isNaN(t) ? null : new Date(t).toISOString();\n};\nconst utc = at => new Date(at).toISOString().replace(/\\.\\d{3}Z$/, 'Z');\nconst same = (a, c) => line(a, 300).toLowerCase() === line(c, 300).toLowerCase();\nconst good = r => Number(r?.statusCode) >= 200 && Number(r?.statusCode) < 300;\n/** Unklar heißt: Zoom hat vielleicht ausgeführt, aber nicht bestätigt. Dann nie von selbst wiederholen. */\nconst unclear = r => !Number(r?.statusCode) || Number(r.statusCode) >= 500;\nconst RIGHTS = ['user:read:user', 'user:read:settings', 'meeting:read:list_meetings', 'meeting:read:meeting', 'meeting:write:meeting', 'meeting:update:meeting', 'meeting:delete:meeting', 'meeting:read:list_registrants', 'meeting:write:registrant', 'meeting:read:list_past_participants'];\nconst RELOGIN = 'Einstellungen → Plugins → Zoom, Schritt 2';\n/** Verständliche Ursache zu einer Antwort von Zoom (ohne Punkt am Ende). */\nconst reason = r => {\n  const st = Number(r?.statusCode ?? 0), b = r?.body ?? {}, c = Number(b?.code ?? 0), detail = typeof b?.message === 'string' ? line(b.message, 200) : '';\n  // Fehlt die Anmeldung oder ist sie abgelaufen, bricht n8n selbst ab und nennt dem Code keine Ursache.\n  if (!st) return 'Die Anmeldung bei Zoom fehlt oder ist abgelaufen, oder Zoom ist nicht erreichbar (' + RELOGIN + ')';\n  if (c === 4711 || /does not contain scopes/i.test(detail)) { const need = RIGHTS.filter(x => new RegExp(x + '(?![:\\\\w])').test(detail)); return 'Der Zoom-App fehlen Rechte' + (need.length ? ' (' + need.join(', ') + ')' : '') + ': in der Zoom-App unter „Scopes“ ergänzen und neu anmelden (' + RELOGIN + ')'; }\n  if (st === 401) return 'Die Anmeldung bei Zoom ist abgelaufen: neu anmelden (' + RELOGIN + ')';\n  if (c === 200 || /only available for paid|paid (user|account)/i.test(detail)) return 'Dafür braucht das Zoom-Konto eine bezahlte Lizenz';\n  if (c === 12702) return 'Das Meeting liegt mehr als ein Jahr zurück, Zoom gibt dazu nichts mehr heraus';\n  if (c === 3043) return 'Das Meeting ist voll, Zoom nimmt keine Anmeldungen mehr an';\n  if (c === 3001 || st === 404) return 'Dieses Meeting gibt es im verbundenen Zoom-Konto nicht (mehr)';\n  if (st === 429) return 'Das Limit der Zoom-Schnittstelle ist erreicht, bitte später erneut versuchen';\n  if (st >= 500) return 'Zoom ist gerade gestört (HTTP ' + st + ')';\n  return 'Zoom lehnt ab' + (detail ? ' (' + detail + ')' : ' (HTTP ' + st + ')');\n};\n/** Was ein KI-Mitarbeiter über ein Meeting erfährt; nie den Startlink des Gastgebers. */\nconst meetingOf = m => ({ meetingId: String(m.id), title: line(m.topic, 200), start: isoLocal(m.start_time), startText: german(m.start_time), ...(m.start_time && m.duration ? { end: isoLocal(Date.parse(m.start_time) + Number(m.duration) * 60000) } : {}), duration: Number(m.duration) || null, ...([3, 8].includes(Number(m.type)) ? { recurring: true } : {}) });\nconst needsRegistration = m => [0, 1].includes(Number(m?.settings?.approval_type ?? 2));\n// Wer schon angemeldet ist, bekommt keine zweite E-Mail.\nconst p = $('Check Meeting').first().json, r = $input.first().json;\nif (!good(r)) return [{ json: { write: false, error: reason(r) + '. Es wurde niemand angemeldet.' } }];\nconst known = new Set((r.body?.registrants ?? []).map(x => String(x.email ?? '').toLowerCase())), fresh = p.guests.filter(g => !known.has(g.email));\nif (!fresh.length) return [{ json: { write: false } }];\nreturn fresh.map(g => ({ json: { write: true, email: g.email, name: g.name, url: p.url + '/registrants', body: { email: g.email, first_name: g.first_name, ...(g.last_name ? { last_name: g.last_name } : {}), language: p.language } } }));"
+      }
+     },
+     {
+      "name": "Any New?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       2200,
+       460
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.write === true }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Zoom Register",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       2420,
+       400
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "zoomOAuth2Api": {
+        "id": "{{PLUGIN_CREDENTIAL:Zoom}}",
+        "name": "plugin zoom · Zoom"
+       }
+      },
+      "parameters": {
+       "method": "POST",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "zoomOAuth2Api",
+       "sendBody": true,
+       "specifyBody": "json",
+       "jsonBody": "={{ JSON.stringify($json.body) }}",
+       "options": {
+        "timeout": 30000,
+        "redirect": {
+         "redirect": {
+          "followRedirects": false
+         }
+        },
+        "batching": {
+         "batch": {
+          "batchSize": 1,
+          "batchInterval": 300
+         }
+        },
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       2640,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Gemeinsame Regeln aller Zoom-Workflows (in jeden Code-Knoten eingebettet).\nconst rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);\nconst line = (v, n) => String(v ?? '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst settingsOf = list => list.sort((a, c) => Number(a.id) - Number(c.id))[0] ?? { id: -1 };\nconst API = 'https://api.zoom.us/v2';\nconst zone = () => $now.zoneName;\n/** Tag und Uhrzeit in der Zeitzone der Installation. */\nconst local = (at, z = zone()) => { const d = new Date(at); if (Number.isNaN(d.getTime())) return null; const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: z, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(x => [x.type, x.value])); return { day: p.year + '-' + p.month + '-' + p.day, time: p.hour + ':' + p.minute }; };\nconst german = at => { const l = at ? local(at) : null; return l ? l.day.split('-').reverse().join('.') + ', ' + l.time + ' Uhr' : ''; };\n/** Zeitpunkt als ISO 8601 mit Ortszeit und Abstand zu UTC, so wie ihn Kalender-Werkzeuge erwarten. */\nconst isoLocal = at => { const l = at ? local(at) : null; if (!l) return null; const m = Math.round((Date.parse(l.day + 'T' + l.time + ':00Z') - Math.floor(Date.parse(new Date(at).toISOString()) / 60000) * 60000) / 60000), a = Math.abs(m); return l.day + 'T' + l.time + ':00' + (m < 0 ? '-' : '+') + String(Math.floor(a / 60)).padStart(2, '0') + ':' + String(a % 60).padStart(2, '0'); };\n/** Ortszeit → ISO; null, wenn ungültig oder wegen der Zeitumstellung nicht vorhanden. */\nconst toIso = (day, time, z = zone()) => {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(day) || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(time)) return null;\n  const wall = Date.parse(day + 'T' + time + ':00Z'); if (Number.isNaN(wall)) return null;\n  let t = wall; for (let i = 0; i < 2; i++) { const l = local(t, z); t += wall - Date.parse(l.day + 'T' + l.time + ':00Z'); }\n  const l = local(t, z); return l.day === day && l.time === time ? new Date(t).toISOString() : null;\n};\n/** Eingabe JJJJ-MM-TT HH:MM (Ortszeit) oder ISO 8601 mit Zeitzone → ISO in UTC, sonst null. */\nconst parseStart = v => {\n  const s = String(v ?? '').trim(), m = /^(\\d{4}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2})(?::\\d{2}(?:\\.\\d+)?)?$/.exec(s); if (m) return toIso(m[1], m[2]);\n  if (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})$/i.test(s)) return null;\n  const t = Date.parse(s); return Number.isNaN(t) ? null : new Date(t).toISOString();\n};\nconst utc = at => new Date(at).toISOString().replace(/\\.\\d{3}Z$/, 'Z');\nconst same = (a, c) => line(a, 300).toLowerCase() === line(c, 300).toLowerCase();\nconst good = r => Number(r?.statusCode) >= 200 && Number(r?.statusCode) < 300;\n/** Unklar heißt: Zoom hat vielleicht ausgeführt, aber nicht bestätigt. Dann nie von selbst wiederholen. */\nconst unclear = r => !Number(r?.statusCode) || Number(r.statusCode) >= 500;\nconst RIGHTS = ['user:read:user', 'user:read:settings', 'meeting:read:list_meetings', 'meeting:read:meeting', 'meeting:write:meeting', 'meeting:update:meeting', 'meeting:delete:meeting', 'meeting:read:list_registrants', 'meeting:write:registrant', 'meeting:read:list_past_participants'];\nconst RELOGIN = 'Einstellungen → Plugins → Zoom, Schritt 2';\n/** Verständliche Ursache zu einer Antwort von Zoom (ohne Punkt am Ende). */\nconst reason = r => {\n  const st = Number(r?.statusCode ?? 0), b = r?.body ?? {}, c = Number(b?.code ?? 0), detail = typeof b?.message === 'string' ? line(b.message, 200) : '';\n  // Fehlt die Anmeldung oder ist sie abgelaufen, bricht n8n selbst ab und nennt dem Code keine Ursache.\n  if (!st) return 'Die Anmeldung bei Zoom fehlt oder ist abgelaufen, oder Zoom ist nicht erreichbar (' + RELOGIN + ')';\n  if (c === 4711 || /does not contain scopes/i.test(detail)) { const need = RIGHTS.filter(x => new RegExp(x + '(?![:\\\\w])').test(detail)); return 'Der Zoom-App fehlen Rechte' + (need.length ? ' (' + need.join(', ') + ')' : '') + ': in der Zoom-App unter „Scopes“ ergänzen und neu anmelden (' + RELOGIN + ')'; }\n  if (st === 401) return 'Die Anmeldung bei Zoom ist abgelaufen: neu anmelden (' + RELOGIN + ')';\n  if (c === 200 || /only available for paid|paid (user|account)/i.test(detail)) return 'Dafür braucht das Zoom-Konto eine bezahlte Lizenz';\n  if (c === 12702) return 'Das Meeting liegt mehr als ein Jahr zurück, Zoom gibt dazu nichts mehr heraus';\n  if (c === 3043) return 'Das Meeting ist voll, Zoom nimmt keine Anmeldungen mehr an';\n  if (c === 3001 || st === 404) return 'Dieses Meeting gibt es im verbundenen Zoom-Konto nicht (mehr)';\n  if (st === 429) return 'Das Limit der Zoom-Schnittstelle ist erreicht, bitte später erneut versuchen';\n  if (st >= 500) return 'Zoom ist gerade gestört (HTTP ' + st + ')';\n  return 'Zoom lehnt ab' + (detail ? ' (' + detail + ')' : ' (HTTP ' + st + ')');\n};\n/** Was ein KI-Mitarbeiter über ein Meeting erfährt; nie den Startlink des Gastgebers. */\nconst meetingOf = m => ({ meetingId: String(m.id), title: line(m.topic, 200), start: isoLocal(m.start_time), startText: german(m.start_time), ...(m.start_time && m.duration ? { end: isoLocal(Date.parse(m.start_time) + Number(m.duration) * 60000) } : {}), duration: Number(m.duration) || null, ...([3, 8].includes(Number(m.type)) ? { recurring: true } : {}) });\nconst needsRegistration = m => [0, 1].includes(Number(m?.settings?.approval_type ?? 2));\n// Antwort an den KI-Mitarbeiter: was wirklich passiert ist, nie mehr.\nconst plan = $('Plan').first().json, ran = n => $(n).isExecuted, out = result => [{ json: result }], no = (error, more = {}) => out({ ok: false, ...more, error });\nif (plan.route === 'respond') return out(plan.result);\nconst DOUBT = 'Zoom hat nicht eindeutig geantwortet. Nicht wiederholen, sondern mit list und read nachsehen, was gilt.';\n\nif (plan.route === 'get') {\n  const r = $('Zoom Read').first().json, b = r.body ?? {}; if (!good(r)) return no(reason(r) + '.');\n  if (plan.action === 'list') {\n    const all = (b.meetings ?? []).map(m => ({ ...meetingOf(m), ...(plan.past ? {} : { link: m.join_url ?? '' }) })), list = plan.past ? all.sort((a, c) => String(c.start).localeCompare(String(a.start))) : all;\n    return out({ ok: true, when: plan.past ? 'past' : 'upcoming', meetings: list.slice(0, 50), ...(list.length > 50 || b.next_page_token ? { truncated: true } : {}) });\n  }\n  if (plan.action === 'read') return out({ ok: true, ...meetingOf(b), agenda: line(b.agenda, 2000), link: b.join_url ?? '', registration: needsRegistration(b), ...(needsRegistration(b) ? { registrationLink: b.registration_url ?? '', hint: 'Gästen den registrationLink geben, nicht link.' } : {}) });\n  const l = (b.registrants ?? []).map(g => ({ name: line([g.first_name, g.last_name].filter(Boolean).join(' '), 130), email: g.email ?? '', registeredAt: german(g.create_time) }));\n  return out({ ok: true, meetingId: plan.meetingId, total: Number(b.total_records ?? l.length), registrants: l, ...(b.next_page_token ? { truncated: true } : {}) });\n}\n\nif (plan.route === 'attendance') {\n  const r = $('Participants').first().json; if (!good(r)) return no(Number(r.body?.code) === 3001 || Number(r.statusCode) === 404 ? 'Zu diesem Meeting gibt es keine Teilnahme: Es hat noch nicht stattgefunden, läuft noch, oder die meetingId stimmt nicht.' : reason(r) + '.');\n  const g = $('Registrants').first().json, listed = good(g) ? (g.body?.registrants ?? []) : null, key = v => line(v, 130).toLowerCase(), nameOf = x => line([x.first_name, x.last_name].filter(Boolean).join(' '), 130);\n  // Wer kurz die Verbindung verliert, steht mehrfach in der Liste: je Person zusammenfassen. Nur Zeit im Meeting zählt, nicht im Warteraum.\n  const people = new Map();\n  for (const t of (r.body?.participants ?? []).filter(t => t.status !== 'in_waiting_room')) {\n    const email = String(t.user_email ?? '').toLowerCase(); if (plan.host && email === plan.host) continue;\n    const id = t.registrant_id || email || key(t.name) || t.user_id, e = people.get(id) ?? { name: line(t.name, 130), email, registrantId: t.registrant_id || '', seconds: 0 };\n    e.seconds += Number(t.duration) || 0; e.email ||= email; people.set(id, e);\n  }\n  const came = [...people.values()], used = new Set();\n  const match = x => came.find(e => !used.has(e) && e.registrantId && e.registrantId === x.id) ?? came.find(e => !used.has(e) && e.email && e.email === String(x.email ?? '').toLowerCase()) ?? came.find(e => !used.has(e) && key(e.name) === key(nameOf(x)));\n  const absent = []; for (const x of listed ?? []) { const e = match(x); if (e) { used.add(e); e.email ||= String(x.email ?? '').toLowerCase(); e.registered = true; } else absent.push({ name: nameOf(x), email: x.email ?? '' }); }\n  const partial = !!r.body?.next_page_token || !!g.body?.next_page_token;\n  return out({ ok: true, meetingId: plan.meetingId, attended: came.sort((a, c) => c.seconds - a.seconds).map(e => ({ name: e.name, email: e.email, minutes: Math.round(e.seconds / 60), ...(listed?.length ? { registered: !!e.registered } : {}) })),\n    ...(listed?.length ? { registeredTotal: Number(g.body.total_records ?? listed.length), absent } : {}), ...(partial ? { truncated: true } : {}),\n    hint: (listed?.length ? 'Wer unter anderem Namen und ohne Anmeldelink beitrat, kann unter absent stehen.' : listed ? 'Ohne Anmeldung gibt es keine Liste der Fehlenden, E-Mail-Adressen fehlen dann oft.' : 'Die Anmeldeliste war nicht lesbar, wer gefehlt hat, ist deshalb offen.') + ' Dauer in Minuten; steht überall 0, in einigen Minuten erneut abrufen.' });\n}\n\nconst c = $('Check Meeting').first().json, ids = { meetingId: plan.meetingId, title: c.row?.title ?? c.title };\nif (c.route === 'respond') return out(c.result);\nif (c.route === 'create') {\n  const r = $('Zoom Create').first().json, b = r.body ?? {};\n  if (unclear(r)) return no(DOUBT); if (!good(r)) return no(reason(r) + '. Es wurde nichts angelegt.');\n  const reg = needsRegistration(b);\n  return out({ ok: true, status: 'created', ...meetingOf(b), link: b.join_url ?? '', registration: reg, ...(reg ? { registrationLink: b.registration_url ?? '' } : {}),\n    message: 'Angelegt für ' + german(b.start_time) + '. ' + (reg ? 'Gästen den registrationLink geben; ihren persönlichen Zugang schickt Zoom nach der Anmeldung.' : 'Eingeladen ist noch niemand.') + (plan.basic && Number(b.duration) > 40 ? ' Achtung: Das Zoom-Konto ist kostenlos, Zoom beendet das Meeting nach 40 Minuten.' : '') });\n}\nif (c.route === 'cancel') {\n  const r = $('Zoom Cancel').first().json; if (unclear(r)) return no(DOUBT, ids); if (!good(r)) return no(reason(r) + '. Es wurde nichts abgesagt.', ids);\n  return out({ ok: true, status: 'cancelled', ...ids, message: 'Abgesagt. ' + (c.row.registration === 'yes' ? 'Zoom informiert die angemeldeten Gäste per E-Mail.' : 'Zoom informiert niemanden; wer den Link hat, muss es von uns erfahren.') + ' Einen Kalendereintrag gesondert löschen.' });\n}\nif (c.route === 'change') {\n  const r = $('Zoom Change').first().json; if (unclear(r)) return no(DOUBT, ids); if (!good(r)) return no(reason(r) + '. Es wurde nichts geändert.', ids);\n  return out({ ok: true, status: 'updated', ...ids, start: isoLocal(c.row.startAt), startText: german(c.row.startAt), duration: c.row.duration, message: 'Geändert, der Link bleibt gleich. Auf eine E-Mail von Zoom an die Gäste nicht verlassen: Bei neuem Termin selbst informieren und den Kalendereintrag anpassen.' });\n}\n// register\nconst g = $('Guests').all().map(x => x.json); if (g[0]?.error) return no(g[0].error, ids);\nconst asked = g.filter(x => x.write), answers = ran('Zoom Register') ? $('Zoom Register').all().map(x => x.json) : [], state = asked.map((x, n) => ({ ...x, r: answers[n] })), who = x => ({ name: x.name, email: x.email });\nconst done = state.filter(x => good(x.r)), doubt = state.filter(x => !good(x.r) && unclear(x.r)), failed = state.filter(x => !good(x.r) && !unclear(x.r)), already = c.guests.filter(x => !asked.some(y => y.email === x.email));\nreturn out({ ok: !doubt.length && !failed.length, status: failed.length || doubt.length ? (done.length ? 'partly' : 'failed') : 'registered', ...ids, registered: done.map(who), ...(already.length ? { alreadyRegistered: already.map(who) } : {}),\n  ...(failed.length ? { failed: failed.map(x => ({ ...who(x), error: reason(x.r) })) } : {}), ...(doubt.length ? { unclear: doubt.map(who) } : {}),\n  message: (done.length ? done.length + (done.length === 1 ? ' Gast' : ' Gäste') + ' angemeldet, Zoom schickt den persönlichen Zugang per E-Mail.' : 'Niemand neu angemeldet.') + (doubt.length ? ' Bei unclear zuerst mit registrants nachsehen, nicht blind wiederholen.' : '') });"
+      }
+     },
+     {
+      "name": "Documentation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+       0,
+       -780
+      ],
+      "parameters": {
+       "width": 900,
+       "height": 380,
+       "content": "## 🎥 Zoom - Meeting\n**Funktion:** Ziel des Werkzeugs `Zoom_Meeting` (Plugin zoom), Aufruf nur über das Autonomy Gate. `list`, `read`, `registrants` und `attendance` lesen, `create` wirkt intern (lädt niemanden ein), `update`, `cancel` und `register` wirken nach außen.\n\n**Schutz:** Läufe von außen (`xforce.external`) bekommen nichts. Ändern und absagen darf ein KI-Mitarbeiter nur Meetings aus der Tabelle *plugin zoom · Meetings*, also hier angelegte. *Zoom Check* sieht direkt vor dem Schreiben nach, ob Titel, Termin und Anmeldung stimmen (beim Anlegen nur, ob Zoom erreichbar ist); der Titel macht die Freigabe verständlich. Den Startlink des Gastgebers gibt das Werkzeug nie heraus.\n\n**Nie doppelt:** Gleicher Titel und Beginn wird nicht zweimal angelegt, wer schon angemeldet ist, bekommt keine zweite E-Mail. Antwortet Zoom nicht eindeutig, wird nichts wiederholt.\n\n**Teilnahme:** je Person zusammengefasst, zugeordnet über die Anmeldenummer, sonst E-Mail oder Name. Höchstens 300 Einträge je Abruf, darüber `truncated`. Kein Sprachmodell. Läufe werden nicht gespeichert."
+      }
+     }
+    ],
+    "connections": {
+     "Start": {
+      "main": [
+       [
+        {
+         "node": "Read Settings",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Settings": {
+      "main": [
+       [
+        {
+         "node": "Read Meetings",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Meetings": {
+      "main": [
+       [
+        {
+         "node": "Plan",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Plan": {
+      "main": [
+       [
+        {
+         "node": "Route",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Route": {
+      "main": [
+       [
+        {
+         "node": "Zoom Read",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Participants",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Zoom Check",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Zoom Read": {
+      "main": [
+       [
+        {
+         "node": "Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Zoom Create": {
+      "main": [
+       [
+        {
+         "node": "Meeting Row",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Participants": {
+      "main": [
+       [
+        {
+         "node": "Registrants Request",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Registrants Request": {
+      "main": [
+       [
+        {
+         "node": "Registrants",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Registrants": {
+      "main": [
+       [
+        {
+         "node": "Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Zoom Check": {
+      "main": [
+       [
+        {
+         "node": "Check Meeting",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Check Meeting": {
+      "main": [
+       [
+        {
+         "node": "Next",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Next": {
+      "main": [
+       [
+        {
+         "node": "Zoom Create",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Zoom Change",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Zoom Cancel",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Already Registered",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Zoom Change": {
+      "main": [
+       [
+        {
+         "node": "Meeting Row",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Zoom Cancel": {
+      "main": [
+       [
+        {
+         "node": "Meeting Row",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Meeting Row": {
+      "main": [
+       [
+        {
+         "node": "Save?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Save?": {
+      "main": [
+       [
+        {
+         "node": "Save Meeting",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Save Meeting": {
+      "main": [
+       [
+        {
+         "node": "Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Already Registered": {
+      "main": [
+       [
+        {
+         "node": "Guests",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Guests": {
+      "main": [
+       [
+        {
+         "node": "Any New?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Any New?": {
+      "main": [
+       [
+        {
+         "node": "Zoom Register",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Zoom Register": {
+      "main": [
+       [
+        {
+         "node": "Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     }
+    },
+    "settings": {
+     "executionOrder": "v1",
+     "saveDataSuccessExecution": "none",
+     "saveDataErrorExecution": "none",
+     "saveManualExecutions": false,
+     "callerPolicy": "workflowsFromAList",
+     "callerIds": "{{WORKFLOW:Autonomy Gate}}"
+    }
+   }
+  },
+  {
+   "key": "Account",
+   "workflow": {
+    "name": "🔗 Zoom - Konto",
+    "description": "Prüft die Zoom-Anmeldung, liest Lizenz und Teilnehmergrenze und hält die Anmeldung aktiv (Plugin zoom).",
+    "nodes": [
+     {
+      "name": "Every Week",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+       0,
+       -100
+      ],
+      "parameters": {
+       "rule": {
+        "interval": [
+         {
+          "field": "cronExpression",
+          "expression": "25 4 * * 1"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "name": "Start",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+       0,
+       100
+      ],
+      "parameters": {
+       "inputSource": "passthrough"
+      }
+     },
+     {
+      "name": "Read Settings",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       220,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Settings}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Requests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       440,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Gemeinsame Regeln aller Zoom-Workflows (in jeden Code-Knoten eingebettet).\nconst rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);\nconst line = (v, n) => String(v ?? '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst settingsOf = list => list.sort((a, c) => Number(a.id) - Number(c.id))[0] ?? { id: -1 };\nconst API = 'https://api.zoom.us/v2';\nconst zone = () => $now.zoneName;\n/** Tag und Uhrzeit in der Zeitzone der Installation. */\nconst local = (at, z = zone()) => { const d = new Date(at); if (Number.isNaN(d.getTime())) return null; const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: z, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(x => [x.type, x.value])); return { day: p.year + '-' + p.month + '-' + p.day, time: p.hour + ':' + p.minute }; };\nconst german = at => { const l = at ? local(at) : null; return l ? l.day.split('-').reverse().join('.') + ', ' + l.time + ' Uhr' : ''; };\n/** Zeitpunkt als ISO 8601 mit Ortszeit und Abstand zu UTC, so wie ihn Kalender-Werkzeuge erwarten. */\nconst isoLocal = at => { const l = at ? local(at) : null; if (!l) return null; const m = Math.round((Date.parse(l.day + 'T' + l.time + ':00Z') - Math.floor(Date.parse(new Date(at).toISOString()) / 60000) * 60000) / 60000), a = Math.abs(m); return l.day + 'T' + l.time + ':00' + (m < 0 ? '-' : '+') + String(Math.floor(a / 60)).padStart(2, '0') + ':' + String(a % 60).padStart(2, '0'); };\n/** Ortszeit → ISO; null, wenn ungültig oder wegen der Zeitumstellung nicht vorhanden. */\nconst toIso = (day, time, z = zone()) => {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(day) || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(time)) return null;\n  const wall = Date.parse(day + 'T' + time + ':00Z'); if (Number.isNaN(wall)) return null;\n  let t = wall; for (let i = 0; i < 2; i++) { const l = local(t, z); t += wall - Date.parse(l.day + 'T' + l.time + ':00Z'); }\n  const l = local(t, z); return l.day === day && l.time === time ? new Date(t).toISOString() : null;\n};\n/** Eingabe JJJJ-MM-TT HH:MM (Ortszeit) oder ISO 8601 mit Zeitzone → ISO in UTC, sonst null. */\nconst parseStart = v => {\n  const s = String(v ?? '').trim(), m = /^(\\d{4}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2})(?::\\d{2}(?:\\.\\d+)?)?$/.exec(s); if (m) return toIso(m[1], m[2]);\n  if (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})$/i.test(s)) return null;\n  const t = Date.parse(s); return Number.isNaN(t) ? null : new Date(t).toISOString();\n};\nconst utc = at => new Date(at).toISOString().replace(/\\.\\d{3}Z$/, 'Z');\nconst same = (a, c) => line(a, 300).toLowerCase() === line(c, 300).toLowerCase();\nconst good = r => Number(r?.statusCode) >= 200 && Number(r?.statusCode) < 300;\n/** Unklar heißt: Zoom hat vielleicht ausgeführt, aber nicht bestätigt. Dann nie von selbst wiederholen. */\nconst unclear = r => !Number(r?.statusCode) || Number(r.statusCode) >= 500;\nconst RIGHTS = ['user:read:user', 'user:read:settings', 'meeting:read:list_meetings', 'meeting:read:meeting', 'meeting:write:meeting', 'meeting:update:meeting', 'meeting:delete:meeting', 'meeting:read:list_registrants', 'meeting:write:registrant', 'meeting:read:list_past_participants'];\nconst RELOGIN = 'Einstellungen → Plugins → Zoom, Schritt 2';\n/** Verständliche Ursache zu einer Antwort von Zoom (ohne Punkt am Ende). */\nconst reason = r => {\n  const st = Number(r?.statusCode ?? 0), b = r?.body ?? {}, c = Number(b?.code ?? 0), detail = typeof b?.message === 'string' ? line(b.message, 200) : '';\n  // Fehlt die Anmeldung oder ist sie abgelaufen, bricht n8n selbst ab und nennt dem Code keine Ursache.\n  if (!st) return 'Die Anmeldung bei Zoom fehlt oder ist abgelaufen, oder Zoom ist nicht erreichbar (' + RELOGIN + ')';\n  if (c === 4711 || /does not contain scopes/i.test(detail)) { const need = RIGHTS.filter(x => new RegExp(x + '(?![:\\\\w])').test(detail)); return 'Der Zoom-App fehlen Rechte' + (need.length ? ' (' + need.join(', ') + ')' : '') + ': in der Zoom-App unter „Scopes“ ergänzen und neu anmelden (' + RELOGIN + ')'; }\n  if (st === 401) return 'Die Anmeldung bei Zoom ist abgelaufen: neu anmelden (' + RELOGIN + ')';\n  if (c === 200 || /only available for paid|paid (user|account)/i.test(detail)) return 'Dafür braucht das Zoom-Konto eine bezahlte Lizenz';\n  if (c === 12702) return 'Das Meeting liegt mehr als ein Jahr zurück, Zoom gibt dazu nichts mehr heraus';\n  if (c === 3043) return 'Das Meeting ist voll, Zoom nimmt keine Anmeldungen mehr an';\n  if (c === 3001 || st === 404) return 'Dieses Meeting gibt es im verbundenen Zoom-Konto nicht (mehr)';\n  if (st === 429) return 'Das Limit der Zoom-Schnittstelle ist erreicht, bitte später erneut versuchen';\n  if (st >= 500) return 'Zoom ist gerade gestört (HTTP ' + st + ')';\n  return 'Zoom lehnt ab' + (detail ? ' (' + detail + ')' : ' (HTTP ' + st + ')');\n};\n/** Was ein KI-Mitarbeiter über ein Meeting erfährt; nie den Startlink des Gastgebers. */\nconst meetingOf = m => ({ meetingId: String(m.id), title: line(m.topic, 200), start: isoLocal(m.start_time), startText: german(m.start_time), ...(m.start_time && m.duration ? { end: isoLocal(Date.parse(m.start_time) + Number(m.duration) * 60000) } : {}), duration: Number(m.duration) || null, ...([3, 8].includes(Number(m.type)) ? { recurring: true } : {}) });\nconst needsRegistration = m => [0, 1].includes(Number(m?.settings?.approval_type ?? 2));\n// Was wird geprüft: Konto und Lizenz, Teilnehmergrenze, und ob die App Meetings lesen darf. Vor der Einrichtung nichts.\nconst s = settingsOf(rows('Read Settings')), get = (kind, path) => ({ json: { write: true, kind, url: API + path } });\nreturn s.status ? [get('user', '/users/me'), get('settings', '/users/me/settings'), get('meetings', '/users/me/meetings?type=upcoming&page_size=1')] : [{ json: { write: false } }];"
+      }
+     },
+     {
+      "name": "Set Up?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       660,
+       0
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.write === true }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Ask Zoom",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       880,
+       -100
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "zoomOAuth2Api": {
+        "id": "{{PLUGIN_CREDENTIAL:Zoom}}",
+        "name": "plugin zoom · Zoom"
+       }
+      },
+      "parameters": {
+       "method": "GET",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "zoomOAuth2Api",
+       "options": {
+        "timeout": 30000,
+        "redirect": {
+         "redirect": {
+          "followRedirects": false
+         }
+        },
+        "batching": {
+         "batch": {
+          "batchSize": 1,
+          "batchInterval": 200
+         }
+        },
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Account Row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1100,
+       -100
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Gemeinsame Regeln aller Zoom-Workflows (in jeden Code-Knoten eingebettet).\nconst rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);\nconst line = (v, n) => String(v ?? '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst settingsOf = list => list.sort((a, c) => Number(a.id) - Number(c.id))[0] ?? { id: -1 };\nconst API = 'https://api.zoom.us/v2';\nconst zone = () => $now.zoneName;\n/** Tag und Uhrzeit in der Zeitzone der Installation. */\nconst local = (at, z = zone()) => { const d = new Date(at); if (Number.isNaN(d.getTime())) return null; const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: z, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(x => [x.type, x.value])); return { day: p.year + '-' + p.month + '-' + p.day, time: p.hour + ':' + p.minute }; };\nconst german = at => { const l = at ? local(at) : null; return l ? l.day.split('-').reverse().join('.') + ', ' + l.time + ' Uhr' : ''; };\n/** Zeitpunkt als ISO 8601 mit Ortszeit und Abstand zu UTC, so wie ihn Kalender-Werkzeuge erwarten. */\nconst isoLocal = at => { const l = at ? local(at) : null; if (!l) return null; const m = Math.round((Date.parse(l.day + 'T' + l.time + ':00Z') - Math.floor(Date.parse(new Date(at).toISOString()) / 60000) * 60000) / 60000), a = Math.abs(m); return l.day + 'T' + l.time + ':00' + (m < 0 ? '-' : '+') + String(Math.floor(a / 60)).padStart(2, '0') + ':' + String(a % 60).padStart(2, '0'); };\n/** Ortszeit → ISO; null, wenn ungültig oder wegen der Zeitumstellung nicht vorhanden. */\nconst toIso = (day, time, z = zone()) => {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(day) || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(time)) return null;\n  const wall = Date.parse(day + 'T' + time + ':00Z'); if (Number.isNaN(wall)) return null;\n  let t = wall; for (let i = 0; i < 2; i++) { const l = local(t, z); t += wall - Date.parse(l.day + 'T' + l.time + ':00Z'); }\n  const l = local(t, z); return l.day === day && l.time === time ? new Date(t).toISOString() : null;\n};\n/** Eingabe JJJJ-MM-TT HH:MM (Ortszeit) oder ISO 8601 mit Zeitzone → ISO in UTC, sonst null. */\nconst parseStart = v => {\n  const s = String(v ?? '').trim(), m = /^(\\d{4}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2})(?::\\d{2}(?:\\.\\d+)?)?$/.exec(s); if (m) return toIso(m[1], m[2]);\n  if (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})$/i.test(s)) return null;\n  const t = Date.parse(s); return Number.isNaN(t) ? null : new Date(t).toISOString();\n};\nconst utc = at => new Date(at).toISOString().replace(/\\.\\d{3}Z$/, 'Z');\nconst same = (a, c) => line(a, 300).toLowerCase() === line(c, 300).toLowerCase();\nconst good = r => Number(r?.statusCode) >= 200 && Number(r?.statusCode) < 300;\n/** Unklar heißt: Zoom hat vielleicht ausgeführt, aber nicht bestätigt. Dann nie von selbst wiederholen. */\nconst unclear = r => !Number(r?.statusCode) || Number(r.statusCode) >= 500;\nconst RIGHTS = ['user:read:user', 'user:read:settings', 'meeting:read:list_meetings', 'meeting:read:meeting', 'meeting:write:meeting', 'meeting:update:meeting', 'meeting:delete:meeting', 'meeting:read:list_registrants', 'meeting:write:registrant', 'meeting:read:list_past_participants'];\nconst RELOGIN = 'Einstellungen → Plugins → Zoom, Schritt 2';\n/** Verständliche Ursache zu einer Antwort von Zoom (ohne Punkt am Ende). */\nconst reason = r => {\n  const st = Number(r?.statusCode ?? 0), b = r?.body ?? {}, c = Number(b?.code ?? 0), detail = typeof b?.message === 'string' ? line(b.message, 200) : '';\n  // Fehlt die Anmeldung oder ist sie abgelaufen, bricht n8n selbst ab und nennt dem Code keine Ursache.\n  if (!st) return 'Die Anmeldung bei Zoom fehlt oder ist abgelaufen, oder Zoom ist nicht erreichbar (' + RELOGIN + ')';\n  if (c === 4711 || /does not contain scopes/i.test(detail)) { const need = RIGHTS.filter(x => new RegExp(x + '(?![:\\\\w])').test(detail)); return 'Der Zoom-App fehlen Rechte' + (need.length ? ' (' + need.join(', ') + ')' : '') + ': in der Zoom-App unter „Scopes“ ergänzen und neu anmelden (' + RELOGIN + ')'; }\n  if (st === 401) return 'Die Anmeldung bei Zoom ist abgelaufen: neu anmelden (' + RELOGIN + ')';\n  if (c === 200 || /only available for paid|paid (user|account)/i.test(detail)) return 'Dafür braucht das Zoom-Konto eine bezahlte Lizenz';\n  if (c === 12702) return 'Das Meeting liegt mehr als ein Jahr zurück, Zoom gibt dazu nichts mehr heraus';\n  if (c === 3043) return 'Das Meeting ist voll, Zoom nimmt keine Anmeldungen mehr an';\n  if (c === 3001 || st === 404) return 'Dieses Meeting gibt es im verbundenen Zoom-Konto nicht (mehr)';\n  if (st === 429) return 'Das Limit der Zoom-Schnittstelle ist erreicht, bitte später erneut versuchen';\n  if (st >= 500) return 'Zoom ist gerade gestört (HTTP ' + st + ')';\n  return 'Zoom lehnt ab' + (detail ? ' (' + detail + ')' : ' (HTTP ' + st + ')');\n};\n/** Was ein KI-Mitarbeiter über ein Meeting erfährt; nie den Startlink des Gastgebers. */\nconst meetingOf = m => ({ meetingId: String(m.id), title: line(m.topic, 200), start: isoLocal(m.start_time), startText: german(m.start_time), ...(m.start_time && m.duration ? { end: isoLocal(Date.parse(m.start_time) + Number(m.duration) * 60000) } : {}), duration: Number(m.duration) || null, ...([3, 8].includes(Number(m.type)) ? { recurring: true } : {}) });\nconst needsRegistration = m => [0, 1].includes(Number(m?.settings?.approval_type ?? 2));\n// Ergebnis der Prüfung. Eine Störung löscht nie das bekannte Konto.\nconst s = settingsOf(rows('Read Settings')), kinds = $('Requests').all().map(x => x.json.kind), all = $('Ask Zoom').all().map(x => x.json), of = k => all[kinds.indexOf(k)], me = of('user'), b = me?.body ?? {}, now = new Date().toISOString();\nif (!good(me) || !b.id) return [{ json: { id: s.id, ok: false, row: { status: 'failed', statusText: reason(me), checkedAt: now, name: s.name ?? '', email: s.email ?? '', licensed: s.licensed ?? '', capacity: Number(s.capacity) || 0 } } }];\n// type 1 = Basis (kostenlos), 2 = lizenziert. Alles andere hat keine Meeting-Lizenz.\nconst set = of('settings'), list = of('meetings'), seats = Number(set?.body?.feature?.meeting_capacity) || 0;\nconst trouble = [set, list].filter(r => !good(r)).map(reason);\nreturn [{ json: { id: s.id, ok: !trouble.length, row: { status: trouble.length ? 'failed' : 'ok', statusText: [...new Set(trouble)].join('; '), checkedAt: now, name: line(b.display_name || [b.first_name, b.last_name].filter(Boolean).join(' '), 120) || 'Zoom-Konto', email: line(b.email, 200).toLowerCase(), licensed: Number(b.type) === 2 ? 'yes' : 'no', capacity: seats || Number(s.capacity) || 0 } } }];"
+      }
+     },
+     {
+      "name": "Save Account",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1320,
+       -100
+      ],
+      "parameters": {
+       "operation": "upsert",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Settings}}"
+       },
+       "matchType": "allConditions",
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $json.id }}"
+         }
+        ]
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "status": "={{ $json.row.status }}",
+         "statusText": "={{ $json.row.statusText }}",
+         "checkedAt": "={{ $json.row.checkedAt }}",
+         "name": "={{ $json.row.name }}",
+         "email": "={{ $json.row.email }}",
+         "licensed": "={{ $json.row.licensed }}",
+         "capacity": "={{ $json.row.capacity }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "status",
+          "displayName": "status",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "statusText",
+          "displayName": "statusText",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "checkedAt",
+          "displayName": "checkedAt",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "name",
+          "displayName": "name",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "email",
+          "displayName": "email",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "licensed",
+          "displayName": "licensed",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "capacity",
+          "displayName": "capacity",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "number",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1540,
+       -100
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "const r = $('Account Row').first().json;\nreturn [{ json: { ok: r.ok, ...r.row } }];"
+      }
+     },
+     {
+      "name": "Documentation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+       0,
+       -600
+      ],
+      "parameters": {
+       "width": 900,
+       "height": 200,
+       "content": "## 🔗 Zoom - Konto\n**Funktion:** prüft die Anmeldung und liest Name, Lizenz und Teilnehmergrenze des Zoom-Kontos. Aufrufer: *Verbindung prüfen* auf der Einrichtungsseite.\n\n**Jede Woche:** Zoom beendet eine Anmeldung, die 90 Tage lang niemand benutzt. Der wöchentliche Lauf hält sie am Leben und bemerkt eine geänderte Lizenz. Vor der Einrichtung tut er nichts. Eine Störung löscht das bekannte Konto nicht."
+      }
+     }
+    ],
+    "connections": {
+     "Every Week": {
+      "main": [
+       [
+        {
+         "node": "Read Settings",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Start": {
+      "main": [
+       [
+        {
+         "node": "Read Settings",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Settings": {
+      "main": [
+       [
+        {
+         "node": "Requests",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Requests": {
+      "main": [
+       [
+        {
+         "node": "Set Up?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Set Up?": {
+      "main": [
+       [
+        {
+         "node": "Ask Zoom",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       []
+      ]
+     },
+     "Ask Zoom": {
+      "main": [
+       [
+        {
+         "node": "Account Row",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Account Row": {
+      "main": [
+       [
+        {
+         "node": "Save Account",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Save Account": {
+      "main": [
+       [
+        {
+         "node": "Result",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     }
+    },
+    "settings": {
+     "executionOrder": "v1",
+     "saveDataSuccessExecution": "none",
+     "saveDataErrorExecution": "none",
+     "saveManualExecutions": false,
+     "callerPolicy": "workflowsFromSameOwner"
+    }
+   }
+  },
+  {
+   "key": "Page",
+   "workflow": {
+    "name": "🎥 Zoom - Einrichtung",
+    "description": "Einrichtungsseite des Plugins im Portal: Zoom-App eintragen, anmelden, Verbindung prüfen (Plugin zoom).",
+    "nodes": [
+     {
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+       0,
+       0
+      ],
+      "credentials": {
+       "httpHeaderAuth": {
+        "id": "{{CREDENTIAL:Portal Header Auth}}",
+        "name": "AI-XForce Portal Auth account"
+       }
+      },
+      "parameters": {
+       "httpMethod": "POST",
+       "path": "ai-xforce/plugin/zoom",
+       "authentication": "headerAuth",
+       "responseMode": "responseNode",
+       "options": {}
+      }
+     },
+     {
+      "name": "Read Settings",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       220,
+       0
+      ],
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "parameters": {
+       "operation": "get",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Settings}}"
+       },
+       "returnAll": true
+      }
+     },
+     {
+      "name": "Plan Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       440,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Gemeinsame Regeln aller Zoom-Workflows (in jeden Code-Knoten eingebettet).\nconst rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);\nconst line = (v, n) => String(v ?? '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst settingsOf = list => list.sort((a, c) => Number(a.id) - Number(c.id))[0] ?? { id: -1 };\nconst API = 'https://api.zoom.us/v2';\nconst zone = () => $now.zoneName;\n/** Tag und Uhrzeit in der Zeitzone der Installation. */\nconst local = (at, z = zone()) => { const d = new Date(at); if (Number.isNaN(d.getTime())) return null; const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: z, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(x => [x.type, x.value])); return { day: p.year + '-' + p.month + '-' + p.day, time: p.hour + ':' + p.minute }; };\nconst german = at => { const l = at ? local(at) : null; return l ? l.day.split('-').reverse().join('.') + ', ' + l.time + ' Uhr' : ''; };\n/** Zeitpunkt als ISO 8601 mit Ortszeit und Abstand zu UTC, so wie ihn Kalender-Werkzeuge erwarten. */\nconst isoLocal = at => { const l = at ? local(at) : null; if (!l) return null; const m = Math.round((Date.parse(l.day + 'T' + l.time + ':00Z') - Math.floor(Date.parse(new Date(at).toISOString()) / 60000) * 60000) / 60000), a = Math.abs(m); return l.day + 'T' + l.time + ':00' + (m < 0 ? '-' : '+') + String(Math.floor(a / 60)).padStart(2, '0') + ':' + String(a % 60).padStart(2, '0'); };\n/** Ortszeit → ISO; null, wenn ungültig oder wegen der Zeitumstellung nicht vorhanden. */\nconst toIso = (day, time, z = zone()) => {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(day) || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(time)) return null;\n  const wall = Date.parse(day + 'T' + time + ':00Z'); if (Number.isNaN(wall)) return null;\n  let t = wall; for (let i = 0; i < 2; i++) { const l = local(t, z); t += wall - Date.parse(l.day + 'T' + l.time + ':00Z'); }\n  const l = local(t, z); return l.day === day && l.time === time ? new Date(t).toISOString() : null;\n};\n/** Eingabe JJJJ-MM-TT HH:MM (Ortszeit) oder ISO 8601 mit Zeitzone → ISO in UTC, sonst null. */\nconst parseStart = v => {\n  const s = String(v ?? '').trim(), m = /^(\\d{4}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2})(?::\\d{2}(?:\\.\\d+)?)?$/.exec(s); if (m) return toIso(m[1], m[2]);\n  if (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})$/i.test(s)) return null;\n  const t = Date.parse(s); return Number.isNaN(t) ? null : new Date(t).toISOString();\n};\nconst utc = at => new Date(at).toISOString().replace(/\\.\\d{3}Z$/, 'Z');\nconst same = (a, c) => line(a, 300).toLowerCase() === line(c, 300).toLowerCase();\nconst good = r => Number(r?.statusCode) >= 200 && Number(r?.statusCode) < 300;\n/** Unklar heißt: Zoom hat vielleicht ausgeführt, aber nicht bestätigt. Dann nie von selbst wiederholen. */\nconst unclear = r => !Number(r?.statusCode) || Number(r.statusCode) >= 500;\nconst RIGHTS = ['user:read:user', 'user:read:settings', 'meeting:read:list_meetings', 'meeting:read:meeting', 'meeting:write:meeting', 'meeting:update:meeting', 'meeting:delete:meeting', 'meeting:read:list_registrants', 'meeting:write:registrant', 'meeting:read:list_past_participants'];\nconst RELOGIN = 'Einstellungen → Plugins → Zoom, Schritt 2';\n/** Verständliche Ursache zu einer Antwort von Zoom (ohne Punkt am Ende). */\nconst reason = r => {\n  const st = Number(r?.statusCode ?? 0), b = r?.body ?? {}, c = Number(b?.code ?? 0), detail = typeof b?.message === 'string' ? line(b.message, 200) : '';\n  // Fehlt die Anmeldung oder ist sie abgelaufen, bricht n8n selbst ab und nennt dem Code keine Ursache.\n  if (!st) return 'Die Anmeldung bei Zoom fehlt oder ist abgelaufen, oder Zoom ist nicht erreichbar (' + RELOGIN + ')';\n  if (c === 4711 || /does not contain scopes/i.test(detail)) { const need = RIGHTS.filter(x => new RegExp(x + '(?![:\\\\w])').test(detail)); return 'Der Zoom-App fehlen Rechte' + (need.length ? ' (' + need.join(', ') + ')' : '') + ': in der Zoom-App unter „Scopes“ ergänzen und neu anmelden (' + RELOGIN + ')'; }\n  if (st === 401) return 'Die Anmeldung bei Zoom ist abgelaufen: neu anmelden (' + RELOGIN + ')';\n  if (c === 200 || /only available for paid|paid (user|account)/i.test(detail)) return 'Dafür braucht das Zoom-Konto eine bezahlte Lizenz';\n  if (c === 12702) return 'Das Meeting liegt mehr als ein Jahr zurück, Zoom gibt dazu nichts mehr heraus';\n  if (c === 3043) return 'Das Meeting ist voll, Zoom nimmt keine Anmeldungen mehr an';\n  if (c === 3001 || st === 404) return 'Dieses Meeting gibt es im verbundenen Zoom-Konto nicht (mehr)';\n  if (st === 429) return 'Das Limit der Zoom-Schnittstelle ist erreicht, bitte später erneut versuchen';\n  if (st >= 500) return 'Zoom ist gerade gestört (HTTP ' + st + ')';\n  return 'Zoom lehnt ab' + (detail ? ' (' + detail + ')' : ' (HTTP ' + st + ')');\n};\n/** Was ein KI-Mitarbeiter über ein Meeting erfährt; nie den Startlink des Gastgebers. */\nconst meetingOf = m => ({ meetingId: String(m.id), title: line(m.topic, 200), start: isoLocal(m.start_time), startText: german(m.start_time), ...(m.start_time && m.duration ? { end: isoLocal(Date.parse(m.start_time) + Number(m.duration) * 60000) } : {}), duration: Number(m.duration) || null, ...([3, 8].includes(Number(m.type)) ? { recurring: true } : {}) });\nconst needsRegistration = m => [0, 1].includes(Number(m?.settings?.approval_type ?? 2));\n// Aktionen der Einrichtungsseite; erreicht nur, wer im Portal Administrator ist (Portal-Fassade, Header-Auth).\nconst b = $('Webhook').first().json.body ?? {}, v = b.values && typeof b.values === 'object' ? b.values : {}, s = settingsOf(rows('Read Settings'));\nconst err = (status, error) => [{ json: { route: 'respond', status, body: { version: 1, error } } }], val = k => typeof v[k] === 'string' ? v[k].trim() : '';\nif (b.action === 'describe') return [{ json: { route: 'describe' } }];\nif (b.action === 'check') return s.status ? [{ json: { route: 'check' } }] : err(409, 'Zuerst Schritt 1: die Zoom-App eintragen.');\nif (b.action !== 'client-set') return err(400, 'Ungültige Aktion.');\nconst clientId = val('clientId'), clientSecret = val('clientSecret');\nif (!/^[A-Za-z0-9_-]{10,64}$/.test(clientId)) return err(400, 'Client ID ungültig: Sie steht in der Zoom-App unter „App Credentials“.');\nif (!/^[A-Za-z0-9_-]{16,128}$/.test(clientSecret)) return err(400, 'Client Secret ungültig: Es steht in der Zoom-App unter „App Credentials“.');\n// Client-Daten gehen nur in den n8n-Zugang dieses Plugins; Läufe dieser Seite werden nicht gespeichert.\nreturn [{ json: { route: 'client', url: '{{CONFIG:n8n API Base URL}}'.replace(/\\/$/, '') + '/credentials/{{PLUGIN_CREDENTIAL:Zoom}}', request: { data: { clientId, clientSecret } },\n  id: s.id, row: { status: 'open', statusText: '', checkedAt: '', name: '', email: '', licensed: '', capacity: 0 } } }];"
+      }
+     },
+     {
+      "name": "Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+       660,
+       0
+      ],
+      "parameters": {
+       "rules": {
+        "values": [
+         {
+          "outputKey": "describe",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "describe",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "client",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "client",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "check",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "check",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         },
+         {
+          "outputKey": "respond",
+          "renameOutput": true,
+          "conditions": {
+           "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+           },
+           "conditions": [
+            {
+             "leftValue": "={{ $json.route }}",
+             "rightValue": "respond",
+             "operator": {
+              "type": "string",
+              "operation": "equals"
+             }
+            }
+           ],
+           "combinator": "and"
+          }
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Describe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       880,
+       -300
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Gemeinsame Regeln aller Zoom-Workflows (in jeden Code-Knoten eingebettet).\nconst rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);\nconst line = (v, n) => String(v ?? '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst settingsOf = list => list.sort((a, c) => Number(a.id) - Number(c.id))[0] ?? { id: -1 };\nconst API = 'https://api.zoom.us/v2';\nconst zone = () => $now.zoneName;\n/** Tag und Uhrzeit in der Zeitzone der Installation. */\nconst local = (at, z = zone()) => { const d = new Date(at); if (Number.isNaN(d.getTime())) return null; const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: z, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(x => [x.type, x.value])); return { day: p.year + '-' + p.month + '-' + p.day, time: p.hour + ':' + p.minute }; };\nconst german = at => { const l = at ? local(at) : null; return l ? l.day.split('-').reverse().join('.') + ', ' + l.time + ' Uhr' : ''; };\n/** Zeitpunkt als ISO 8601 mit Ortszeit und Abstand zu UTC, so wie ihn Kalender-Werkzeuge erwarten. */\nconst isoLocal = at => { const l = at ? local(at) : null; if (!l) return null; const m = Math.round((Date.parse(l.day + 'T' + l.time + ':00Z') - Math.floor(Date.parse(new Date(at).toISOString()) / 60000) * 60000) / 60000), a = Math.abs(m); return l.day + 'T' + l.time + ':00' + (m < 0 ? '-' : '+') + String(Math.floor(a / 60)).padStart(2, '0') + ':' + String(a % 60).padStart(2, '0'); };\n/** Ortszeit → ISO; null, wenn ungültig oder wegen der Zeitumstellung nicht vorhanden. */\nconst toIso = (day, time, z = zone()) => {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(day) || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(time)) return null;\n  const wall = Date.parse(day + 'T' + time + ':00Z'); if (Number.isNaN(wall)) return null;\n  let t = wall; for (let i = 0; i < 2; i++) { const l = local(t, z); t += wall - Date.parse(l.day + 'T' + l.time + ':00Z'); }\n  const l = local(t, z); return l.day === day && l.time === time ? new Date(t).toISOString() : null;\n};\n/** Eingabe JJJJ-MM-TT HH:MM (Ortszeit) oder ISO 8601 mit Zeitzone → ISO in UTC, sonst null. */\nconst parseStart = v => {\n  const s = String(v ?? '').trim(), m = /^(\\d{4}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2})(?::\\d{2}(?:\\.\\d+)?)?$/.exec(s); if (m) return toIso(m[1], m[2]);\n  if (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})$/i.test(s)) return null;\n  const t = Date.parse(s); return Number.isNaN(t) ? null : new Date(t).toISOString();\n};\nconst utc = at => new Date(at).toISOString().replace(/\\.\\d{3}Z$/, 'Z');\nconst same = (a, c) => line(a, 300).toLowerCase() === line(c, 300).toLowerCase();\nconst good = r => Number(r?.statusCode) >= 200 && Number(r?.statusCode) < 300;\n/** Unklar heißt: Zoom hat vielleicht ausgeführt, aber nicht bestätigt. Dann nie von selbst wiederholen. */\nconst unclear = r => !Number(r?.statusCode) || Number(r.statusCode) >= 500;\nconst RIGHTS = ['user:read:user', 'user:read:settings', 'meeting:read:list_meetings', 'meeting:read:meeting', 'meeting:write:meeting', 'meeting:update:meeting', 'meeting:delete:meeting', 'meeting:read:list_registrants', 'meeting:write:registrant', 'meeting:read:list_past_participants'];\nconst RELOGIN = 'Einstellungen → Plugins → Zoom, Schritt 2';\n/** Verständliche Ursache zu einer Antwort von Zoom (ohne Punkt am Ende). */\nconst reason = r => {\n  const st = Number(r?.statusCode ?? 0), b = r?.body ?? {}, c = Number(b?.code ?? 0), detail = typeof b?.message === 'string' ? line(b.message, 200) : '';\n  // Fehlt die Anmeldung oder ist sie abgelaufen, bricht n8n selbst ab und nennt dem Code keine Ursache.\n  if (!st) return 'Die Anmeldung bei Zoom fehlt oder ist abgelaufen, oder Zoom ist nicht erreichbar (' + RELOGIN + ')';\n  if (c === 4711 || /does not contain scopes/i.test(detail)) { const need = RIGHTS.filter(x => new RegExp(x + '(?![:\\\\w])').test(detail)); return 'Der Zoom-App fehlen Rechte' + (need.length ? ' (' + need.join(', ') + ')' : '') + ': in der Zoom-App unter „Scopes“ ergänzen und neu anmelden (' + RELOGIN + ')'; }\n  if (st === 401) return 'Die Anmeldung bei Zoom ist abgelaufen: neu anmelden (' + RELOGIN + ')';\n  if (c === 200 || /only available for paid|paid (user|account)/i.test(detail)) return 'Dafür braucht das Zoom-Konto eine bezahlte Lizenz';\n  if (c === 12702) return 'Das Meeting liegt mehr als ein Jahr zurück, Zoom gibt dazu nichts mehr heraus';\n  if (c === 3043) return 'Das Meeting ist voll, Zoom nimmt keine Anmeldungen mehr an';\n  if (c === 3001 || st === 404) return 'Dieses Meeting gibt es im verbundenen Zoom-Konto nicht (mehr)';\n  if (st === 429) return 'Das Limit der Zoom-Schnittstelle ist erreicht, bitte später erneut versuchen';\n  if (st >= 500) return 'Zoom ist gerade gestört (HTTP ' + st + ')';\n  return 'Zoom lehnt ab' + (detail ? ' (' + detail + ')' : ' (HTTP ' + st + ')');\n};\n/** Was ein KI-Mitarbeiter über ein Meeting erfährt; nie den Startlink des Gastgebers. */\nconst meetingOf = m => ({ meetingId: String(m.id), title: line(m.topic, 200), start: isoLocal(m.start_time), startText: german(m.start_time), ...(m.start_time && m.duration ? { end: isoLocal(Date.parse(m.start_time) + Number(m.duration) * 60000) } : {}), duration: Number(m.duration) || null, ...([3, 8].includes(Number(m.type)) ? { recurring: true } : {}) });\nconst needsRegistration = m => [0, 1].includes(Number(m?.settings?.approval_type ?? 2));\n// Einrichtungsseite: Verbindung, Zoom-App, Anmeldung, Prüfung. Das Portal rendert die Bausteine.\nconst s = settingsOf(rows('Read Settings')), DOC = 'https://github.com/rgies/ai-xforce-plugins/blob/main/plugins/zoom/README.md', NAME = 'plugin zoom · Zoom';\nconst N8N = '{{CONFIG:Public n8n URL}}'.replace(/\\/+$/, ''), web = /^https:\\/\\/[^\\s/?#]+/.test(N8N), ready = s.status === 'ok', paid = s.licensed === 'yes', known = !!s.email;\nconst state = !s.status || s.status === 'open' ? { label: 'Nicht verbunden', tone: 'warn' } : ready ? { label: 'Verbunden', tone: 'ok' } : { label: 'Verbindung prüfen', tone: 'error' };\nreturn [{ json: { status: 200, body: { version: 1, title: 'Zoom', subtitle: 'Meetings anlegen, Gäste anmelden und sehen, wer dabei war.', status: state, links: [{ label: 'Anleitung', url: DOC }], sections: [\n  { type: 'status', id: 'connection', title: 'Verbindung', text: ready ? 'Geprüft ' + german(s.checkedAt) + '. Alle KI-Mitarbeiter mit dem Werkzeug arbeiten mit diesem Zoom-Konto.' : (s.statusText ? s.statusText + '. ' : '') + 'Einmal einrichten: Schritt 1, Schritt 2, dann „Verbindung prüfen“.', items: [\n    { label: 'Konto', value: known ? s.name + ' (' + s.email + ')' : 'noch keins', ...(ready ? { tone: 'ok' } : {}) },\n    ...(known ? [{ label: 'Lizenz', value: paid ? 'Bezahlt' : 'Kostenlos (Basis)', tone: paid ? 'ok' : 'warn' }, { label: 'Teilnehmer je Meeting', value: Number(s.capacity) ? 'bis ' + s.capacity : 'unbekannt' }, { label: 'Anmeldung für Gäste', value: paid ? 'möglich' : 'nur mit bezahlter Lizenz', tone: paid ? 'ok' : 'warn' }, ...(paid ? [] : [{ label: 'Dauer', value: 'höchstens 40 Minuten', tone: 'warn' }])] : []),\n    { label: 'Weiterleitungs-URL', value: web ? N8N + '/rest/oauth2-credential/callback' : 'öffentliche n8n-Adresse fehlt', ...(web ? { copy: true } : { tone: 'error' }) },\n    { label: 'Rechte der Zoom-App', value: RIGHTS.join(', '), copy: true }] },\n  { type: 'form', id: 'client', title: 'Schritt 1 · Zoom-App eintragen', collapsed: ready, submit: { label: 'Speichern', action: 'client-set' },\n    text: '1. Im Zoom App Marketplace „Develop“ → „Build App“ → „General App“ wählen, verwaltet durch den Benutzer („User-managed“).\\n2. Unter „Basic Information“ die Weiterleitungs-URL von oben bei „OAuth Redirect URL“ und in der „OAuth Allow List“ eintragen.\\n3. Unter „Scopes“ die zehn Rechte von oben hinzufügen.\\n4. Client ID und Client Secret aus „App Credentials“ (Development) hierher kopieren. Veröffentlichen ist nicht nötig, solange sich das Konto anmeldet, dem die App gehört.',\n    links: [{ label: 'Zoom App Marketplace', url: 'https://marketplace.zoom.us/user/build' }],\n    fields: [{ name: 'clientId', label: 'Client ID', type: 'text', half: true, required: true }, { name: 'clientSecret', label: 'Client Secret', type: 'secret', half: true, required: true, help: 'Steht nur im n8n-Zugang „' + NAME + '“.' }] },\n  { type: 'status', id: 'login', title: 'Schritt 2 · Bei Zoom anmelden', text: 'In n8n den Zugang öffnen, „Connect my account“ wählen und mit dem Zoom-Konto anmelden, in dessen Namen die Meetings entstehen. Danach hier die Verbindung prüfen. Ein Kontowechsel und neue Rechte gehen genauso.', links: web ? [{ label: 'In n8n anmelden', url: N8N + '/home/credentials/{{PLUGIN_CREDENTIAL:Zoom}}' }] : [], items: [{ label: 'n8n-Zugang', value: NAME }] },\n  { type: 'rows', id: 'check', title: 'Schritt 3 · Verbindung prüfen', columns: [{ key: 'what', label: 'Konto' }], rows: [{ id: 'account', status: state.label, tone: state.tone, cells: { what: s.name || 'Zoom-Konto' } }], actions: [{ label: 'Verbindung prüfen', action: 'check' }] },\n  { type: 'text', id: 'agents', title: 'KI-Mitarbeiter einbinden', icon: 'bot', eyebrow: 'Schritt 4', portal: { label: 'Zu den Teams', to: 'teams' }, body: 'In der Personalakte unter Fähigkeiten „Zoom Meeting“ freigeben. Lesen und Anlegen bleiben intern. Ändern, Absagen und Gäste anmelden wirken nach außen; ob vorher jemand zustimmen muss, bestimmt die Autonomiestufe.', hint: 'Wer das Werkzeug hat, sieht alle Meetings dieses Zoom-Kontos samt Gästelisten.' },\n] } } }];"
+      }
+     },
+     {
+      "name": "Save Access",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+       880,
+       -100
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+       "n8nApi": {
+        "id": "{{CREDENTIAL:n8n API}}",
+        "name": "n8n API - AI Workforce"
+       }
+      },
+      "parameters": {
+       "method": "PATCH",
+       "url": "={{ $json.url }}",
+       "authentication": "predefinedCredentialType",
+       "nodeCredentialType": "n8nApi",
+       "sendBody": true,
+       "specifyBody": "json",
+       "jsonBody": "={{ JSON.stringify($json.request) }}",
+       "options": {
+        "timeout": 30000,
+        "redirect": {
+         "redirect": {
+          "followRedirects": false
+         }
+        },
+        "response": {
+         "response": {
+          "fullResponse": true,
+          "neverError": true
+         }
+        }
+       }
+      }
+     },
+     {
+      "name": "Access Saved",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1100,
+       -100
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "const p = $('Plan Request').first().json;\nreturn [{ json: { write: Number($input.first().json.statusCode) === 200, id: p.id, row: p.row } }];"
+      }
+     },
+     {
+      "name": "Access OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+       1320,
+       -100
+      ],
+      "parameters": {
+       "conditions": {
+        "options": {
+         "caseSensitive": true,
+         "leftValue": "",
+         "typeValidation": "strict",
+         "version": 2
+        },
+        "conditions": [
+         {
+          "leftValue": "={{ $json.write === true }}",
+          "rightValue": true,
+          "operator": {
+           "type": "boolean",
+           "operation": "true",
+           "singleValue": true
+          }
+         }
+        ],
+        "combinator": "and"
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Save State",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+       1540,
+       -150
+      ],
+      "parameters": {
+       "operation": "upsert",
+       "dataTableId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "{{PLUGIN_TABLE:Settings}}"
+       },
+       "matchType": "allConditions",
+       "filters": {
+        "conditions": [
+         {
+          "keyName": "id",
+          "condition": "eq",
+          "keyValue": "={{ $json.id }}"
+         }
+        ]
+       },
+       "columns": {
+        "mappingMode": "defineBelow",
+        "value": {
+         "status": "={{ $json.row.status }}",
+         "statusText": "={{ $json.row.statusText }}",
+         "checkedAt": "={{ $json.row.checkedAt }}",
+         "name": "={{ $json.row.name }}",
+         "email": "={{ $json.row.email }}",
+         "licensed": "={{ $json.row.licensed }}",
+         "capacity": "={{ $json.row.capacity }}"
+        },
+        "matchingColumns": [],
+        "schema": [
+         {
+          "id": "status",
+          "displayName": "status",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "statusText",
+          "displayName": "statusText",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "checkedAt",
+          "displayName": "checkedAt",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "name",
+          "displayName": "name",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "email",
+          "displayName": "email",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "licensed",
+          "displayName": "licensed",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "string",
+          "canBeUsedToMatch": true
+         },
+         {
+          "id": "capacity",
+          "displayName": "capacity",
+          "required": false,
+          "defaultMatch": false,
+          "display": true,
+          "type": "number",
+          "canBeUsedToMatch": true
+         }
+        ]
+       },
+       "options": {}
+      }
+     },
+     {
+      "name": "Check Account",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+       880,
+       100
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+       "source": "database",
+       "workflowId": {
+        "__rl": true,
+        "mode": "id",
+        "value": "={{ '{{PLUGIN_WORKFLOW:Account}}' }}"
+       },
+       "workflowInputs": {
+        "mappingMode": "autoMapInputData",
+        "value": {},
+        "matchingColumns": [],
+        "schema": [],
+        "attemptToConvertTypes": false,
+        "convertFieldsToString": false
+       },
+       "mode": "once",
+       "options": {
+        "waitForSubWorkflow": true
+       }
+      }
+     },
+     {
+      "name": "Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+       1760,
+       0
+      ],
+      "parameters": {
+       "mode": "runOnceForAllItems",
+       "jsCode": "// Gemeinsame Regeln aller Zoom-Workflows (in jeden Code-Knoten eingebettet).\nconst rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);\nconst line = (v, n) => String(v ?? '').replace(/[\\u0000-\\u001f\\u007f]+/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n);\nconst settingsOf = list => list.sort((a, c) => Number(a.id) - Number(c.id))[0] ?? { id: -1 };\nconst API = 'https://api.zoom.us/v2';\nconst zone = () => $now.zoneName;\n/** Tag und Uhrzeit in der Zeitzone der Installation. */\nconst local = (at, z = zone()) => { const d = new Date(at); if (Number.isNaN(d.getTime())) return null; const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: z, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(x => [x.type, x.value])); return { day: p.year + '-' + p.month + '-' + p.day, time: p.hour + ':' + p.minute }; };\nconst german = at => { const l = at ? local(at) : null; return l ? l.day.split('-').reverse().join('.') + ', ' + l.time + ' Uhr' : ''; };\n/** Zeitpunkt als ISO 8601 mit Ortszeit und Abstand zu UTC, so wie ihn Kalender-Werkzeuge erwarten. */\nconst isoLocal = at => { const l = at ? local(at) : null; if (!l) return null; const m = Math.round((Date.parse(l.day + 'T' + l.time + ':00Z') - Math.floor(Date.parse(new Date(at).toISOString()) / 60000) * 60000) / 60000), a = Math.abs(m); return l.day + 'T' + l.time + ':00' + (m < 0 ? '-' : '+') + String(Math.floor(a / 60)).padStart(2, '0') + ':' + String(a % 60).padStart(2, '0'); };\n/** Ortszeit → ISO; null, wenn ungültig oder wegen der Zeitumstellung nicht vorhanden. */\nconst toIso = (day, time, z = zone()) => {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(day) || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(time)) return null;\n  const wall = Date.parse(day + 'T' + time + ':00Z'); if (Number.isNaN(wall)) return null;\n  let t = wall; for (let i = 0; i < 2; i++) { const l = local(t, z); t += wall - Date.parse(l.day + 'T' + l.time + ':00Z'); }\n  const l = local(t, z); return l.day === day && l.time === time ? new Date(t).toISOString() : null;\n};\n/** Eingabe JJJJ-MM-TT HH:MM (Ortszeit) oder ISO 8601 mit Zeitzone → ISO in UTC, sonst null. */\nconst parseStart = v => {\n  const s = String(v ?? '').trim(), m = /^(\\d{4}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2})(?::\\d{2}(?:\\.\\d+)?)?$/.exec(s); if (m) return toIso(m[1], m[2]);\n  if (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})$/i.test(s)) return null;\n  const t = Date.parse(s); return Number.isNaN(t) ? null : new Date(t).toISOString();\n};\nconst utc = at => new Date(at).toISOString().replace(/\\.\\d{3}Z$/, 'Z');\nconst same = (a, c) => line(a, 300).toLowerCase() === line(c, 300).toLowerCase();\nconst good = r => Number(r?.statusCode) >= 200 && Number(r?.statusCode) < 300;\n/** Unklar heißt: Zoom hat vielleicht ausgeführt, aber nicht bestätigt. Dann nie von selbst wiederholen. */\nconst unclear = r => !Number(r?.statusCode) || Number(r.statusCode) >= 500;\nconst RIGHTS = ['user:read:user', 'user:read:settings', 'meeting:read:list_meetings', 'meeting:read:meeting', 'meeting:write:meeting', 'meeting:update:meeting', 'meeting:delete:meeting', 'meeting:read:list_registrants', 'meeting:write:registrant', 'meeting:read:list_past_participants'];\nconst RELOGIN = 'Einstellungen → Plugins → Zoom, Schritt 2';\n/** Verständliche Ursache zu einer Antwort von Zoom (ohne Punkt am Ende). */\nconst reason = r => {\n  const st = Number(r?.statusCode ?? 0), b = r?.body ?? {}, c = Number(b?.code ?? 0), detail = typeof b?.message === 'string' ? line(b.message, 200) : '';\n  // Fehlt die Anmeldung oder ist sie abgelaufen, bricht n8n selbst ab und nennt dem Code keine Ursache.\n  if (!st) return 'Die Anmeldung bei Zoom fehlt oder ist abgelaufen, oder Zoom ist nicht erreichbar (' + RELOGIN + ')';\n  if (c === 4711 || /does not contain scopes/i.test(detail)) { const need = RIGHTS.filter(x => new RegExp(x + '(?![:\\\\w])').test(detail)); return 'Der Zoom-App fehlen Rechte' + (need.length ? ' (' + need.join(', ') + ')' : '') + ': in der Zoom-App unter „Scopes“ ergänzen und neu anmelden (' + RELOGIN + ')'; }\n  if (st === 401) return 'Die Anmeldung bei Zoom ist abgelaufen: neu anmelden (' + RELOGIN + ')';\n  if (c === 200 || /only available for paid|paid (user|account)/i.test(detail)) return 'Dafür braucht das Zoom-Konto eine bezahlte Lizenz';\n  if (c === 12702) return 'Das Meeting liegt mehr als ein Jahr zurück, Zoom gibt dazu nichts mehr heraus';\n  if (c === 3043) return 'Das Meeting ist voll, Zoom nimmt keine Anmeldungen mehr an';\n  if (c === 3001 || st === 404) return 'Dieses Meeting gibt es im verbundenen Zoom-Konto nicht (mehr)';\n  if (st === 429) return 'Das Limit der Zoom-Schnittstelle ist erreicht, bitte später erneut versuchen';\n  if (st >= 500) return 'Zoom ist gerade gestört (HTTP ' + st + ')';\n  return 'Zoom lehnt ab' + (detail ? ' (' + detail + ')' : ' (HTTP ' + st + ')');\n};\n/** Was ein KI-Mitarbeiter über ein Meeting erfährt; nie den Startlink des Gastgebers. */\nconst meetingOf = m => ({ meetingId: String(m.id), title: line(m.topic, 200), start: isoLocal(m.start_time), startText: german(m.start_time), ...(m.start_time && m.duration ? { end: isoLocal(Date.parse(m.start_time) + Number(m.duration) * 60000) } : {}), duration: Number(m.duration) || null, ...([3, 8].includes(Number(m.type)) ? { recurring: true } : {}) });\nconst needsRegistration = m => [0, 1].includes(Number(m?.settings?.approval_type ?? 2));\n// Antwort auf eine Aktion; das Portal lädt die Seite danach neu.\nconst p = $('Plan Request').first().json, say = (status, body) => [{ json: { status, body: { version: 1, ...body } } }];\nif (p.route === 'respond') return say(p.status, p.body);\nif (p.route === 'client') return $('Access Saved').first().json.write ? say(200, { message: 'Gespeichert. Jetzt Schritt 2: in n8n bei Zoom anmelden.' }) : say(502, { error: Number($('Save Access').first().json.statusCode) === 403 ? 'Dem n8n-API-Schlüssel fehlen Rechte (Scopes). In n8n unter Settings → n8n API einen Schlüssel mit allen Scopes anlegen und im Credential „n8n API“ eintragen.' : 'Speichern in n8n nicht bestätigt. Bitte erneut versuchen.' });\nconst r = $('Check Account').first().json;\nreturn r.ok ? say(200, { message: 'Verbunden als ' + r.name + (r.licensed === 'yes' ? '.' : '. Das Konto ist kostenlos: Meetings enden nach 40 Minuten, eine Anmeldung ist nicht möglich.') }) : say(502, { error: (r.statusText || 'Prüfung fehlgeschlagen') + '.' });"
+      }
+     },
+     {
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+       1980,
+       0
+      ],
+      "parameters": {
+       "respondWith": "json",
+       "responseBody": "={{ JSON.stringify($json.body) }}",
+       "options": {
+        "responseCode": "={{ $json.status }}"
+       }
+      }
+     },
+     {
+      "name": "Documentation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+       0,
+       -560
+      ],
+      "parameters": {
+       "width": 900,
+       "height": 160,
+       "content": "## 🎥 Zoom - Einrichtung\n**Funktion:** Seite unter *Einstellungen → Plugins → Zoom*: Zoom-App eintragen, in n8n anmelden, Verbindung prüfen. Aufruf nur über die Portal-Fassade (Header-Auth).\n\n**Geheimnis:** Das Client Secret geht nur in den n8n-Zugang des Plugins. Läufe werden nicht gespeichert."
+      }
+     }
+    ],
+    "connections": {
+     "Webhook": {
+      "main": [
+       [
+        {
+         "node": "Read Settings",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Read Settings": {
+      "main": [
+       [
+        {
+         "node": "Plan Request",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Plan Request": {
+      "main": [
+       [
+        {
+         "node": "Route",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Route": {
+      "main": [
+       [
+        {
+         "node": "Describe",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Save Access",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Check Account",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Reply",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Describe": {
+      "main": [
+       [
+        {
+         "node": "Respond",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Save Access": {
+      "main": [
+       [
+        {
+         "node": "Access Saved",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Access Saved": {
+      "main": [
+       [
+        {
+         "node": "Access OK?",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Access OK?": {
+      "main": [
+       [
+        {
+         "node": "Save State",
+         "type": "main",
+         "index": 0
+        }
+       ],
+       [
+        {
+         "node": "Reply",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Save State": {
+      "main": [
+       [
+        {
+         "node": "Reply",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Check Account": {
+      "main": [
+       [
+        {
+         "node": "Reply",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     },
+     "Reply": {
+      "main": [
+       [
+        {
+         "node": "Respond",
+         "type": "main",
+         "index": 0
+        }
+       ]
+      ]
+     }
+    },
+    "settings": {
+     "executionOrder": "v1",
+     "saveDataSuccessExecution": "none",
+     "saveDataErrorExecution": "none",
+     "saveManualExecutions": false
+    }
+   }
+  }
+ ],
+ "tools": [
+  {
+   "name": "Zoom_Meeting",
+   "workflow": "Meeting",
+   "params": [
+    {
+     "name": "action",
+     "type": "string",
+     "description": "list, read, registrants, attendance, create, update, cancel oder register",
+     "required": true
+    },
+    {
+     "name": "meetingId",
+     "type": "string",
+     "description": "Meeting-ID aus list; bei allen Aktionen außer list und create",
+     "default": ""
+    },
+    {
+     "name": "meeting",
+     "type": "string",
+     "description": "update/cancel/register: der jetzige genaue Titel des Meetings aus list. Daran erkennt der Freigebende, worum es geht",
+     "default": ""
+    },
+    {
+     "name": "past",
+     "type": "boolean",
+     "description": "list: true = vergangene statt kommender Meetings",
+     "default": false
+    },
+    {
+     "name": "title",
+     "type": "string",
+     "description": "create: Titel; update: neuer Titel, sonst leer",
+     "default": ""
+    },
+    {
+     "name": "start",
+     "type": "string",
+     "description": "create/update: Beginn in Ortszeit, JJJJ-MM-TT HH:MM",
+     "default": ""
+    },
+    {
+     "name": "duration",
+     "type": "number",
+     "description": "create/update: Dauer in Minuten; 0 = 60 bei create, unverändert bei update",
+     "default": 0
+    },
+    {
+     "name": "agenda",
+     "type": "string",
+     "description": "create/update: Beschreibung für die Gäste, höchstens 2000 Zeichen, sonst leer",
+     "default": ""
+    },
+    {
+     "name": "registration",
+     "type": "boolean",
+     "description": "create: true = Gäste melden sich an und bekommen einen persönlichen Zugang, z. B. für ein Webinar",
+     "default": false
+    },
+    {
+     "name": "guests",
+     "type": "string",
+     "description": "register: je Gast Vorname Nachname <E-Mail>, mehrere durch Semikolon getrennt, höchstens 30",
+     "default": ""
+    },
+    {
+     "name": "language",
+     "type": "string",
+     "description": "register: Sprache der Bestätigung von Zoom, de oder en",
+     "default": "de"
+    }
+   ],
+   "effect": {
+    "field": "action",
+    "map": {
+     "list": "read",
+     "read": "read",
+     "registrants": "read",
+     "attendance": "read",
+     "create": "internal",
+     "update": "external",
+     "cancel": "external",
+     "register": "external"
+    },
+    "default": "external"
+   },
+   "description": "Legt Zoom-Meetings an, meldet Gäste an und zeigt, wer dabei war.\n\naction=list: kommende Meetings mit meetingId und Link, mit past=true vergangene. read: Einzelheiten eines Meetings. registrants: angemeldete Gäste. attendance: nach dem Meeting, wer wie lange dabei war und wer trotz Anmeldung fehlte (absent).\naction=create: Meeting anlegen, lädt niemanden ein. Mit registration=true melden sich Gäste über registrationLink an.\naction=update/cancel: ändern oder absagen, nur Meetings, die hier angelegt wurden.\naction=register: Gäste anmelden, nur bei Meetings mit Anmeldung. Zoom schickt jedem sofort eine E-Mail mit seinem Zugang. Nur Personen anmelden, die der Auftraggeber genannt hat oder die selbst teilnehmen wollen.\n\nRegeln:\n- approval_requested: liegt zur Freigabe, noch NICHT ausgeführt. Nicht erneut aufrufen.\n- Erfolg nur melden, wenn ok true ist. Bei unklarem Ausgang nie wiederholen, sondern mit list und read nachsehen.\n- Ein Meeting steht nicht von selbst im Kalender: start, end und Link mit einem Kalender-Werkzeug eintragen, falls vorhanden.\n- Gästelisten enthalten persönliche Daten: nur weitergeben, was der Auftrag braucht.\n\nGrenzen: keine Terminserien, keine Aufzeichnungen, keine Zusammenfassungen, kein Zoom Webinar.",
+   "display": {
+    "version": 1,
+    "action": "ein Zoom-Meeting anlegen, ändern, absagen oder Gäste anmelden",
+    "fields": [
+     {
+      "label": "Aktion",
+      "path": "action"
+     },
+     {
+      "label": "Meeting",
+      "path": "meeting"
+     },
+     {
+      "label": "Meeting-ID",
+      "path": "meetingId"
+     },
+     {
+      "label": "Titel",
+      "path": "title"
+     },
+     {
+      "label": "Beginn",
+      "path": "start"
+     },
+     {
+      "label": "Dauer in Minuten",
+      "path": "duration"
+     },
+     {
+      "label": "Beschreibung",
+      "path": "agenda"
+     },
+     {
+      "label": "Mit Anmeldung",
+      "path": "registration"
+     },
+     {
+      "label": "Gäste",
+      "path": "guests"
+     },
+     {
+      "label": "Sprache",
+      "path": "language"
+     }
+    ]
+   }
+  }
+ ],
+ "api": "Page"
+}
