@@ -3,7 +3,7 @@ import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools'))
 import google_oauth as G
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '2.3.1'
+VERSION = '2.4.0'
 MAX_CALENDARS = 10  # je KI-Mitarbeiter
 # Eigene Google-Verbindung des Plugins (OAuth, Einrichtung auf der Plugin-Seite); das System Setup bleibt anbieterneutral.
 SCOPE = 'https://www.googleapis.com/auth/calendar'
@@ -188,39 +188,44 @@ tool_wf = {'name': '📅 Google Calendar', 'description': 'Liest und schreibt di
 # ---------------- Plugin-Seite (API) ----------------
 # Kalender kommen aus der Liste des verbundenen Google-Kontos (calendarList); Zugriffsrecht und Zeitzone stehen dort, ein weiterer Abruf ist nicht nötig.
 plan_api = r"""
-// Plugin-Seite: describe, client-set, link-set, link-test, link-remove. Aufruf nur über die Portal-Fassade (Header-Auth).
+// Plugin-Seite: describe, client-set, link-set, link-edit, link-test, link-remove. Aufruf nur über die Portal-Fassade (Header-Auth).
 const b = $('Webhook').first().json.body ?? {};
 const links = $('Read Links').all().map(x => x.json).filter(r => r && r.id !== undefined);
 const people = $('Read Personnel').all().map(x => x.json).filter(p => p && p.id !== undefined);
 const lc = $('List Calendars').first().json;
 const calendars = lc.statusCode === 200 && Array.isArray(lc.body?.items) ? lc.body.items : null;
 const err = (status, error) => [{ json: { route: 'respond', status, body: { version: 1, error } } }];
-const A = ['describe', 'client-set', 'link-set', 'link-test', 'link-remove'];
+const A = ['describe', 'client-set', 'link-set', 'link-edit', 'link-test', 'link-remove'];
 if (!b || typeof b !== 'object' || !A.includes(b.action)) return err(400, 'Ungültige Aktion.');
 if (b.action === 'describe') return [{ json: { route: 'describe' } }];
 const values = b.values && typeof b.values === 'object' ? b.values : {};
 """ + G.plan_client_js(SCOPE) + r"""
-let memberId, calendarId, name, allow;
+let memberId, calendarId, name, allow, rowId = null;
 const same = (l, m, n) => Number(l.memberId) === m && String(l.name ?? '').toLowerCase() === n.toLowerCase();
-if (b.action === 'link-set') {
-  if (!calendars) return err(409, 'Zuerst die Google-Verbindung oben einrichten.');
-  memberId = Number(values.memberId); calendarId = String(values.calendarId ?? '').trim(); name = String(values.name ?? '').trim().replace(/\s+/g, ' ');
-  allow = values.allow === 'write' ? 'write' : values.allow === 'read' ? 'read' : null;
-  if (!people.some(p => Number(p.memberId) === memberId && String(p.workflowId ?? '').length)) return err(400, 'KI-Mitarbeiter unbekannt.');
-  if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(name)) return err(400, 'Name ungültig: bis 40 Zeichen, z. B. „Vertrieb“.');
-  if (!allow) return err(400, 'Recht wählen.');
-  if (!calendars.some(c => c.id === calendarId)) return err(400, 'Diesen Kalender sieht das verbundene Google-Konto nicht.');
-  const own = links.filter(l => Number(l.memberId) === memberId);
-  const twin = own.find(l => l.calendarId === calendarId && !same(l, memberId, name));
-  if (twin) return err(409, 'Dieser Kalender ist dem KI-Mitarbeiter schon als „' + twin.name + '“ zugeordnet.');
-  if (!own.some(l => same(l, memberId, name)) && own.length >= """ + str(MAX_CALENDARS) + r""") return err(409, 'Höchstens """ + str(MAX_CALENDARS) + r""" Kalender je KI-Mitarbeiter.');
-} else {
+const edited = b.action === 'link-edit';
+if (b.action !== 'link-set') {
   const row = links.find(l => String(l.id) === String(b.rowId));
   if (!row) return err(404, 'Zuordnung nicht gefunden.');
   if (b.action === 'link-remove') return [{ json: { route: 'remove', rowId: row.id } }];
-  memberId = Number(row.memberId); calendarId = row.calendarId; name = String(row.name ?? ''); allow = row.allow === 'write' ? 'write' : 'read';
+  rowId = row.id; memberId = Number(row.memberId); calendarId = row.calendarId; name = String(row.name ?? ''); allow = row.allow === 'write' ? 'write' : 'read';
 }
-return [{ json: { route: 'test', memberId, name, allow, calendarId } }];
+if (b.action === 'link-set' || edited) {
+  // Beim Bearbeiten bleibt der KI-Mitarbeiter; Name, Kalender und Recht gelten wie beim Zuordnen.
+  if (!calendars) return err(409, 'Zuerst die Google-Verbindung oben einrichten.');
+  if (!edited) memberId = Number(values.memberId);
+  calendarId = String(values.calendarId ?? '').trim(); name = String(values.name ?? '').trim().replace(/\s+/g, ' ');
+  allow = values.allow === 'write' ? 'write' : values.allow === 'read' ? 'read' : null;
+  if (!edited && !people.some(p => Number(p.memberId) === memberId && String(p.workflowId ?? '').length)) return err(400, 'KI-Mitarbeiter unbekannt.');
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(name)) return err(400, 'Name ungültig: bis 40 Zeichen, z. B. „Vertrieb“.');
+  if (!allow) return err(400, 'Recht wählen.');
+  if (!calendars.some(c => c.id === calendarId)) return err(400, 'Diesen Kalender sieht das verbundene Google-Konto nicht.');
+  const own = links.filter(l => Number(l.memberId) === memberId && l.id !== rowId);
+  if (edited && own.some(l => same(l, memberId, name))) return err(409, 'Der KI-Mitarbeiter hat schon einen Kalender mit dem Namen „' + name + '“.');
+  const twin = own.find(l => l.calendarId === calendarId && !same(l, memberId, name));
+  if (twin) return err(409, 'Dieser Kalender ist dem KI-Mitarbeiter schon als „' + twin.name + '“ zugeordnet.');
+  if (!edited && !own.some(l => same(l, memberId, name)) && own.length >= """ + str(MAX_CALENDARS) + r""") return err(409, 'Höchstens """ + str(MAX_CALENDARS) + r""" Kalender je KI-Mitarbeiter.');
+}
+return [{ json: { route: 'test', rowId, edited, memberId, name, allow, calendarId } }];
 """
 test_result = r"""
 // Recht des verbundenen Kontos aus der Kalenderliste; Meldung aus Sicht der Zuordnung: gewünschtes Recht (allow) gegen Googles Recht (access).
@@ -231,7 +236,8 @@ const access = role === 'owner' || role === 'writer' ? 'write' : role === 'reade
 const message = access === 'write' ? (t.allow === 'write' ? 'Lesen und Eintragen' : 'Nur Lesen')
   : access === 'read' ? (role === 'freeBusyReader' ? 'Nur frei/belegt' : 'Nur Lesen') + (t.allow === 'write' ? ' – Google erlaubt kein Eintragen' : '')
   : lc.statusCode === 200 ? 'Im verbundenen Google-Konto nicht sichtbar' : 'Google-Verbindung fehlt';
-const existing = $('Read Links').all().map(x => x.json).find(l => l && Number(l.memberId) === t.memberId && String(l.name ?? '').toLowerCase() === t.name.toLowerCase());
+// Bearbeiten und Testen kennen ihre Zeile; Zuordnen ersetzt eine mit demselben Namen.
+const existing = t.rowId != null ? { id: t.rowId } : $('Read Links').all().map(x => x.json).find(l => l && Number(l.memberId) === t.memberId && String(l.name ?? '').toLowerCase() === t.name.toLowerCase());
 return [{ json: { rowId: existing?.id ?? null, row: { memberId: t.memberId, name: t.name, calendarId: t.calendarId, allow: t.allow, access, timeZone: String(cal?.timeZone ?? '').slice(0, 60), checkedAt: new Date().toISOString(), message } } }];
 """
 describe = r"""
@@ -255,6 +261,9 @@ const tone = l => l.access === 'none' || !l.access ? 'error' : l.allow === 'writ
 const DOC = 'https://github.com/rgies/ai-xforce-plugins/blob/main/plugins/google-calendar/README.md';
 """ + G.sections_js('google-calendar', 'die Google Calendar API') + r"""
 const problem = !lc.statusCode ? '' : lc.statusCode === 401 || lc.statusCode === 400 ? 'Anmeldung abgelaufen oder widerrufen: neu verbinden (Schritt 2).' : 'Google antwortet mit HTTP ' + lc.statusCode + '.';
+const calendarOptions = calendars.slice(0, 200).map(c => ({ value: c.id, label: title(c) + ' · ' + (ROLE[c.accessRole] ?? c.accessRole ?? '?') }));
+const calendarField = { name: 'calendarId', label: 'Kalender', type: 'select', required: true, options: calendarOptions };
+const allowField = { name: 'allow', label: 'Recht', type: 'select', required: true, options: [{ value: 'read', label: 'Nur lesen' }, { value: 'write', label: 'Lesen und Eintragen' }] };
 const sections = [
   ...googleSections(ready, account, problem),
   ...(ready ? [{ type: 'form', id: 'link', title: 'Kalender zuordnen',
@@ -262,12 +271,15 @@ const sections = [
     links: [{ label: 'Google-Kalender-Einstellungen', url: 'https://calendar.google.com/calendar/u/0/r/settings' }],
     fields: [{ name: 'memberId', label: 'KI-Mitarbeiter', type: 'select', required: true, options: agents.map(p => ({ value: String(p.memberId), label: p.name })), ...(agents.length === 1 ? { default: String(agents[0].memberId) } : {}) },
              { name: 'name', label: 'Name', type: 'text', placeholder: 'Vertrieb', required: true },
-             { name: 'calendarId', label: 'Kalender', type: 'select', required: true, options: calendars.slice(0, 200).map(c => ({ value: c.id, label: title(c) + ' · ' + (ROLE[c.accessRole] ?? c.accessRole ?? '?') })) },
-             { name: 'allow', label: 'Recht', type: 'select', required: true, default: 'read', options: [{ value: 'read', label: 'Nur lesen' }, { value: 'write', label: 'Lesen und Eintragen' }] }], submit: { label: 'Zuordnen und testen', action: 'link-set' } }] : []),
+             calendarField, { ...allowField, default: 'read' }], submit: { label: 'Zuordnen und testen', action: 'link-set' } }] : []),
   { type: 'rows', id: 'links', title: 'Kalender der KI-Mitarbeiter',
     text: 'In der Personalakte des KI-Mitarbeiters unter Fähigkeiten „Google Calendar“ freigeben. Ob er ohne Rückfrage einträgt, bestimmt seine Autonomiestufe. Nach einem Kontowechsel jede Zuordnung einmal testen.',
     columns: [{ key: 'agent', label: 'KI-Mitarbeiter' }, { key: 'name', label: 'Name' }, { key: 'calendar', label: 'Kalender' }, { key: 'allow', label: 'Recht' }, { key: 'checked', label: 'Geprüft' }],
-    rows: links.sort((a, b) => name(a.memberId).localeCompare(name(b.memberId)) || String(a.name ?? '').localeCompare(String(b.name ?? ''))).map(l => ({ id: String(l.id), cells: { agent: name(l.memberId), name: l.name || '–', calendar: calName(l.calendarId), allow: l.allow === 'write' ? 'Lesen und Eintragen' : 'Nur lesen', checked: when(l.checkedAt) }, tone: tone(l), status: String(l.message || '–').slice(0, 60) })),
+    rows: links.sort((a, b) => name(a.memberId).localeCompare(name(b.memberId)) || String(a.name ?? '').localeCompare(String(b.name ?? ''))).map(l => ({ id: String(l.id), cells: { agent: name(l.memberId), name: l.name || '–', calendar: calName(l.calendarId), allow: l.allow === 'write' ? 'Lesen und Eintragen' : 'Nur lesen', checked: when(l.checkedAt) }, tone: tone(l), status: String(l.message || '–').slice(0, 60),
+      ...(ready && calendars.length ? { values: { name: String(l.name ?? ''), calendarId: String(l.calendarId ?? ''), allow: l.allow === 'write' ? 'write' : 'read' } } : {}) })),
+    // Ein Formular für alle Zeilen (Portal ab 2026-12-29); ein älteres Portal zeigt den Knopf nicht.
+    ...(ready && calendars.length ? { edit: { label: 'Bearbeiten', submit: { label: 'Speichern und testen', action: 'link-edit' },
+      fields: [{ name: 'name', label: 'Name', type: 'text', required: true, help: 'Unter diesem Namen spricht der KI-Mitarbeiter den Kalender an.' }, calendarField, allowField] } } : {}),
     actions: [{ label: 'Testen', action: 'link-test' }, { label: 'Entfernen', action: 'link-remove', danger: true }] },
 ];
 const status = !ready ? { label: 'Einrichtung offen', tone: 'warn' } : links.some(l => tone(l) !== 'ok') ? { label: 'Prüfen', tone: 'warn' } : { label: 'Bereit', tone: 'ok' };
@@ -300,7 +312,7 @@ api_nodes.append({'name': 'Insert Link', 'type': 'n8n-nodes-base.dataTable', 'ty
 api_nodes.append({'name': 'Remove Link', 'type': 'n8n-nodes-base.dataTable', 'typeVersion': 1.1, 'position': [1540, 300], 'alwaysOutputData': True,
     'parameters': {'operation': 'deleteRows', 'dataTableId': {'__rl': True, 'mode': 'id', 'value': '{{PLUGIN_TABLE:Links}}'}, 'filters': {'conditions': [{'keyName': 'id', 'condition': 'eq', 'keyValue': "={{ $('Plan Request').first().json.rowId }}"}]}}})
 api_nodes.append(code('Action Message', """const r = $('Plan Request').first().json.route;
-const msg = r === 'client' ? '""" + G.CLIENT_MESSAGE + """' : r === 'remove' ? 'Zuordnung entfernt.' : r === 'test' ? 'Geprüft: ' + $('Test Result').first().json.row.message + '.' : '';
+const msg = r === 'client' ? '""" + G.CLIENT_MESSAGE + """' : r === 'remove' ? 'Zuordnung entfernt.' : r === 'test' ? ($('Plan Request').first().json.edited ? 'Gespeichert. ' : '') + 'Geprüft: ' + $('Test Result').first().json.row.message + '.' : '';
 return [{ json: { message: msg } }];""", [2200, 0]))
 api_nodes.append(table('Read Links After', '{{PLUGIN_TABLE:Links}}', [2420, 0]))
 api_nodes.append(code('Describe', describe, [2640, 0]))
@@ -314,7 +326,7 @@ link(ac, 'Route', 'Describe', 'Test Result', 'Remove Link', 'Save Client', 'Resp
 link(ac, 'Save Client', 'Check Client'); link(ac, 'Check Client', 'Client Saved?'); link(ac, 'Client Saved?', 'Action Message', 'Respond')
 link(ac, 'Existing Link?', 'Update Link', 'Insert Link')
 api_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -460], 'parameters': {'width': 820, 'height': 300, 'content':
-  "## 📅 Google Calendar - Seite\n**Funktion:** Seite des Plugins google-calendar im Portal (`POST /webhook/ai-xforce/plugin/google-calendar`, Header-Auth des Portals): `describe`, `client-set`, `link-set`, `link-test`, `link-remove`.\n\n**Zugang:** eigene Google-Verbindung *plugin google-calendar · Google* (OAuth): `client-set` schreibt Client-ID und Secret per n8n-API in den Zugang, die Anmeldung bei Google erfolgt in n8n (die Seite verlinkt den Zugang). Zur Auswahl stehen die Kalender aus der Kalenderliste des verbundenen Kontos (auch abonnierte); Recht und Zeitzone kommen aus derselben Liste.\n\n**Zuordnung:** Tabelle *plugin google-calendar · Links* (KI-Mitarbeiter, Name, Kalender-ID, gewünschtes Recht, Googles Recht beim letzten Test). Läufe werden nicht gespeichert."}})
+  "## 📅 Google Calendar - Seite\n**Funktion:** Seite des Plugins google-calendar im Portal (`POST /webhook/ai-xforce/plugin/google-calendar`, Header-Auth des Portals): `describe`, `client-set`, `link-set`, `link-edit`, `link-test`, `link-remove`.\n\n**Zugang:** eigene Google-Verbindung *plugin google-calendar · Google* (OAuth): `client-set` schreibt Client-ID und Secret per n8n-API in den Zugang, die Anmeldung bei Google erfolgt in n8n (die Seite verlinkt den Zugang). Zur Auswahl stehen die Kalender aus der Kalenderliste des verbundenen Kontos (auch abonnierte); Recht und Zeitzone kommen aus derselben Liste.\n\n**Zuordnung:** Tabelle *plugin google-calendar · Links* (KI-Mitarbeiter, Name, Kalender-ID, gewünschtes Recht, Googles Recht beim letzten Test). `link-set` ersetzt eine Zuordnung mit demselben Namen, `link-edit` ändert Name, Kalender und Recht der gewählten Zeile (`rowId`), der KI-Mitarbeiter bleibt. Läufe werden nicht gespeichert."}})
 api_wf = {'name': '📅 Google Calendar - Seite', 'description': 'Seite des Plugins google-calendar: Google-Verbindung (OAuth) und Kalender-Zuordnungen der KI-Mitarbeiter (Plugin-API).', 'nodes': api_nodes, 'connections': ac,
           'settings': {'executionOrder': 'v1', 'saveManualExecutions': False, 'saveDataSuccessExecution': 'none', 'saveDataErrorExecution': 'none', 'callerPolicy': 'none'}}
 

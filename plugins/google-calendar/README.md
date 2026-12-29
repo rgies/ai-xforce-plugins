@@ -26,6 +26,8 @@ Empfehlung: ein eigenes Google-Konto für die KI-Mitarbeiter (z. B. agenten@firm
 
 Ein KI-Mitarbeiter kann bis zu 10 Kalender haben. Unter dem Namen spricht er einen Kalender an; ein zweiter Eintrag mit demselben Namen ersetzt die Zuordnung. Das Recht in der Zuordnung legt fest, was er darf, auch wenn Google mehr erlaubt. Namen über alle Kalender-Plugins hinweg eindeutig halten.
 
+**Ändern:** *Bearbeiten* in der Zeile öffnet Name, Kalender und Recht der Zuordnung; *Speichern und testen* prüft sie gleich mit. Der KI-Mitarbeiter bleibt, für einen anderen eine neue Zuordnung anlegen. Nennen Aufgaben, Skills oder Personalakten den Kalender beim Namen, sie nach dem Umbenennen anpassen. Den Knopf zeigt das Portal ab 2026-12-29; ein älteres führt die Liste ohne ihn.
+
 ## Schritt 3 · Werkzeuge freigeben
 In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* **Google Calendar** freigeben. Lesen läuft ohne Rückfrage. Ob Termine ohne Rückfrage eingetragen werden, bestimmt seine Autonomiestufe; bei Läufen aus E-Mails externer Absender fragt AI-XForce immer nach.
 
