@@ -117,6 +117,35 @@ test("Seite: Zuordnung nur mit Google-Verbindung und nur für Kalender des verbu
   assert.equal(req({ action: "link-remove", rowId: "7" }, taken).route, "remove");
 });
 
+test("Seite: Zuordnung bearbeiten ändert genau ihre Zeile, der KI-Mitarbeiter bleibt", () => {
+  const V = "vertrieb@group.calendar.google.com", links = [
+    { id: 7, memberId: 3, name: "Team", calendarId: V, allow: "read" }, { id: 8, memberId: 3, name: "Robert", calendarId: "robert@example.com", allow: "write" }, { id: 9, memberId: 4, name: "Vertrieb", calendarId: V, allow: "read" }];
+  const base = { "Read Links": links, "Read Personnel": [{ id: 1, memberId: 3, name: "Eva", workflowId: "runtime-3" }], "List Calendars": [calendars()] };
+  const req = (values, rowId = "7", more = {}) => run("Page", "Plan Request", [], { Webhook: [{ body: { action: "link-edit", rowId, values: { name: "Team", calendarId: V, allow: "read", ...values } } }], ...base, ...more })[0];
+  // Umbenennen, Recht ändern, fremde memberId wirkungslos; ein gleicher Name bei einem anderen KI-Mitarbeiter stört nicht.
+  assert.deepEqual(req({ name: "Vertrieb", allow: "write", memberId: "4" }), { route: "test", rowId: 7, edited: true, memberId: 3, name: "Vertrieb", allow: "write", calendarId: V });
+  assert.equal(req({ name: "TEAM" }).rowId, 7, "eigener Name in anderer Schreibweise");
+  assert.match(req({ name: "robert" }).body.error, /schon einen Kalender mit dem Namen/);
+  assert.match(req({ calendarId: "robert@example.com" }).body.error, /schon als „Robert“/);
+  assert.match(req({ calendarId: "fremd@example.com" }).body.error, /sieht das verbundene Google-Konto nicht/);
+  assert.equal(req({ allow: "admin" }).status, 400);
+  assert.equal(req({ name: "" }).status, 400);
+  assert.equal(req({}, "99").status, 404);
+  assert.match(req({}, "7", { "List Calendars": [{ error: { message: "x" } }] }).body.error, /Google-Verbindung oben einrichten/);
+  // Gespeichert wird über die Zeilen-ID, nicht über den (neuen) Namen; auch Testen trifft seine Zeile.
+  const planned = req({ name: "Vertrieb", allow: "write" }), saved = run("Page", "Test Result", [], { ...base, "Plan Request": [planned] })[0];
+  assert.deepEqual([saved.rowId, saved.row.memberId, saved.row.name, saved.row.allow, saved.row.message], [7, 3, "Vertrieb", "write", "Lesen und Eintragen"]);
+  assert.equal(run("Page", "Action Message", [], { "Plan Request": [planned], "Test Result": [saved] })[0].message, "Gespeichert. Geprüft: Lesen und Eintragen.");
+  assert.equal(run("Page", "Plan Request", [], { Webhook: [{ body: { action: "link-test", rowId: "8" } }], ...base })[0].rowId, 8);
+  // Seite: ein Formular für alle Zeilen, vorbelegt; ohne Google-Verbindung kein Bearbeiten.
+  const page = (list) => run("Page", "Describe", [], { ...base, "List Calendars": [list], "Plan Request": [{ route: "describe" }] })[0].body.sections.find((s) => s.id === "links");
+  const on = page(calendars()), off = page({ statusCode: 401 });
+  assert.deepEqual(on.edit.fields.map((f) => f.name), ["name", "calendarId", "allow"]);
+  assert.equal(on.edit.submit.action, "link-edit");
+  assert.deepEqual(on.rows.find((r) => r.id === "7").values, { name: "Team", calendarId: V, allow: "read" });
+  assert.equal(off.edit, undefined); assert.ok(off.rows.every((r) => r.values === undefined));
+});
+
 test("HTTP-Knoten: POST mit festem Körper, GET ohne (n8n wertet sendBody nicht als Ausdruck aus)", () => {
   const http = p.workflows.flatMap((w) => w.workflow.nodes).filter((n) => n.type === "n8n-nodes-base.httpRequest" && n.parameters.nodeCredentialType === "googleOAuth2Api");
   assert.ok(http.every((n) => n.credentials.googleOAuth2Api.id === "{{PLUGIN_CREDENTIAL:Google}}"), "eigene Google-Verbindung des Plugins");
