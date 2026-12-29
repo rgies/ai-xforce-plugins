@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.0.1'
+VERSION = '1.1.0'
 MAX_CALENDARS = 10  # je KI-Mitarbeiter
 ICS = open(os.path.join(HERE, 'ics.js')).read()
 PORTAL = {'httpHeaderAuth': {'id': '{{CREDENTIAL:Portal Header Auth}}', 'name': 'AI-XForce Portal Auth account'}}
@@ -92,33 +92,39 @@ tool_wf = {'name': '📆 ICS Calendar', 'description': 'Liest die zugeordneten I
 
 # ---------------- Plugin-Seite ----------------
 plan_api = URL_CHECK + r"""
-// Plugin-Seite: describe, link-set, link-test, link-remove. Aufruf nur über die Portal-Fassade (Header-Auth); Läufe werden nicht gespeichert.
+// Plugin-Seite: describe, link-set, link-edit, link-test, link-remove. Aufruf nur über die Portal-Fassade (Header-Auth); Läufe werden nicht gespeichert.
 const b = $('Webhook').first().json.body ?? {};
 const links = $('Read Links').all().map(x => x.json).filter(r => r && r.id !== undefined);
 const people = $('Read Personnel').all().map(x => x.json).filter(p => p && p.id !== undefined);
 const err = (status, error) => [{ json: { route: 'respond', status, body: { version: 1, error } } }];
-if (!b || typeof b !== 'object' || !['describe', 'link-set', 'link-test', 'link-remove'].includes(b.action)) return err(400, 'Ungültige Aktion.');
+if (!b || typeof b !== 'object' || !['describe', 'link-set', 'link-edit', 'link-test', 'link-remove'].includes(b.action)) return err(400, 'Ungültige Aktion.');
 if (b.action === 'describe') return [{ json: { route: 'describe' } }];
 const values = b.values && typeof b.values === 'object' ? b.values : {};
 const same = (l, m, n) => Number(l.memberId) === m && String(l.name ?? '').toLowerCase() === n.toLowerCase();
-let memberId, name, u, timeZone;
-if (b.action === 'link-set') {
-  memberId = Number(values.memberId); name = String(values.name ?? '').trim().replace(/\s+/g, ' '); u = icsUrl(values.url);
-  timeZone = String(values.timeZone ?? 'Europe/Berlin');
-  if (!people.some(p => Number(p.memberId) === memberId && String(p.workflowId ?? '').length)) return err(400, 'KI-Mitarbeiter unbekannt.');
-  if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(name)) return err(400, 'Name ungültig: bis 40 Zeichen, z. B. „Privat“.');
-  if (!u) return err(400, 'Adresse ungültig: nur https:// oder webcal:// mit öffentlichem Hostnamen.');
-  try { new Intl.DateTimeFormat('en-US', { timeZone }); } catch { return err(400, 'Zeitzone ungültig.'); }
-  const own = links.filter(l => Number(l.memberId) === memberId);
-  if (!own.some(l => same(l, memberId, name)) && own.length >= """ + str(MAX_CALENDARS) + r""") return err(409, 'Höchstens """ + str(MAX_CALENDARS) + r""" ICS-Kalender je KI-Mitarbeiter.');
-} else {
+const edited = b.action === 'link-edit';
+let memberId, name, u, timeZone, rowId = null, newUrl = false;
+if (b.action !== 'link-set') {
   const row = links.find(l => String(l.id) === String(b.rowId));
   if (!row) return err(404, 'Zuordnung nicht gefunden.');
   if (b.action === 'link-remove') return [{ json: { route: 'remove', rowId: row.id } }];
-  memberId = Number(row.memberId); name = String(row.name ?? ''); u = icsUrl(row.url); timeZone = row.timeZone || 'Europe/Berlin';
-  if (!u) return err(409, 'Gespeicherte Adresse ungültig; bitte neu zuordnen.');
+  rowId = row.id; memberId = Number(row.memberId); name = String(row.name ?? ''); timeZone = row.timeZone || 'Europe/Berlin';
+  // Beim Bearbeiten bleibt die gespeicherte Adresse, solange keine neue eingetragen ist.
+  newUrl = edited && String(values.url ?? '').trim() !== ''; u = icsUrl(newUrl ? values.url : row.url);
+  if (!u && !newUrl) return err(409, edited ? 'Gespeicherte Adresse ungültig; bitte die ICS-Adresse neu eintragen.' : 'Gespeicherte Adresse ungültig; bitte über „Bearbeiten“ neu eintragen.');
 }
-return [{ json: { route: 'test', memberId, name, url: u.url, host: u.host, timeZone } }];
+if (b.action === 'link-set' || edited) {
+  if (!edited) { memberId = Number(values.memberId); u = icsUrl(values.url); }
+  name = String(values.name ?? '').trim().replace(/\s+/g, ' ');
+  timeZone = String(values.timeZone ?? 'Europe/Berlin');
+  if (!edited && !people.some(p => Number(p.memberId) === memberId && String(p.workflowId ?? '').length)) return err(400, 'KI-Mitarbeiter unbekannt.');
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(name)) return err(400, 'Name ungültig: bis 40 Zeichen, z. B. „Privat“.');
+  if (!u) return err(400, 'Adresse ungültig: nur https:// oder webcal:// mit öffentlichem Hostnamen.');
+  try { new Intl.DateTimeFormat('en-US', { timeZone }); } catch { return err(400, 'Zeitzone ungültig.'); }
+  const own = links.filter(l => Number(l.memberId) === memberId && l.id !== rowId);
+  if (edited && own.some(l => same(l, memberId, name))) return err(409, 'Der KI-Mitarbeiter hat schon einen Kalender mit dem Namen „' + name + '“.');
+  if (!edited && !own.some(l => same(l, memberId, name)) && own.length >= """ + str(MAX_CALENDARS) + r""") return err(409, 'Höchstens """ + str(MAX_CALENDARS) + r""" ICS-Kalender je KI-Mitarbeiter.');
+}
+return [{ json: { route: 'test', rowId, edited, newUrl, memberId, name, url: u.url, host: u.host, timeZone } }];
 """
 test_result = ICS + r"""
 const t = $('Plan Request').first().json, r = $input.first().json, s = r.statusCode, text = String(r.data ?? r.body ?? '');
@@ -129,8 +135,13 @@ else if (!(s >= 200 && s < 300)) message = s ? 'Nicht erreichbar (HTTP ' + s + '
 else if (text.length > 5e6) message = 'Kalenderdatei zu groß (über 5 MB)';
 else if (!/BEGIN:VCALENDAR/i.test(text)) message = 'Keine Kalenderdatei (ICS)';
 else { try { count = icsParse(text).events.length; status = 'ok'; message = count + ' Termine gefunden'; } catch { message = 'Kalenderdatei nicht lesbar'; } }
-const existing = $('Read Links').all().map(x => x.json).find(l => l && Number(l.memberId) === t.memberId && String(l.name ?? '').toLowerCase() === t.name.toLowerCase());
-return [{ json: { rowId: existing?.id ?? null, row: { memberId: t.memberId, name: t.name, url: t.url, host: t.host, timeZone: t.timeZone, status, checkedAt: new Date().toISOString(), message } } }];
+// Bearbeiten und Testen kennen ihre Zeile; Zuordnen ersetzt eine mit demselben Namen.
+const existing = $('Read Links').all().map(x => x.json).find(l => l && (t.rowId != null ? l.id === t.rowId : Number(l.memberId) === t.memberId && String(l.name ?? '').toLowerCase() === t.name.toLowerCase()));
+const row = { memberId: t.memberId, name: t.name, url: t.url, host: t.host, timeZone: t.timeZone, status, checkedAt: new Date().toISOString(), message };
+// Eine neue Adresse ersetzt die gespeicherte nur, wenn sie lesbar ist: Die alte wird nie angezeigt und wäre sonst verloren.
+const rejected = t.newUrl && status !== 'ok' && existing ? message : null;
+if (rejected) for (const k of ['url', 'host', 'status', 'checkedAt', 'message']) row[k] = existing[k] ?? null;
+return [{ json: { rowId: existing?.id ?? null, rejected, row } }];
 """
 describe = r"""
 // Seite aus drei Bausteinen; die Adressen selbst werden nie angezeigt (nur der Hostname).
@@ -141,6 +152,8 @@ const name = id => people.find(p => Number(p.memberId) === Number(id))?.name ?? 
 const when = v => v ? new Date(v).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', dateStyle: 'short', timeStyle: 'short' }) : '–';
 const DOC = 'https://github.com/rgies/ai-xforce-plugins/blob/main/plugins/ics-calendar/README.md';
 const ok = links.filter(l => l.status === 'ok').length;
+const zoneField = { name: 'timeZone', label: 'Zeitzone für Termine ohne Zeitzone', type: 'select', required: true,
+  options: ['Europe/Berlin', 'Europe/Vienna', 'Europe/Zurich', 'Europe/London', 'UTC', 'America/New_York'].map(z => ({ value: z, label: z })) };
 const sections = [
   { type: 'status', id: 'overview', title: 'ICS-Kalender', text: 'Liest abonnierte Kalender über ihre private ICS- bzw. Webcal-Adresse, nur lesend. Die Adresse ist wie ein Passwort: Sie wird nur in n8n gespeichert und nie angezeigt.',
     links: [{ label: 'Anleitung', url: DOC }],
@@ -150,14 +163,18 @@ const sections = [
     fields: [{ name: 'memberId', label: 'KI-Mitarbeiter', type: 'select', required: true, options: agents.map(p => ({ value: String(p.memberId), label: p.name })), ...(agents.length === 1 ? { default: String(agents[0].memberId) } : {}) },
              { name: 'name', label: 'Name', type: 'text', placeholder: 'Privat', required: true },
              { name: 'url', label: 'ICS-Adresse', type: 'secret', placeholder: 'webcal://… oder https://…', required: true, help: 'Wird nur an n8n übertragen und nie wieder angezeigt.' },
-             { name: 'timeZone', label: 'Zeitzone für Termine ohne Zeitzone', type: 'select', required: true, default: 'Europe/Berlin',
-               options: ['Europe/Berlin', 'Europe/Vienna', 'Europe/Zurich', 'Europe/London', 'UTC', 'America/New_York'].map(z => ({ value: z, label: z })) }],
+             { ...zoneField, default: 'Europe/Berlin' }],
     submit: { label: 'Zuordnen und testen', action: 'link-set' } },
   { type: 'rows', id: 'links', title: 'ICS-Kalender der KI-Mitarbeiter',
     text: 'In der Personalakte des KI-Mitarbeiters unter Fähigkeiten „Ics Calendar“ freigeben. Lesen braucht keine Freigabe.',
     columns: [{ key: 'agent', label: 'KI-Mitarbeiter' }, { key: 'name', label: 'Name' }, { key: 'host', label: 'Quelle' }, { key: 'checked', label: 'Geprüft' }],
     rows: links.sort((a, b) => name(a.memberId).localeCompare(name(b.memberId)) || String(a.name ?? '').localeCompare(String(b.name ?? ''))).map(l => ({ id: String(l.id),
-      cells: { agent: name(l.memberId), name: l.name || '–', host: l.host || '–', checked: when(l.checkedAt) }, tone: l.status === 'ok' ? 'ok' : 'error', status: l.message || '–' })),
+      cells: { agent: name(l.memberId), name: l.name || '–', host: l.host || '–', checked: when(l.checkedAt) }, tone: l.status === 'ok' ? 'ok' : 'error', status: l.message || '–',
+      values: { name: String(l.name ?? ''), timeZone: l.timeZone || 'Europe/Berlin' } })),
+    // Ein Formular für alle Zeilen (Portal ab 2026-12-29); ein älteres Portal zeigt den Knopf nicht. Die Adresse geht nie an das Portal.
+    edit: { label: 'Bearbeiten', submit: { label: 'Speichern und testen', action: 'link-edit' },
+      fields: [{ name: 'name', label: 'Name', type: 'text', required: true, help: 'Unter diesem Namen spricht der KI-Mitarbeiter den Kalender an.' },
+               { name: 'url', label: 'Neue ICS-Adresse', type: 'secret', placeholder: 'webcal://… oder https://…', help: 'Leer lassen, um die gespeicherte Adresse zu behalten.' }, zoneField] },
     actions: [{ label: 'Testen', action: 'link-test' }, { label: 'Entfernen', action: 'link-remove', danger: true }] },
 ];
 const status = !links.length ? { label: 'Einrichtung offen', tone: 'warn' } : ok === links.length ? { label: 'Bereit', tone: 'ok' } : { label: 'Prüfen', tone: 'warn' };
@@ -185,8 +202,10 @@ api_nodes.append({'name': 'Insert Link', 'type': 'n8n-nodes-base.dataTable', 'ty
     'parameters': {'dataTableId': {'__rl': True, 'mode': 'id', 'value': '{{PLUGIN_TABLE:Links}}'}, 'columns': link_cols(), 'options': {}}})
 api_nodes.append({'name': 'Remove Link', 'type': 'n8n-nodes-base.dataTable', 'typeVersion': 1.1, 'position': [1100, 300], 'alwaysOutputData': True,
     'parameters': {'operation': 'deleteRows', 'dataTableId': {'__rl': True, 'mode': 'id', 'value': '{{PLUGIN_TABLE:Links}}'}, 'filters': {'conditions': [{'keyName': 'id', 'condition': 'eq', 'keyValue': "={{ $('Plan Request').first().json.rowId }}"}]}}})
-api_nodes.append(code('Action Message', """const r = $('Plan Request').first().json.route;
-return [{ json: { message: r === 'remove' ? 'Zuordnung entfernt.' : 'Geprüft: ' + $('Test Result').first().json.row.message + '.' } }];""", [1980, 0]))
+api_nodes.append(code('Action Message', """const p = $('Plan Request').first().json;
+if (p.route === 'remove') return [{ json: { message: 'Zuordnung entfernt.' } }];
+const t = $('Test Result').first().json;
+return [{ json: { message: t.rejected ? 'Neue Adresse nicht übernommen: ' + t.rejected + '. Die bisherige Adresse bleibt, Name und Zeitzone sind gespeichert.' : (p.edited ? 'Gespeichert. ' : '') + 'Geprüft: ' + t.row.message + '.' } }];""", [1980, 0]))
 api_nodes.append(table('Read Links After', '{{PLUGIN_TABLE:Links}}', [2200, 0]))
 api_nodes.append(code('Describe', describe, [2420, 0]))
 api_nodes.append({'name': 'Respond', 'type': 'n8n-nodes-base.respondToWebhook', 'typeVersion': 1.5, 'position': [2640, 0],
@@ -196,8 +215,8 @@ for a, b in [('Webhook', 'Read Links'), ('Read Links', 'Read Personnel'), ('Read
 link(ac, 'Plan Request', 'Route')
 link(ac, 'Route', 'Describe', 'Fetch ICS', 'Remove Link', 'Respond')
 link(ac, 'Existing Link?', 'Update Link', 'Insert Link')
-api_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -480], 'parameters': {'width': 820, 'height': 300, 'content':
-  "## 📆 ICS Calendar - Seite\n**Funktion:** Seite des Plugins ics-calendar im Portal (`POST /webhook/ai-xforce/plugin/ics-calendar`, Header-Auth des Portals): `describe`, `link-set`, `link-test`, `link-remove`.\n\n**Zuordnung:** KI-Mitarbeiter (memberId) + Name → ICS-Adresse in *plugin ics-calendar · Links*, höchstens 10 je KI-Mitarbeiter. Test: Datei laden (nur HTTPS, keine Weiterleitungen), Termine zählen.\n\n**Geheimnis:** Die Adresse steht nur in der Tabelle, nie in Antworten; Läufe werden nicht gespeichert.\n\n**Ohne Portal:** Zeilen der Tabelle bearbeiten."}})
+api_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -480], 'parameters': {'width': 820, 'height': 340, 'content':
+  "## 📆 ICS Calendar - Seite\n**Funktion:** Seite des Plugins ics-calendar im Portal (`POST /webhook/ai-xforce/plugin/ics-calendar`, Header-Auth des Portals): `describe`, `link-set`, `link-edit`, `link-test`, `link-remove`.\n\n**Zuordnung:** KI-Mitarbeiter (memberId) + Name → ICS-Adresse in *plugin ics-calendar · Links*, höchstens 10 je KI-Mitarbeiter. Test: Datei laden (nur HTTPS, keine Weiterleitungen), Termine zählen.\n\n**Ändern:** `link-edit` ändert Name, Zeitzone und auf Wunsch die Adresse der gewählten Zeile (`rowId`), der KI-Mitarbeiter bleibt. Eine neue Adresse wird nur übernommen, wenn sie lesbar ist.\n\n**Geheimnis:** Die Adresse steht nur in der Tabelle, nie in Antworten; Läufe werden nicht gespeichert.\n\n**Ohne Portal:** Zeilen der Tabelle bearbeiten."}})
 api_wf = {'name': '📆 ICS Calendar - Seite', 'description': 'Seite des Plugins ics-calendar: ICS-Kalender den KI-Mitarbeitern zuordnen (Plugin-API).', 'nodes': api_nodes, 'connections': ac,
           'settings': {'executionOrder': 'v1', 'saveManualExecutions': False, 'saveDataSuccessExecution': 'none', 'saveDataErrorExecution': 'none', 'callerPolicy': 'none'}}
 

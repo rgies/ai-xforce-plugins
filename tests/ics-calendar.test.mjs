@@ -92,3 +92,43 @@ test("Seite: Adressen nur HTTPS mit öffentlichem Hostnamen, nie angezeigt", () 
   assert.ok(!JSON.stringify(page).includes("geheim"));
   assert.equal(page.sections.find((s) => s.id === "link").fields.find((f) => f.name === "url").type, "secret");
 });
+
+test("Seite: Zuordnung bearbeiten ändert genau ihre Zeile, die Adresse bleibt geheim und geht nicht verloren", () => {
+  const links = [
+    { id: 7, memberId: 3, name: "Privat", url: "https://alt.example.com/geheim.ics", host: "alt.example.com", timeZone: "Europe/Berlin", status: "ok", checkedAt: "2026-12-26T08:00:00Z", message: "5 Termine gefunden" },
+    { id: 8, memberId: 3, name: "Verein", url: "https://v.example.com/v.ics", host: "v.example.com", timeZone: "UTC", status: "ok", message: "1 Termine gefunden" },
+    { id: 9, memberId: 4, name: "Robert", url: "http://kaputt", host: "", timeZone: "UTC", status: "error", message: "x" }];
+  const base = { "Read Links": links, "Read Personnel": [{ id: 1, memberId: 3, name: "Eva", workflowId: "runtime-3" }] };
+  const req = (values, rowId = "7", action = "link-edit") => run("Page", "Plan Request", [], { Webhook: [{ body: { action, rowId, values: { name: "Privat", timeZone: "Europe/Berlin", ...values } } }], ...base })[0];
+  const save = (planned, answer) => { const t = run("Page", "Test Result", [answer], { ...base, "Plan Request": [planned] })[0];
+    return { ...t, message: run("Page", "Action Message", [], { "Plan Request": [planned], "Test Result": [t] })[0].message }; };
+  const good = { statusCode: 200, data: SERIES };
+  // Ohne neue Adresse gilt die gespeicherte; ein mitgeschickter KI-Mitarbeiter ist wirkungslos.
+  const renamed = req({ name: "Robert Privat", timeZone: "Europe/Vienna", memberId: "4" });
+  assert.deepEqual([renamed.route, renamed.rowId, renamed.memberId, renamed.name, renamed.url, renamed.timeZone], ["test", 7, 3, "Robert Privat", "https://alt.example.com/geheim.ics", "Europe/Vienna"]);
+  const saved = save(renamed, good);
+  assert.deepEqual([saved.rowId, saved.row.name, saved.row.host, saved.row.status], [7, "Robert Privat", "alt.example.com", "ok"]);
+  assert.match(saved.message, /^Gespeichert\. Geprüft: \d+ Termine gefunden\.$/);
+  // Neue Adresse: nur übernommen, wenn lesbar; sonst bleibt die bisherige samt letztem Stand.
+  const moved = req({ url: "webcal://neu.example.com/n.ics" });
+  assert.equal(save(moved, good).row.url, "https://neu.example.com/n.ics");
+  const kept = save(req({ name: "Neu", url: "webcal://neu.example.com/n.ics" }), { statusCode: 404 });
+  assert.deepEqual([kept.row.name, kept.row.url, kept.row.host, kept.row.status, kept.row.message], ["Neu", "https://alt.example.com/geheim.ics", "alt.example.com", "ok", "5 Termine gefunden"]);
+  assert.match(kept.message, /^Neue Adresse nicht übernommen: Nicht abrufbar \(HTTP 404\).*bisherige Adresse bleibt/);
+  // Ist die gespeicherte Adresse nicht mehr abrufbar, zeigt der Test das wie bisher.
+  assert.equal(save(req({}), { statusCode: 404 }).row.status, "error");
+  assert.equal(req({ name: "PRIVAT" }).rowId, 7, "eigener Name in anderer Schreibweise");
+  assert.match(req({ name: "verein" }).body.error, /schon einen Kalender mit dem Namen/);
+  assert.match(req({ url: "http://neu.example.com/n.ics" }).body.error, /Adresse ungültig/);
+  assert.equal(req({ name: "" }).status, 400);
+  assert.equal(req({ timeZone: "Mond" }).status, 400);
+  assert.equal(req({}, "99").status, 404);
+  assert.match(req({ name: "Robert" }, "9").body.error, /neu eintragen/);
+  assert.equal(req({ name: "Robert", url: "https://neu.example.com/n.ics" }, "9").route, "test");
+  assert.equal(req({}, "8", "link-test").rowId, 8);
+  // Seite: vorbelegt ohne Adresse, das Feld ist leer erlaubt.
+  const body = run("Page", "Describe", [], { ...base, "Plan Request": [{ route: "describe" }] })[0].body, list = body.sections.find((s) => s.id === "links");
+  assert.deepEqual(list.rows.find((r) => r.id === "7").values, { name: "Privat", timeZone: "Europe/Berlin" });
+  assert.deepEqual(list.edit.fields.map((f) => [f.name, f.type, !!f.required]), [["name", "text", true], ["url", "secret", false], ["timeZone", "select", true]]);
+  assert.doesNotMatch(JSON.stringify(body), /geheim\.ics|v\.ics/);
+});
