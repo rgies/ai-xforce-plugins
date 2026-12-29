@@ -25,6 +25,8 @@ Auf der Plugin-Seite KI-Mitarbeiter, einen kurzen **Namen** (z. B. „Privat“)
 - Den Namen so wählen, dass er sich von den Kalendern anderer Kalender-Werkzeuge (z. B. Google Kalender) unterscheidet; der KI-Mitarbeiter spricht Kalender über den Namen an.
 - Die Adresse wird nach dem Speichern nie wieder angezeigt, nur der Hostname.
 
+**Ändern:** *Bearbeiten* in der Zeile öffnet Name und Zeitzone; *Speichern und testen* prüft gleich mit. *Neue ICS-Adresse* leer lassen, um die gespeicherte zu behalten. Eine neue Adresse wird nur übernommen, wenn sie lesbar ist, sonst bleibt die bisherige. Der KI-Mitarbeiter bleibt, für einen anderen eine neue Zuordnung anlegen. Nennen Aufgaben, Skills oder Personalakten den Kalender beim Namen, sie nach dem Umbenennen anpassen. Den Knopf zeigt das Portal ab 2026-12-29.
+
 ## Schritt 3 · Werkzeug freigeben
 In der Personalakte des KI-Mitarbeiters unter *Fähigkeiten* **Ics Calendar** freigeben. Lesen braucht keine Freigabe.
 
