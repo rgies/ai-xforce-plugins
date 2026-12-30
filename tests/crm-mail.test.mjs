@@ -334,3 +334,39 @@ test("Lage: steht oben in der Akte, mit Stand; veraltet wird gesagt, ausgeschalt
   assert.deepEqual([page(LOG).id, page(LOG).body, page(LOG).text], ["brief", "Angebot liegt vor.", "KI-Zusammenfassung vom 03.01.2027"]);
   assert.match(page([...LOG, { ...LOG[0], id: 9 }]).text, /seitdem gab es Neues/); assert.notEqual(page(LOG, { id: 1, brief: "off" }).id, "brief");
 });
+
+// LinkedIn-Benachrichtigungen: aufgebaut wie die echten, Personen und Kennungen erfunden.
+const LI_COMMENT = (name = "Erika Muster", text = "Bei uns scheitert es an „Zuständigkeiten“.") => mail({ from: "LinkedIn <messages-noreply@linkedin.com>", subject: name + " commented on your post.", textPlain: name + " commented on your post.\n\n„" + text + "“\n\nMein Beitrag über Teams\nAnzeigen: https://www.linkedin.com/comm/feed/update/urn%3Ali%3Aactivity%3A7000000000000000001?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7000000000000000001%2C7000000000000000002%29&midToken=GEHEIM&otpToken=GEHEIM\n\nDiese E-Mail ist an Erik gerichtet." }, { "list-unsubscribe": "<x>" });
+const LI_MESSAGE = (name = "Erika Muster") => mail({ from: name + " via LinkedIn <messaging-digest-noreply@linkedin.com>", subject: "🎤 " + name + " hat Ihnen eine Nachricht gesendet", textPlain: "1 neue Nachricht für Sie\n\n" + name + "\n(https://de.linkedin.com/in/erika-m)\n\nNachricht ansehen: https://www.linkedin.com/comm/messaging/thread/2-ABCdef123==?midToken=GEHEIM" });
+
+test("LinkedIn: erkennt Kommentar und Nachricht, nur von Personen aus dem CRM, ohne Anmelde-Kennungen", () => {
+  const [c] = intake([LI_COMMENT()]); assert.deepEqual([c.status, c.sender, c.senderName, c.subject, c.text], ["pending", "linkedin", "Erika Muster", "Kommentar", "Bei uns scheitert es an „Zuständigkeiten“."]);
+  assert.deepEqual(JSON.parse(c.participants), [{ url: "https://www.linkedin.com/feed/update/urn:li:activity:7000000000000000001?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7000000000000000001%2C7000000000000000002%29", profile: "" }]);
+  const [m] = intake([LI_MESSAGE()]); assert.deepEqual([m.status, m.senderName, m.subject, m.text], ["pending", "Erika Muster", "Nachricht", ""]);
+  assert.deepEqual(JSON.parse(m.participants), [{ url: "https://www.linkedin.com/messaging/thread/2-ABCdef123==/", profile: "https://www.linkedin.com/in/erika-m" }]);
+  assert.doesNotMatch(JSON.stringify([c, m]), /GEHEIM|gerichtet/);
+  const [x] = intake([LI_COMMENT("Fremde Person")]); assert.deepEqual([x.status, x.result, x.senderName, x.text, x.participants], ["ignored", "LinkedIn: niemand aus dem CRM", "", "", "[]"]);
+  const other = (over, meta) => intake([{ ...LI_COMMENT(), ...over, metadata: { ...LI_COMMENT().metadata, ...meta } }])[0];
+  assert.equal(other({ subject: "Erika Muster hat auf diesen Beitrag reagiert: Etwas" }).status, "ignored", "fremde Beiträge"); assert.equal(other({ from: "x <messages-noreply@linkedin.com.boese.example>" }).sender, "", "nachgemachter Absender");
+  assert.equal(other({}, { "authentication-results": "mx; dmarc=fail" }).result, "Absender nicht vertrauenswürdig");
+  assert.equal(intake([LI_COMMENT()], { boxes: [{ ...BOX, unknown: "ignore" }] })[0].status, "pending", "gilt als bekannt, nicht als Unbekannter");
+  // Nur HTML: Text aus dem Fließtext, Adresse aus dem Verweis.
+  const html = intake([{ ...LI_COMMENT(), textPlain: "", textHtml: '<p>Erika Muster commented on your post.</p><p>„Kurz &amp; gut“</p><a href="https://www.linkedin.com/comm/feed/update/urn%3Ali%3Aactivity%3A7000000000000000001?midToken=GEHEIM">Anzeigen</a>' }])[0];
+  assert.deepEqual([html.text, JSON.parse(html.participants)[0].url], ["Kurz & gut", "https://www.linkedin.com/feed/update/urn:li:activity:7000000000000000001/"]);
+});
+
+test("LinkedIn: Eintrag ohne Sprachmodell beim laufenden Vorgang, sonst neuer Wunschkontakt; gleiche Namen werden gefragt", () => {
+  const read = (m, id = 1, contacts) => ({ ...intake([m], { contacts })[0], id });
+  let { plan, out } = sync([read(LI_COMMENT())]); assert.deepEqual([plan.calls.length, plan.waiting, out.stats.logged, out.stats.failed], [0, 0, 1, 0]);
+  assert.deepEqual(out.entries.map((e) => [e.dealId, e.row.kind, e.row.text, e.row.author]), [[10, "LinkedIn", 'Kommentar zu deinem Beitrag: „Bei uns scheitert es an "Zuständigkeiten".“', "E-Mail-Abgleich"]]); assert.match(out.entries[0].row.source, /^LinkedIn Kommentar: https:\/\/www\.linkedin\.com\/feed\/update\/\S+%29$/);
+  assert.deepEqual([out.deals, out.mails.map((m) => [m.status, m.text, m.senderName, m.participants])], [[], [["done", "", "", "[]"]]], "nächster Schritt bleibt, Inhalt gelöscht");
+  ({ out } = sync([read(LI_MESSAGE())])); assert.deepEqual([out.contacts.map((c) => [c.id, c.row.linkedin, c.row.email]), out.entries[0].row.text], [[[1, "https://www.linkedin.com/in/erika-m", "erika@beispiel.de"]], "Nachricht an dich."], "Profil ergänzt");
+  // Kein laufender Vorgang: genau ein Wunschkontakt, auch bei zwei Benachrichtigungen.
+  ({ out } = sync([read(LI_COMMENT()), { ...read(LI_MESSAGE(), 2) }], null, { deals: DEALS.filter((d) => d.id === 11) }));
+  assert.deepEqual([out.deals.map((d) => [d.id, d.row.stage, d.row.contactId, d.row.nextStep]), out.entries.map((e) => [e.dealKey, e.dealId])], [[[-1, "Wunschkontakt", 1, ""]], [["linkedin-1", 0], ["linkedin-1", 0]]]); assert.ok(out.deals[0].row.stepAt < TODAY + "T08");
+  // Zusammen mit einer normalen E-Mail: beide werden verarbeitet.
+  ({ plan, out } = sync([read(LI_COMMENT(), 1), row(2)], () => ({ entries: [E({ deal: 10 })] }))); assert.deepEqual([plan.calls.length, out.entries.map((e) => e.row.kind).sort(), out.mails.length], [1, ["E-Mail", "LinkedIn"], 2]);
+  const twins = [...CONTACTS, { id: 9, name: "Erika Muster", company: "Andere AG", email: "", linkedin: "" }], nodes = (contacts, m) => { const N = { Gate: [{ left: 40 }], Configuration: [CFG], "Read Mailboxes": [BOX], "Read Mails": [read(m, 1, contacts)], "Read Contacts": contacts, "Read Deals": DEALS, "Read Entries": [] }, pl = run("Mail Sync", "Plan Reviews", N)[0]; return run("Mail Sync", "Apply Reviews", { ...N, "Plan Reviews": [pl] })[0]; };
+  const q = nodes(twins, LI_COMMENT()).entries[0]; assert.equal(q.row.kind, "Frage"); assert.match(q.row.text, /Beispiel GmbH · Erika Muster; Andere AG · Erika Muster\)\. Wer war es\?$/);
+  assert.equal(nodes(twins.map((c) => c.id === 1 ? { ...c, linkedin: "https://www.linkedin.com/in/erika-m" } : c), LI_MESSAGE()).entries[0].row.kind, "LinkedIn", "Profil entscheidet");
+});

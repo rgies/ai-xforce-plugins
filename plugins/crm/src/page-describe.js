@@ -8,7 +8,7 @@ const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 const cut = (v, n) => { const s = String(v ?? ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const questions = state.entries.filter(e => isOpenQuestion(e) && state.dealById.has(Number(e.dealId)))
   .sort((a, c) => dealOrder(state.dealById.get(Number(a.dealId)), state.dealById.get(Number(c.dealId))) || Number(a.id) - Number(c.id));
-const running = state.deals.filter(d => !isClosed(d));
+const running = state.deals.filter(d => !isClosed(d) && !isWish(d));
 // Heute dran: ohne Postfach kann niemand prüfen, ob eine geöffnete E-Mail wirklich hinausging.
 const checkedDay = rows('Read Mailboxes').length ? rows('Read MailRuns').filter(r => r.startedAt && r.finishedAt).map(r => new Date(r.startedAt).toLocaleDateString('sv-SE', { timeZone: $now.zoneName })).sort().at(-1) ?? '' : '';
 const plan = agenda(state, checkedDay), due = plan.filter(x => x.due <= today);
@@ -77,10 +77,10 @@ if (b.page === undefined) {
 // Kopf aller Listen: Kennzahlen, die offenen Fragen führen auf ihre Seite.
 const LIST = { eyebrow: 'XFORCE · KUNDEN', subtitle: 'Wer ist dran, was ist offen, was kommt als Nächstes?', counts, metrics: [{ label: 'Laufend', value: String(running.length) }, { label: 'Heute dran', value: String(due.length), ...(due.length ? { tone: 'warn' } : {}), open: { page: 'today' } },
   { label: 'Offene Fragen', value: String(questions.length), ...(questions.length ? { tone: 'warn' } : {}), open: { page: 'questions' } }] };
-// Stufenleiste bis „Bezahlt“; „Beendet“ ist ein Abbruch und steht nur als Status.
-const PATH = STAGES.filter(s => s !== 'Beendet'), pathOf = d => PATH.indexOf(d.stage);
+// Stufenleiste bis „Bezahlt“; „Beendet“ ist ein Abbruch, „Wunschkontakt“ noch kein Geschäft: beide stehen nur als Status.
+const PATH = STAGES.filter(s => s !== 'Beendet' && s !== WISH), pathOf = d => PATH.indexOf(d.stage);
 const face = c => cut(c?.company || c?.name || '', 120) || undefined;
-const ICON = { Telefonat: 'phone', 'E-Mail': 'mail', Termin: 'calendar', Notiz: 'note', Frage: 'question', [STAGE_CHANGE]: 'flag' };
+const ICON = { Telefonat: 'phone', 'E-Mail': 'mail', Termin: 'calendar', LinkedIn: 'users', Notiz: 'note', Frage: 'question', [STAGE_CHANGE]: 'flag' };
 const contactOptions = first => {
   // Höchstens 200 Einträge je Auswahl; der gewählte Kontakt ist immer dabei.
   const sorted = [...state.contacts].sort((a, c) => who(a).localeCompare(who(c), 'de')), pick = first ? sorted.filter(c => Number(c.id) === first) : [];
@@ -89,6 +89,7 @@ const contactOptions = first => {
 const stageField = value => ({ name: 'stage', label: 'Stufe', type: 'select', half: true, required: true, default: value, options: STAGES.map(s => ({ value: s, label: s })) });
 const contactFields = c => [{ name: 'name', label: 'Name', type: 'text', half: true, default: c?.name || undefined, placeholder: 'Erika Muster' }, { name: 'company', label: 'Firma', type: 'text', half: true, default: c?.company || undefined, placeholder: 'Beispiel GmbH' },
   { name: 'role', label: 'Funktion', type: 'text', default: c?.role || undefined }, { name: 'email', label: 'E-Mail', type: 'email', half: true, default: c?.email || undefined }, { name: 'phone', label: 'Telefon', type: 'text', half: true, default: c?.phone || undefined },
+  { name: 'linkedin', label: 'LinkedIn-Profil', type: 'text', half: true, default: c?.linkedin || undefined, placeholder: 'linkedin.com/in/erika-muster' },
   { name: 'salutation', label: 'Anrede', type: 'select', half: true, default: c?.salutation || undefined, options: ['Du', 'Sie'].map(x => ({ value: x, label: x })) },
   { name: 'note', label: 'Notiz', type: 'textarea', default: c?.note || undefined }];
 const dealRows = (deals, target) => deals.map(d => {
@@ -98,7 +99,7 @@ const dealRows = (deals, target) => deals.map(d => {
     ...(d.dueDate ? { hints: { nextStep: { text: german(d.dueDate) + (late ? ' · überfällig' : ''), icon: 'calendar', ...(late ? { tone: 'warn' } : {}) } } } : {}) };
 });
 const DEAL_COLUMNS = [{ key: 'title', label: 'Vorgang' }, { key: 'nextStep', label: 'Nächster Schritt' }, { key: 'questions', label: 'Offen', as: 'chip', tone: 'warn' }, { key: 'owner', label: 'Wer', as: 'avatar' }];
-const contactCard = (c, head) => ({ type: 'status', id: 'contact', ...head,
+const contactCard = (c, head) => ({ type: 'status', id: 'contact', ...head, ...(profileOf(c.linkedin) ? { links: [{ label: 'LinkedIn-Profil', url: profileOf(c.linkedin) }] } : {}),
   items: [c.email && { label: 'E-Mail', value: c.email, copy: true, icon: 'mail' }, c.phone && { label: 'Telefon', value: c.phone, copy: true, icon: 'phone' }, c.note && { label: 'Notiz', value: cut(c.note, 500) }].filter(Boolean) });
 /** Tage, an denen etwas war: ohne künftige Termine, Fragen und Stufenwechsel. */
 const datesOf = deals => deals.flatMap(d => state.entriesOf(d.id)).filter(e => e.kind !== 'Frage' && e.kind !== STAGE_CHANGE).map(e => e.date).filter(d => d && d <= today).sort();
@@ -117,7 +118,21 @@ if (b.page === 'today' && b.item === undefined) {
   const set = rows('Read Settings')[0], writing = draftsOn(set, rows('Read Mailboxes')), style = styleOf(set), me = line(b.viewer?.name, 120).split(' ')[0];
   const mailTo = c => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(c?.email ?? '')) ? c.email : '';
   const LATER = { label: 'Später', action: 'today-later', choices: [{ value: '1', label: 'Morgen' }, { value: '7', label: '1 Woche' }, { value: '30', label: '1 Monat' }] }, REST = { label: 'Ruht', action: 'today-rest' };
-  const item = ({ d, kind, reason, tone, news }) => {
+  // Ohne hinterlegtes Profil hilft die Suche bei LinkedIn weiter.
+  const profileUrl = c => profileOf(c?.linkedin) || 'https://www.linkedin.com/search/results/people/?keywords=' + encodeURIComponent([c?.name, c?.company].filter(Boolean).join(' ')).slice(0, 380).replace(/%[0-9A-F]?$/i, '');
+  const linkedin = x => {
+    const { d, mode, news } = x, c = state.contactById.get(Number(d.contactId)), first = line(c?.name, 120).split(' ')[0] || 'der Person', stored = writing ? parseDraft(d) : null, fit = stored?.art === 'linkedin' && draftKey(draftInput(state, d, 'linkedin', x), style) === d.draftKey ? stored : null;
+    const profile = profileUrl(c), url = x.url || (mode === 'kommentar' && profileOf(c?.linkedin) ? profile + '/recent-activity/all/' : profile), label = { kommentar: 'Dein Kommentar', nachricht: 'Deine Nachricht' }[mode] ?? 'Deine Antwort', go = { antwort: 'Kommentar öffnen', post: 'Nachricht öffnen', kommentar: 'Beiträge von ' + cut(first, 30) + ' öffnen' }[mode] ?? 'Profil öffnen';
+    const past = state.entriesOf(d.id).find(e => e.kind === 'LinkedIn' && e !== news), text = news && mode === 'antwort' ? first + ' am ' + german(news.date) + ': ' + cut(String(news.text).replace(/^Kommentar zu deinem Beitrag: /, ''), 1200)
+      : mode === 'post' ? 'Den Wortlaut schickt LinkedIn nicht mit. Öffne die Nachricht' + (writing ? ' und füge sie hier ein.' : '.') : mode === 'anfrage' ? 'Stelle die Anfrage bei LinkedIn. Ihr hattet dort schon Kontakt, eine Nachricht dazu ist nicht nötig.'
+      : mode === 'nachricht' ? 'Noch nicht vernetzt? Dann „Später“ wählen. Werbung per Nachricht braucht eine Einwilligung: erst ein Gespräch, dann ein Angebot.' : 'Such dir einen Beitrag aus, zu dem du etwas zu sagen hast.' + (past ? '\nZuletzt am ' + german(past.date) + ': ' + cut(past.text, 300) : '');
+    const paste = writing && needsPaste(x), ask = { fields: [{ name: 'post', label: mode === 'post' ? 'Nachricht von ' + cut(first, 40) + ' einfügen' : mode === 'antwort' ? 'Kommentar einfügen' : 'Beitrag von ' + cut(first, 40) + ' einfügen', type: 'textarea', required: true }, { name: 'thought', label: 'Dein Gedanke in Stichworten', type: 'textarea', placeholder: 'Macht den Text zu deinem' }], submit: { label: mode === 'kommentar' ? 'Kommentar entwerfen' : 'Antwort entwerfen', action: 'today-draft' } };
+    return { text, ...(fit?.hinweis ? { hint: cut(fit.hinweis, 400) } : {}), ...(edit ? { links: [{ label: go, url }], ...(mode === 'anfrage' ? {} : fit?.text ? { copy: { label, body: fit.text, url, button: 'Kopieren und LinkedIn öffnen', action: 'today-linkedin' } } : paste ? { form: ask } : { field: { label, multiline: true, placeholder: 'Was hast du geschrieben?', submit: { label: 'Eintragen', action: 'today-linkedin' } } }),
+      actions: [...(mode === 'anfrage' ? [{ label: 'Anfrage gestellt', action: 'today-asked', primary: true }] : []), LATER, REST] } : { actions: [] }) };
+  };
+  const item = x => x.kind === 'linkedin' ? { ...head(x), ...linkedin(x) } : other(x);
+  const head = ({ d, reason, tone }) => { const c = state.contactById.get(Number(d.contactId)); return { id: String(d.id), title: cut(c?.company || c?.name || d.title, 120), note: cut([c?.company && c?.name, d.title].filter(Boolean).join(' · '), 200) || undefined, avatar: face(c), reason, ...(tone ? { tone } : {}), open: { page: 'deals', item: String(d.id) } }; };
+  const other = ({ d, kind, reason, tone, news }) => {
     const c = state.contactById.get(Number(d.contactId)), stored = writing ? parseDraft(d) : null;
     // Ein Entwurf gilt nur für den Stand, zu dem er entstand; nur eine nicht gefundene E-Mail behält ihren.
     const x = stored && (kind === 'sent' || (DRAFT_KINDS.includes(kind) && draftKey(draftInput(state, d, kind), style) === d.draftKey)) ? stored : null, mail = x?.art === 'mail' && ['todo', 'sent'].includes(kind) ? x : null, meeting = kind === 'todo' && x?.art === 'termin';
@@ -132,6 +147,9 @@ if (b.page === 'today' && b.item === undefined) {
   };
   const next = plan.filter(x => x.due > today).sort((a, c) => a.due.localeCompare(c.due)).slice(0, 5);
   return page({ title: 'Heute dran', ...LIST, sections: [
+    ...(edit ? [{ type: 'form', id: 'wish', title: 'Neuer Wunschkontakt', collapsed: true, primary: true, submit: { label: 'Anlegen', action: 'wish-new' }, text: 'Jemand, den du bei LinkedIn kennenlernen willst. Das CRM legt höchstens ' + WISH_PER_DAY + ' je Werktag vor: kommentieren, vernetzen, schreiben.', fields: [
+      { name: 'name', label: 'Name', type: 'text', half: true, required: true, placeholder: 'Erika Muster', help: 'Genau wie bei LinkedIn. Daran erkennt das CRM Kommentare und Nachrichten.' }, { name: 'company', label: 'Firma', type: 'text', half: true, placeholder: 'Beispiel GmbH' }, { name: 'role', label: 'Funktion', type: 'text', half: true },
+      { name: 'linkedin', label: 'LinkedIn-Profil', type: 'text', half: true, placeholder: 'linkedin.com/in/erika-muster' }, { name: 'salutation', label: 'Anrede', type: 'select', half: true, options: ['Du', 'Sie'].map(x => ({ value: x, label: x })) }, { name: 'text', label: 'Warum diese Person?', type: 'textarea' }] }] : []),
     { type: 'agenda', id: 'today', title: 'Heute dran', text: due.length > 50 ? 'Angezeigt werden die dringendsten 50 von ' + due.length + '.' : due.length ? undefined : running.length ? 'Für heute ist alles erledigt.' : 'Noch kein laufender Vorgang.', items: due.slice(0, 50).map(item) },
     ...(next.length ? [{ type: 'rows', id: 'next', title: 'Kommt als Nächstes', columns: [{ key: 'name', label: 'Unternehmen' }, { key: 'nextStep', label: 'Nächster Schritt' }, { key: 'due', label: 'Wieder dran' }], actions: [], rows: next.map(({ d, due }) => { const c = state.contactById.get(Number(d.contactId)); return { id: String(d.id), avatar: face(c), note: cut(d.title, 200), open: { page: 'deals', item: String(d.id) }, cells: { name: c?.company || c?.name || d.title, nextStep: nextOf(d), due: german(due) } }; }) }] : []),
   ] });
@@ -142,7 +160,7 @@ if (b.page === 'companies' && b.item === undefined) {
   const entries = [...companiesOf(state).map(g => ({ name: g.name, contacts: g.contacts, note: g.people.map(c => c.name || 'Weiterer Eintrag').join(', '), open: { item: String(g.id) } })),
     ...state.contacts.filter(c => !norm(c.company)).map(c => ({ name: c.name, contacts: [c], note: [c.role, 'ohne Unternehmen'].filter(Boolean).join(', '), open: { page: 'contacts', item: String(c.id) } }))].map(x => {
     const ids = new Set(x.contacts.map(c => Number(c.id))), deals = state.deals.filter(d => ids.has(Number(d.contactId))).sort(dealOrder), live = deals.filter(d => !isClosed(d));
-    return { ...x, deals, live, next: nextDeal(live), rank: live.length ? 0 : deals.length ? 1 : 2, last: datesOf(deals).pop() ?? '' };
+    return { ...x, deals, live, next: nextDeal(live), rank: live.some(d => !isWish(d)) ? 0 : live.length ? 1 : deals.length ? 2 : 3, last: datesOf(deals).pop() ?? '' };
   }).sort((a, c) => a.rank - c.rank || (a.next?.dueDate || '9999').localeCompare(c.next?.dueDate || '9999') || Number(!a.next?.nextStep) - Number(!c.next?.nextStep) || c.last.localeCompare(a.last) || a.name.localeCompare(c.name, 'de'));
   return page({ title: 'Unternehmen', ...LIST, sections: [
     ...(edit ? [{ type: 'form', id: 'new', title: 'Neues Unternehmen', collapsed: true, primary: true, submit: { label: 'Anlegen', action: 'company-new' }, fields: [
@@ -151,7 +169,7 @@ if (b.page === 'companies' && b.item === undefined) {
     { type: 'rows', id: 'companies', title: 'Unternehmen', search: true, statusLabel: 'Stand', text: entries.length > 500 ? 'Angezeigt werden 500 von ' + entries.length + ' Einträgen.' : entries.length ? 'Zuerst laufende Themen nach Termin, dann frühere, die jüngsten oben.' : 'Noch kein Unternehmen.' + (edit ? ' „Neues Unternehmen“ legt das erste an.' : ''),
       columns: [{ key: 'name', label: 'Unternehmen' }, { key: 'nextStep', label: 'Nächster Schritt' }, { key: 'questions', label: 'Offen', as: 'chip', tone: 'warn' }, { key: 'deals', label: 'Vorgänge' }, { key: 'last', label: 'Zuletzt' }],
       rows: entries.slice(0, 500).map((x, n) => { const d = x.next, late = !!d && isOverdue(d), open = x.deals.reduce((s, y) => s + openCount(y.id), 0), past = x.deals.length - x.live.length;
-        return { id: String(n + 1), avatar: cut(x.name, 120), note: cut(x.note, 200) || undefined, open: x.open, status: ['Laufend', 'Früher', 'Kontakt'][x.rank], tone: x.rank ? 'neutral' : late ? 'warn' : 'ok',
+        return { id: String(n + 1), avatar: cut(x.name, 120), note: cut(x.note, 200) || undefined, open: x.open, status: ['Laufend', WISH, 'Früher', 'Kontakt'][x.rank], tone: x.rank ? 'neutral' : late ? 'warn' : 'ok',
           cells: { name: x.name, nextStep: nextOf(d), questions: open ? plural(open, 'Frage', 'Fragen') : '', deals: [x.live.length && x.live.length + ' laufend', past && past + ' früher'].filter(Boolean).join(', '), last: german(x.last) },
           ...(d?.dueDate ? { hints: { nextStep: { text: german(d.dueDate) + (late ? ' · überfällig' : ''), icon: 'calendar', ...(late ? { tone: 'warn' } : {}) } } } : {}) }; }), actions: [] }] });
 }
@@ -163,7 +181,7 @@ if (b.page === 'companies') {
   // Alles, was mit diesem Unternehmen war, in einem Verlauf; offene Fragen stehen darüber.
   const history = deals.flatMap(d => state.entriesOf(d.id).filter(e => !isOpenQuestion(e)).map(e => ({ e, d }))).sort((a, c) => String(c.e.date).localeCompare(String(a.e.date)) || Number(c.e.id) - Number(a.e.id));
   const nameOf = c => c.name || 'Allgemein', person = next ?? deals[0], h = g.head;
-  return page({ title: cut(g.name, 80), counts, avatar: g.name, subtitle: [g.people.length && plural(g.people.length, 'Person', 'Personen'), deals.length && plural(deals.length, 'Vorgang', 'Vorgänge')].filter(Boolean).join(' · ') || undefined, status: live.length ? { label: 'Laufend', tone: late ? 'warn' : 'ok' } : { label: deals.length ? 'Früher' : 'Kontakt', tone: 'neutral' }, sections: [
+  return page({ title: cut(g.name, 80), counts, avatar: g.name, subtitle: [g.people.length && plural(g.people.length, 'Person', 'Personen'), deals.length && plural(deals.length, 'Vorgang', 'Vorgänge')].filter(Boolean).join(' · ') || undefined, status: live.length ? { label: live.every(isWish) ? WISH : 'Laufend', tone: late ? 'warn' : 'ok' } : { label: deals.length ? 'Früher' : 'Kontakt', tone: 'neutral' }, sections: [
     ...(edit ? [{ type: 'form', id: 'new', title: 'Neuer Vorgang', collapsed: true, primary: true, submit: { label: 'Anlegen', action: 'deal-new' }, fields: [
       { name: 'title', label: 'Worum geht es?', type: 'text', required: true, placeholder: 'Workshop für das Führungsteam' },
       { name: 'contact', label: 'Mit wem?', type: 'select', required: true, default: String((person ? state.contactById.get(Number(person.contactId)) : g.contacts[0]).id), options: [...g.contacts.slice(0, 199).map(c => ({ value: String(c.id), label: cut(nameOf(c), 120) })), { value: 'new', label: 'Neue Person (unten eintragen)' }] },

@@ -28,17 +28,21 @@ for (const { json: m } of $('Start').all()) {
   if (known.has(messageId)) continue; known.add(messageId);
   const outside = [...new Map(all.filter(a => !isOwn(a.email)).map(a => [a.email, a])).values()].slice(0, 20), emails = outside.map(a => a.email);
   const bulk = /^(bulk|list|junk)$/i.test(h('precedence')) || h('list-unsubscribe') || h('list-id') || /^(no-?reply|do-?not-?reply|noreply.*|newsletter|mailer-daemon|postmaster|bounces?|notifications?)([+._-]|@)/i.test(from?.email ?? '');
+  // Aus LinkedIn zählt nur, was Personen aus dem CRM betrifft; andere Namen werden nicht gespeichert.
+  const plain = first(m.textPlain).trim() ? first(m.textPlain) : fromHtml(first(m.textHtml)), notice = linkedinNotice(from?.email, subject, tidy(plain), first(m.textPlain) + '\n' + first(m.textHtml)), hits = notice ? noticeContacts(contacts, notice) : [];
   const reason = !from ? 'ohne Absender'
-    : (h('auto-submitted') && !/^no\b/i.test(h('auto-submitted'))) || h('x-autoreply') || h('x-autorespond') ? 'automatische Antwort'
+    : !notice && ((h('auto-submitted') && !/^no\b/i.test(h('auto-submitted'))) || h('x-autoreply') || h('x-autorespond')) ? 'automatische Antwort'
     : /\bdmarc=fail\b/i.test(h('authentication-results')) ? 'Absender nicht vertrauenswürdig'
     : !outside.length ? 'intern'
     : at < oldest(box) ? 'alte E-Mail'
+    : notice ? (hits.length ? '' : 'LinkedIn: niemand aus dem CRM')
     : bulk && !people.has(from.email) ? 'Newsletter oder automatische Nachricht'
     : box.unknown === 'ignore' && !contactsFor(contacts, emails).length ? 'unbekannter Kontakt' : '';
   const base = { mailboxId: Number(box.id), messageId, receivedAt: at, attempts: 0 };
   // Aussortiertes nur zählen: weder Absender noch Betreff noch Text speichern.
   if (reason) { out.push({ json: { ...base, sender: '', senderName: '', participants: '[]', direction: '', subject: '', text: '', status: 'ignored', result: reason } }); continue; }
-  const text = block(fresh(tidy(first(m.textPlain).trim() ? first(m.textPlain) : fromHtml(first(m.textHtml))), subject), 3000);
+  if (notice) { out.push({ json: { ...base, sender: 'linkedin', senderName: notice.name, participants: JSON.stringify([{ url: notice.url, profile: notice.profile }]), direction: 'in', subject: notice.type, text: notice.text, status: 'pending', result: '' } }); continue; }
+  const text = block(fresh(tidy(plain), subject), 3000);
   out.push({ json: { ...base, sender: from.email, senderName: from.name, participants: JSON.stringify(outside), direction: isOwn(from.email) ? 'out' : 'in', subject, text, status: 'pending', result: '' } });
 }
 return out.map(({ json }) => ({ json: { id: -1, row: json } }));

@@ -35,16 +35,42 @@ const plan = () => {
       const s = step({ nextStep: 'Auf Antwort von ' + name + ' warten', dueDate: due }, watched ? { mailedAt: today } : {});
       return save({ ...s, entries: watched ? s.entries : [entryRow({ kind: 'E-Mail', text: 'E-Mail an ' + name + (v.text ? ': ' + line(v.text, 300) : '') }, author, 'Heute dran'), ...s.entries], message: 'Dein Mailprogramm ist offen, bitte dort senden. Ohne Antwort ist ' + (who(c) || 'der Vorgang') + ' am ' + on(due) + ' wieder dran.' });
     }
+    if (/^today-(draft|linkedin|asked)$/.test(b.action)) {
+      const x = agendaOf(state, old); if (x.kind !== 'linkedin') no(409, 'Der Stand hat sich geändert. Bitte die Seite neu öffnen.');
+      if (b.action === 'today-draft') {
+        if (!draftsOn(rows('Read Settings')[0], rows('Read Mailboxes'))) no(409, 'Entwürfe sind ausgeschaltet.');
+        return save({ deal: { id: Number(old.id), row: null }, draft: true, ask: { post: block(v.post, 3000) || no(400, 'Der eingefügte Text fehlt.'), thought: block(v.thought, 600) }, message: 'Entwurf ist da. Bitte prüfen und selbst senden.' });
+      }
+      const c = state.contactById.get(Number(old.contactId)), mode = b.action === 'today-asked' ? 'anfrage' : x.mode, text = block(v.text, 3900); if (mode !== 'anfrage' && !text) no(400, 'Text fehlt.');
+      const own = state.entriesOf(old.id).filter(e => e.kind === 'LinkedIn' && !noticeOf(e)).map(e => String(e.text)), said = own.filter(t => /^(Kommentiert|Geantwortet):/.test(t)).length + 1, linked = own.some(t => /^Kontaktanfrage gestellt/.test(t)) || state.entriesOf(old.id).some(e => noticeOf(e)?.mode === 'post');
+      const entry = entryRow({ kind: 'LinkedIn', text: mode === 'anfrage' ? 'Kontaktanfrage gestellt.' : { antwort: 'Geantwortet', kommentar: 'Kommentiert' }[mode] ? { antwort: 'Geantwortet', kommentar: 'Kommentiert' }[mode] + ': „' + text + '“' : 'Nachricht geschrieben: „' + text + '“' }, author, 'Heute dran');
+      // Bei einem laufenden Geschäft bleibt der nächste Schritt, wie er ist; eine Antwort bei LinkedIn ändert ihn nicht.
+      if (['antwort', 'post'].includes(mode) && old.nextStep && !LINKEDIN.test(old.nextStep)) return save({ ...step({}), entries: [entry], message: 'Eingetragen. Nächster Schritt bleibt: ' + old.nextStep });
+      // Kennenlernen in kleinen Schritten: kommentieren, vernetzen, schreiben. Bleibt eine Antwort aus, wieder kommentieren.
+      const [nextStep, days] = mode === 'antwort' ? (linked ? [COMMENT_STEP, 7] : ['Kontaktanfrage bei LinkedIn stellen', 1]) : mode === 'kommentar' ? (!linked && said >= 2 ? ['Kontaktanfrage bei LinkedIn stellen', 7] : [COMMENT_STEP, 7]) : mode === 'anfrage' ? ['Nachricht bei LinkedIn schreiben', 7] : ['Auf Antwort von ' + (c?.name || 'der Person') + ' bei LinkedIn warten', 7];
+      const at = addDays(today, days), dueDate = isWish(old) ? slotOf(state, at, old.id) : at;
+      return save({ ...step({ nextStep, dueDate }), entries: [entry], message: (mode === 'anfrage' ? 'Eingetragen.' : 'Kopiert und eingetragen, bitte bei LinkedIn senden.') + ' Wieder dran am ' + on(dueDate) + ': ' + nextStep + '.' });
+    }
     if (b.action === 'today-sent') return save({ deal: { id: Number(old.id), row: { ...dealRow(old, {}, author, '').row, mailedAt: '' } }, message: 'Gut. Wieder dran am ' + on(old.dueDate || addDays(today, FOLLOW_UP_DAYS)) + '.' });
     if (b.action === 'today-later' || b.action === 'today-rest') {
       const n = b.action === 'today-rest' ? 90 : Number(v.choice); if (![1, 7, 30, 90].includes(n)) no(400, 'Zeitraum unbekannt.');
-      return save({ ...step({ dueDate: addDays(today, n) }), message: (n === 90 ? 'Ruht bis ' : 'Wieder dran am ') + on(addDays(today, n)) + '.' });
+      // Eine vertagte Benachrichtigung soll als solche wiederkommen.
+      const x = agendaOf(state, old), note = x.kind === 'linkedin' && x.news && (!old.nextStep || LINKEDIN.test(old.nextStep)) ? { nextStep: 'Auf ' + (x.mode === 'post' ? 'Nachricht' : 'Kommentar') + ' bei LinkedIn antworten' } : {};
+      return save({ ...step({ ...note, dueDate: addDays(today, n) }), message: (n === 90 ? 'Ruht bis ' : 'Wieder dran am ') + on(addDays(today, n)) + '.' });
     }
     if (b.action === 'today-paid') return save({ ...step({ stage: 'Bezahlt', nextStep: '', dueDate: '' }), message: 'Als bezahlt abgeschlossen.' });
     if (b.action === 'today-step') { const text = line(v.text, 300) || no(400, 'Nächster Schritt fehlt.'), wait = waits(text); return save({ ...step({ nextStep: text, dueDate: wait ? addDays(today, FOLLOW_UP_DAYS) : today }), draft: !wait, message: wait ? 'Gespeichert. Wieder dran am ' + on(addDays(today, FOLLOW_UP_DAYS)) + '.' : 'Nächster Schritt gespeichert.' }); }
     // Nach dem Ergebnis steht der nächste Schritt neu zur Wahl: Der alte gilt als vor dem Eintrag gesetzt.
     if (b.action === 'today-note') return save({ ...step({ dueDate: '' }, { stepAt: new Date(Date.parse(nowIso()) - 3600000).toISOString() }), entries: [entryRow({ kind: v.kind === 'Termin' || parseDraft(old)?.art === 'termin' ? 'Termin' : 'Notiz', text: v.text }, author, '')], draft: true, message: 'Eingetragen.' });
     no(400, 'Ungültige Aktion.');
+  }
+  if (b.action === 'wish-new') {
+    may(2);
+    const row = newContact(state, all('name', 'company', 'role', 'linkedin', 'salutation')); if (!row.name) no(400, 'Name fehlt.');
+    const hits = findContacts(state, row); if (hits.length > 1) no(409, 'Diesen Namen gibt es mehrmals. Bitte die Firma dazuschreiben.');
+    const c = hits[0], live = c && state.deals.find(d => Number(d.contactId) === Number(c.id) && !isClosed(d)); if (live) no(409, who(c) + ' hat schon einen laufenden Vorgang: „' + live.title + '“.');
+    const d = dealRow(null, { ...wishValues(state, { stage: WISH, owner: author }), contactId: c ? Number(c.id) : 0 }, author, '');
+    return save({ contact: c ? { id: Number(c.id), row: contactRow(c, Object.fromEntries(['company', 'role', 'linkedin', 'salutation'].filter(k => !c[k] && row[k]).map(k => [k, row[k]]))) } : { id: -1, row }, deal: { id: -1, row: d.row }, entries: v.text ? [entryRow({ kind: 'Notiz', text: v.text }, author, '')] : [], message: 'Wunschkontakt angelegt. Dran am ' + german(d.row.dueDate) + '.' });
   }
   const answered = b.action.match(/^answer-(\d{1,15})$/);
   const company = () => companyByItem(state, b.item) ?? no(404, 'Unternehmen nicht gefunden.');
@@ -58,7 +84,7 @@ const plan = () => {
       // Einen eindeutig vorhandenen Kontakt nicht doppelt anlegen. Nur eine Firma reicht dafür nicht, wenn dort schon Personen stehen.
       if (hits.length === 1 && (c.name || !hits[0].name)) found = hits[0]; else create = { id: -1, row: c };
     }
-    const d = dealRow(null, { ...all('title', 'nextStep', 'dueDate', 'owner'), stage: v.stage ?? 'Kontakt', contactId: found ? Number(found.id) : 0 }, author, 'CRM');
+    const d = dealRow(null, { ...wishValues(state, { ...all('title', 'nextStep', 'dueDate', 'owner'), stage: v.stage ?? 'Kontakt' }), contactId: found ? Number(found.id) : 0 }, author, 'CRM');
     return save({ contact: create, deal: { id: -1, row: d.row }, entries: v.text ? [entryRow({ kind: 'Notiz', text: v.text }, author, '')] : [], message: 'Vorgang angelegt.', open: 'deal' });
   }
   if (b.action === 'deal-edit') {
@@ -81,8 +107,8 @@ const plan = () => {
     // Wer den nächsten Schritt dabei vor sich sieht, bestätigt ihn mit.
     return save({ deal: { id: Number(old.id), row: d ? { ...d.row, stepAt: nowIso() } : null }, entries: [answerRow(e, v.text, author)], message: 'Antwort gespeichert.' });
   }
-  if (b.action === 'contact-new') { may(2); const row = newContact(state, all('name', 'company', 'role', 'email', 'phone', 'note', 'salutation')); return save({ contact: { id: -1, row }, message: 'Kontakt angelegt.', open: 'contact' }); }
-  if (b.action === 'contact-edit') { may(2); const c = contact(b.item); return save({ contact: { id: Number(c.id), row: contactRow(c, all('name', 'company', 'role', 'email', 'phone', 'note', 'salutation')) }, message: 'Gespeichert.' }); }
+  if (b.action === 'contact-new') { may(2); const row = newContact(state, all('name', 'company', 'role', 'email', 'phone', 'note', 'salutation', 'linkedin')); return save({ contact: { id: -1, row }, message: 'Kontakt angelegt.', open: 'contact' }); }
+  if (b.action === 'contact-edit') { may(2); const c = contact(b.item); return save({ contact: { id: Number(c.id), row: contactRow(c, all('name', 'company', 'role', 'email', 'phone', 'note', 'salutation', 'linkedin')) }, message: 'Gespeichert.' }); }
   if (b.action === 'company-new') {
     may(2);
     const row = newContact(state, all('name', 'company', 'role', 'email', 'phone', 'note')); if (!row.company) no(400, 'Name des Unternehmens fehlt.');
@@ -93,7 +119,7 @@ const plan = () => {
   }
   if (b.action === 'person-new') {
     may(2);
-    const g = company(), row = contactRow(null, { ...all('name', 'role', 'email', 'phone', 'note', 'salutation'), company: g.name }); if (!row.name) no(400, 'Name fehlt.');
+    const g = company(), row = contactRow(null, { ...all('name', 'role', 'email', 'phone', 'note', 'salutation', 'linkedin'), company: g.name }); if (!row.name) no(400, 'Name fehlt.');
     const twin = findContacts(state, row)[0]; if (twin) no(409, 'Diesen Kontakt gibt es schon: ' + who(twin) + '.');
     return save({ contact: { id: -1, row }, message: 'Person angelegt.' });
   }

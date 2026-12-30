@@ -1,7 +1,8 @@
 // Gemeinsame Regeln von Seite und Werkzeug (Plugin crm): Menschen und KI-Mitarbeiter schreiben nach denselben Regeln.
-const STAGES = ['Kontakt', 'Interesse', 'Angebot', 'Beauftragt', 'Geleistet', 'Abgerechnet', 'Bezahlt', 'Beendet'];
+const WISH = 'Wunschkontakt'; // Jemand, den ihr kennenlernen wollt: noch kein laufendes Geschäft.
+const STAGES = [WISH, 'Kontakt', 'Interesse', 'Angebot', 'Beauftragt', 'Geleistet', 'Abgerechnet', 'Bezahlt', 'Beendet'];
 const CLOSED = ['Bezahlt', 'Beendet'];
-const KINDS = ['Telefonat', 'E-Mail', 'Termin', 'Notiz', 'Frage'];
+const KINDS = ['Telefonat', 'E-Mail', 'Termin', 'LinkedIn', 'Notiz', 'Frage'];
 const STAGE_CHANGE = 'Stufenwechsel';
 const line = (v, n) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 const block = (v, n) => String(v ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, n);
@@ -43,18 +44,22 @@ const load = (history = 'Read Entries') => {
 };
 const isOpenQuestion = e => e.kind === 'Frage' && !String(e.answer ?? '').trim();
 const isClosed = d => CLOSED.includes(d.stage);
+const isWish = d => d.stage === WISH;
 const isOverdue = d => !isClosed(d) && !!d.dueDate && d.dueDate < today;
 const who = c => c ? [c.company, c.name].filter(Boolean).join(' · ') : '';
-/** Laufende vor beendeten, dann nach Termin (ohne Termin zuletzt), dann zuletzt angelegt. */
-const dealOrder = (a, b) => Number(isClosed(a)) - Number(isClosed(b)) || (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || Number(b.id) - Number(a.id);
+/** Laufende vor Wunschkontakten vor beendeten, dann nach Termin (ohne Termin zuletzt), dann zuletzt angelegt. */
+const dealOrder = (a, b) => Number(isClosed(a)) - Number(isClosed(b)) || Number(isWish(a)) - Number(isWish(b)) || (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || Number(b.id) - Number(a.id);
 
-const CONTACT = { name: 120, company: 120, role: 120, email: 200, phone: 60, salutation: 10 };
+const CONTACT = { name: 120, company: 120, role: 120, email: 200, phone: 60, salutation: 10, linkedin: 300 };
+/** Adresse eines LinkedIn-Profils in fester Form, ohne Anhängsel; '' = keine, null = keine Profiladresse. */
+const profileOf = v => { const s = String(v ?? '').trim(); if (!s) return ''; const m = s.match(/^(?:https?:\/\/)?(?:[a-z]{2,3}\.)?linkedin\.com\/(?:comm\/)?in\/([^\s\/?#<>"']{1,200})/i); return m ? 'https://www.linkedin.com/in/' + m[1] : null; };
 const contactRow = (old, v) => {
   const row = {};
   for (const [k, n] of Object.entries(CONTACT)) row[k] = v[k] === undefined ? String(old?.[k] ?? '') : line(v[k], n);
   if (!['Du', 'Sie'].includes(row.salutation)) row.salutation = '';
   row.note = v.note === undefined ? String(old?.note ?? '') : block(v.note, 4000);
   if (!row.name && !row.company) no(400, 'Name oder Firma fehlt.');
+  if (v.linkedin !== undefined) row.linkedin = profileOf(v.linkedin) ?? no(400, 'LinkedIn-Profil ungültig. Gemeint ist eine Adresse wie linkedin.com/in/erika-muster.');
   if (row.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email)) no(400, 'E-Mail-Adresse ungültig.');
   return row;
 };
@@ -108,6 +113,16 @@ const dealRow = (old, v, author, source) => {
   const entries = old && old.stage !== row.stage ? [entryRow({ kind: STAGE_CHANGE, text: old.stage + ' → ' + row.stage, date: today }, author, source)] : [];
   return { row, changed, entries };
 };
+// Wunschkontakte: höchstens so viele je Werktag, damit die Liste in einer Viertelstunde zu schaffen ist.
+const WISH_PER_DAY = 5, COMMENT_STEP = 'Bei LinkedIn kommentieren';
+/** Der nächste Werktag ab `from`, an dem noch Platz ist. */
+const slotOf = (state, from, own = 0) => {
+  const taken = new Map(); for (const d of state.deals) if (isWish(d) && d.dueDate && Number(d.id) !== Number(own)) taken.set(d.dueDate, (taken.get(d.dueDate) ?? 0) + 1);
+  let at = from; for (let i = 0; i < 400 && ([0, 6].includes(new Date(at + 'T00:00:00Z').getUTCDay()) || (taken.get(at) ?? 0) >= WISH_PER_DAY); i++) at = addDays(at, 1);
+  return at;
+};
+/** Ein Wunschkontakt beginnt ohne weitere Angaben mit einem Kommentar am nächsten freien Tag. */
+const wishValues = (state, v) => stageOf(v.stage) !== WISH ? v : { ...v, title: line(v.title, 160) || WISH, nextStep: line(v.nextStep, 300) || COMMENT_STEP, dueDate: v.dueDate || slotOf(state, today) };
 const entryRow = (v, author, source) => {
   const text = block(v.text, 4000), date = v.date === undefined || v.date === '' ? today : day(v.date) ?? no(400, 'Datum ungültig (JJJJ-MM-TT).');
   if (!text) no(400, 'Text fehlt.');
