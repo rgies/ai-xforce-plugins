@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 
 const p = JSON.parse(readFileSync(new URL("../plugins/crm/plugin.json", import.meta.url), "utf8"));
 const wf = (key) => p.workflows.find((w) => w.key === key).workflow, node = (key, name) => wf(key).nodes.find((n) => n.name === name);
-const TODAY = "2027-01-04", $now = { toFormat: () => TODAY, zoneName: "Europe/Berlin" };
+const TODAY = "2027-01-04", $now = { toFormat: () => TODAY, toUTC: () => ({ toISO: () => TODAY + "T08:00:00.000Z" }), zoneName: "Europe/Berlin" };
 function run(key, name, nodes, input = []) {
   const wrap = (rows) => (rows ?? []).map((json) => ({ json })), $ = (n) => ({ isExecuted: n in nodes, first: () => wrap(nodes[n])[0], all: () => wrap(nodes[n]) });
   return new Function("$input", "$", "$now", "$workflow", node(key, name).parameters.jsCode)({ first: () => wrap(input)[0], all: () => wrap(input) }, $, $now, { id: "MB1" }).map((x) => x.json);
@@ -109,6 +109,12 @@ test("Schreiben: Verlauf, Stufe vorwärts, nächster Schritt mit Vorgänger, Que
   assert.equal(out.entries[0].row.text, "Zusage. [Link]\nNächster Schritt vorher: Nachfassen (08.01.2027)"); assert.equal(out.entries[0].row.source, "E-Mail vom 04.01.2027 von Erika Muster: „Betreff 1“");
   assert.deepEqual([out.contacts[0].row.name, out.contacts[0].row.role, out.contacts[0].row.phone], ["Erika Muster", "Leitung", "+49 30 1"], "nur leere Felder ergänzen");
   assert.deepEqual(out.mails.map((m) => [m.status, m.result, m.text, m.sender, m.subject, m.participants]), [["done", "eingetragen", "", "", "", "[]"]]);
+});
+
+test("Wiedervorlage: ein neuer Schritt ohne Termin kommt gleich dran, wartet der Kunde nicht, nach einer Woche; Anrede wird ergänzt", () => {
+  const due = (step, over) => { const d = sync([row(1, over)], () => ({ entries: [E({ deal: 10, nextStep: step })] })).out.deals[0].row; return [d.dueDate, d.mailedAt, d.stepAt.slice(0, 10)]; };
+  assert.deepEqual(due("Erika antworten"), [TODAY, "", TODAY]); assert.deepEqual(due("Auf Rückmeldung von Erika warten"), ["2027-01-11", "", TODAY]); assert.equal(due("Angebot besprechen", { direction: "out" })[0], "2027-01-11");
+  const c = sync([row(1)], () => ({ entries: [E({ deal: 10 })], contacts: [{ contact: 1, name: "", company: "", role: "", email: "", phone: "", salutation: "Du" }] })).out; assert.equal(c.contacts[0].row.salutation, "Du"); assert.deepEqual(c.deals, [], "ohne neuen Schritt bleibt der Vorgang, wie er ist");
 });
 
 test("Schutz: rückwärts, abschließen, fremde Vorgänge, erfundene Adressen und Unsinn fallen weg", () => {
@@ -278,10 +284,11 @@ test("Kosten: je Lauf und Tag gezählt, unbekannter Preis nie als kostenlos; Ein
   const show = (usageRows, settings = {}, runs = [{ id: 1, startedAt: ago(9), finishedAt: ago(8), calls: 2, cost: 0.00031, unpriced: 0, tidied: 2 }]) => run("Page", "Describe", { Webhook: [{ body: { action: "describe" } }], "Read Contacts": [], "Read Deals": [], "Read Entries": [], "Read Mailboxes": [BOX], "Read MailRuns": runs, "Read Settings": [settings], "Read Usage": usageRows })[0].body.sections;
   const s = show([{ id: 1, day: TODAY, calls: 40, tokens: 9, cost: 0.02, unpriced: 0 }, { id: 2, day: "2026-12-31", calls: 60, cost: 0.03, unpriced: 0 }], { id: 1, mode: "now", dailyCalls: 40 }), runs = s.find((x) => x.id === "runs"), form = s.find((x) => x.id === "sync");
   assert.equal(runs.text, "Diesen Monat: 0,02 $ · 40 Modellaufrufe. Heute: 40 von höchstens 40. Tageslimit erreicht, weiter geht es nach Mitternacht."); assert.deepEqual([runs.rows[0].cells.cost, runs.rows[0].note], ["0,0003 $", "2 Einträge zusammengefasst"]);
-  assert.deepEqual([form.fields[0].default, form.fields[1].default, form.fields[2].default, form.fields[2].options[1].label], ["on", "now", "40", "100 Aufrufe (rund 0,05 $)"]); const ai = s.find((x) => x.id === "ai"); assert.match(ai.body, /Lage nachts, E-Mails sofort, höchstens 40 Aufrufe/); assert.deepEqual([ai.form.section, s.find((x) => x.id === "mail").form.section], ["sync", "mailbox"]);
+  assert.deepEqual(form.fields.map((x) => [x.name, x.default]), [["brief", "on"], ["drafts", "on"], ["style", undefined], ["mode", "now"], ["dailyCalls", "40"]]); assert.equal(form.fields[4].options[1].label, "100 Aufrufe (rund 0,05 $)"); const ai = s.find((x) => x.id === "ai"); assert.match(ai.body, /Lage nachts, Entwürfe an, E-Mails sofort, höchstens 40 Aufrufe/); assert.deepEqual([ai.form.section, s.find((x) => x.id === "mail").form.section], ["sync", "mailbox"]);
   assert.match(show([{ id: 1, day: TODAY, calls: 3, cost: 0, unpriced: 3 }]).find((x) => x.id === "runs").text, /Kosten unbekannt/); assert.match(show([{ id: 1, day: TODAY, calls: 3, cost: 0.0004, unpriced: 0 }]).find((x) => x.id === "runs").text, /unter 0,01 \$/); assert.equal(show([], {}, [{ id: 1, startedAt: ago(9), finishedAt: ago(8), calls: 2, cost: null }]).find((x) => x.id === "runs").rows[0].cells.cost, "–");
   const page = (body, settings = []) => run("Page", "Plan Request", { Webhook: [{ body }], "Read Contacts": [], "Read Deals": [], "Read Entries": [], "Read Settings": settings })[0], values = { mode: "hour", dailyCalls: "100", brief: "off" };
-  assert.deepEqual(page({ action: "mailbox-settings", values }, [{ id: 4 }]).settings, { id: 4, row: { kind: "settings", mode: "hour", dailyCalls: 100, brief: "off" } }); assert.equal(page({ action: "mailbox-settings", values }).settings.id, -1);
+  assert.deepEqual(page({ action: "mailbox-settings", values }, [{ id: 4 }]).settings, { id: 4, row: { kind: "settings", mode: "hour", dailyCalls: 100, brief: "off", drafts: "", style: "" } }, "ein älteres Portal kennt die neuen Felder nicht");
+  assert.deepEqual(page({ action: "mailbox-settings", values: { ...values, drafts: "on", style: " Per Du. " } }, [{ id: 4 }]).settings.row.style, "Per Du."); assert.equal(page({ action: "mailbox-settings", values }, [{ id: 4, drafts: "off", style: "Alt" }]).settings.row.style, "Alt"); assert.equal(page({ action: "mailbox-settings", values: { ...values, drafts: "x" } }).status, 400); assert.equal(page({ action: "mailbox-settings", values }).settings.id, -1);
   assert.equal(page({ action: "mailbox-settings", page: "deals", viewer: { level: "manager" }, values }).status, 403); for (const bad of [{ mode: "immer" }, { brief: "vielleicht" }, { dailyCalls: "0" }, { dailyCalls: "x" }]) assert.equal(page({ action: "mailbox-settings", values: { ...values, ...bad } }).status, 400);
 });
 

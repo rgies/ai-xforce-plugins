@@ -2,17 +2,19 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.6.1'
+VERSION = '1.7.0'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
 CORE = src('core.js')
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
 PORTAL = {'httpHeaderAuth': {'id': '{{CREDENTIAL:Portal Header Auth}}', 'name': 'AI-XForce Portal Auth account'}}
 
 # Tabellen: Datumsfelder sind Text JJJJ-MM-TT (ein Tag ohne Uhrzeit und Zeitzone).
-CONTACTS = [('name', 'string'), ('company', 'string'), ('role', 'string'), ('email', 'string'), ('phone', 'string'), ('note', 'string')]
+CONTACTS = [('name', 'string'), ('company', 'string'), ('role', 'string'), ('email', 'string'), ('phone', 'string'), ('note', 'string'), ('salutation', 'string')]
 # Lage je Unternehmen, in der Zeile mit der kleinsten Nummer; schreibt nur der nächtliche Lauf.
 BRIEF = [('brief', 'string'), ('briefKey', 'string'), ('briefAt', 'string')]
-DEALS = [('title', 'string'), ('contactId', 'number'), ('stage', 'string'), ('nextStep', 'string'), ('dueDate', 'string'), ('owner', 'string')]
+DEALS = [('title', 'string'), ('contactId', 'number'), ('stage', 'string'), ('nextStep', 'string'), ('dueDate', 'string'), ('owner', 'string'), ('stepAt', 'string'), ('mailedAt', 'string')]
+# Entwurf für „Heute dran“ (JSON) und die Kennung des Stands, zu dem er gehört; schreibt nur der Workflow Drafts.
+DRAFT = [('draft', 'string'), ('draftKey', 'string')]
 ENTRIES = [('dealId', 'number'), ('kind', 'string'), ('text', 'string'), ('date', 'string'), ('author', 'string'), ('source', 'string'), ('answer', 'string'), ('answeredBy', 'string'), ('answeredAt', 'string')]
 # E-Mail-Abgleich: Beleg je Eintrag (mailId), Postfächer, vorgemerkte E-Mails und Protokoll der Läufe.
 MAIL_ENTRIES = [e for e in ENTRIES if e[0] not in ('answer', 'answeredBy', 'answeredAt')] + [('mailId', 'string')]
@@ -23,7 +25,7 @@ MAIL_DONE = [m for m in MAILS if m[0] in ('sender', 'senderName', 'participants'
 RUNS = [('startedAt', 'string'), ('finishedAt', 'string'), ('read', 'number'), ('ignored', 'number'), ('logged', 'number'), ('created', 'number'), ('failed', 'number'), ('waiting', 'number'), ('calls', 'number'), ('tokens', 'number'), ('kind', 'string'), ('tidied', 'number'), ('cost', 'number'), ('unpriced', 'number')]
 # In derselben Tabelle, unterschieden durch kind: Takt und Tageslimit (settings, eine Zeile) und der Verbrauch je Tag (day). Keine eigenen Tabellen:
 # Nach „Vorige Version“ kennt der Kern neu dazugekommene nicht mehr, und das nächste Update scheitert am vergebenen Namen.
-MAIL_SETTINGS = [('kind', 'string'), ('mode', 'string'), ('dailyCalls', 'number'), ('brief', 'string')]
+MAIL_SETTINGS = [('kind', 'string'), ('mode', 'string'), ('dailyCalls', 'number'), ('brief', 'string'), ('drafts', 'string'), ('style', 'string')]
 USAGE = [('kind', 'string'), ('day', 'string'), ('calls', 'number'), ('tokens', 'number'), ('cost', 'number'), ('unpriced', 'number')]
 
 def code(name, js, p): return {'name': name, 'type': 'n8n-nodes-base.code', 'typeVersion': 2, 'position': p, 'parameters': {'mode': 'runOnceForAllItems', 'jsCode': js.strip()}}
@@ -284,12 +286,13 @@ return Array.from({ length: Math.max(1, mails.length, runs.length) }, (_, i) => 
         code('Outdated Runs', "return $('Outdated').all();", [10780, 0]), delete('Delete Old Runs', 'MailRuns', 'id', '={{ $json.run }}', [11000, 0]),
         waiting('Read Rest', [11220, 0]), code('More', """// Während des Laufs Eingetroffenes (sofort) oder mehr als ein Lauf schafft: gleich weiter, solange das Tageslimit reicht. Gescheiterte warten auf den nächsten Lauf.
 const g = $('Gate').first().json, r = $('Run Result').first().json.row, rest = $input.all().some(x => x.json.id !== undefined && !Number(x.json.attempts ?? 0));
-return [{ json: { more: true, write: rest && g.left > r.calls && (r.calls > 0 || $('Plan Reviews').first().json.closed.length > 0) && (g.mode === 'now' || r.waiting > 0) } }];""", [11440, 0]), iff('More?', '={{ $json.write === true }}', [11660, 0]), call('Continue', 'PLUGIN_WORKFLOW:Mail Sync', [11880, 0], wait=False)]
+return [{ json: { more: true, write: rest && g.left > r.calls && (r.calls > 0 || $('Plan Reviews').first().json.closed.length > 0) && (g.mode === 'now' || r.waiting > 0) } }];""", [11440, 0]), iff('More?', '={{ $json.write === true }}', [11660, 0]), call('Continue', 'PLUGIN_WORKFLOW:Mail Sync', [11880, 0], wait=False),
+        code('Any News', "// Neue Einträge: Entwürfe für „Heute dran“ gleich nachziehen, sonst hier Schluss.\nreturn $('Run Result').first().json.row.logged > 0 ? [{ json: { more: true } }] : [];", [11880, 200]), call('Start Drafts', 'PLUGIN_WORKFLOW:Drafts', [12100, 200], wait=False, onError='continueRegularOutput')]
 link(s_c, 'Every Night', 'Configuration'); link(s_c, 'Every Hour', 'Configuration'); chain(s_c, 'Start', 'Configuration', 'Read Mailboxes', 'Read MailRuns', 'Read Settings', 'Read Usage', 'Read Waiting', 'Gate', 'Run Row', 'Start Run', 'Read Runs Again', 'First In Line', 'First In Line?'); link(s_c, 'First In Line?', 'Check Mailboxes?', 'Step Back'); link(s_c, 'Check Mailboxes?', 'Mailboxes Again', 'Read Mails')
 chain(s_c, 'Mailboxes Again', 'Check Mailbox', 'Catch Up', 'Read Mails', 'Read Contacts', 'Read Deals', 'Read Entries', 'Plan Reviews', 'Requests', 'Any Mail?')
 link(s_c, 'Any Mail?', 'Evaluate Mails', 'Apply Reviews'); chain(s_c, 'Evaluate Mails', 'Apply Reviews', 'Prepare Contacts', 'Write Contacts?')
 for a, b, nxt in [('Write Contacts?', 'Save Contacts', 'Prepare Deals'), ('Write Deals?', 'Save Deals', 'Prepare Entries'), ('Write Entries?', 'Save Entries', 'Prepare Mails'), ('Write Mails?', 'Close Mails', 'Read Entries Again'), ('Write Tidy?', 'Save Tidy', 'Merged Entries')]: link(s_c, a, b, nxt); link(s_c, b, nxt)
-chain(s_c, 'Prepare Deals', 'Write Deals?'); chain(s_c, 'Prepare Entries', 'Write Entries?'); chain(s_c, 'Prepare Mails', 'Write Mails?'); chain(s_c, 'Read Entries Again', 'Plan Tidy', 'Tidy Requests', 'Tidy?'); link(s_c, 'Tidy?', 'Tidy Entries', 'Apply Tidy'); chain(s_c, 'Tidy Entries', 'Apply Tidy', 'Tidy Rows', 'Write Tidy?'); chain(s_c, 'Merged Entries', 'Delete Merged', 'Run Result', 'Read Usage Again', 'Usage Row', 'Save Usage', 'Close Run', 'Finish Run', 'Outdated', 'Delete Old Mails', 'Outdated Runs', 'Delete Old Runs', 'Read Rest', 'More', 'More?', 'Continue')
+chain(s_c, 'Prepare Deals', 'Write Deals?'); chain(s_c, 'Prepare Entries', 'Write Entries?'); chain(s_c, 'Prepare Mails', 'Write Mails?'); chain(s_c, 'Read Entries Again', 'Plan Tidy', 'Tidy Requests', 'Tidy?'); link(s_c, 'Tidy?', 'Tidy Entries', 'Apply Tidy'); chain(s_c, 'Tidy Entries', 'Apply Tidy', 'Tidy Rows', 'Write Tidy?'); chain(s_c, 'Merged Entries', 'Delete Merged', 'Run Result', 'Read Usage Again', 'Usage Row', 'Save Usage', 'Close Run', 'Finish Run', 'Outdated', 'Delete Old Mails', 'Outdated Runs', 'Delete Old Runs', 'Read Rest', 'More', 'More?'); link(s_c, 'More?', 'Continue', 'Any News'); link(s_c, 'Any News', 'Start Drafts')
 s_n.append(note("""## 📇 CRM - E-Mail-Abgleich
 **Funktion:** hält das CRM aus den verbundenen Postfächern aktuell. Takt auf der Einrichtungsseite: *nachts* (1:45 Uhr), *stündlich* (Minute 15) oder *sofort* (gestartet vom *CRM - E-Mail-Eingang*; die Stunde fängt dann nur Liegengebliebenes auf). Ohne Postfach oder ohne neue E-Mails kein Modellaufruf.
 
@@ -325,20 +328,44 @@ b_n.append(note("""## 📇 CRM - Lage
 **Configuration:** `dailyCalls` (Tageslimit, solange keins eingestellt ist), `maxCalls` (Aufrufe je Lauf).""", 400))
 brief_wf = {'name': '📇 CRM - Lage', 'description': 'Fasst nachts je Unternehmen zusammen, worum es geht, was offen ist und was als Nächstes ansteht (Plugin crm).', 'nodes': b_n, 'connections': b_c, 'settings': OWN}
 
+# Entwürfe für „Heute dran“: nachts nach der Lage, nach einem Abgleich mit neuen Einträgen und nach einer Aktion auf der Seite
+d_n, d_c = [], {}
+d_n += [{'name': 'Every Night', 'type': 'n8n-nodes-base.scheduleTrigger', 'typeVersion': 1.2, 'position': [0, -100], 'parameters': {'rule': {'interval': [{'field': 'cronExpression', 'expression': '20 2 * * *'}]}}}, passthrough('Start', [0, 100]),
+        config([220, 0], dailyCalls=40, maxCalls=20), settings([440, 0]), usage([660, 0]), read('Mailboxes', [880, 0]), read('Contacts', [1100, 0]), read('Deals', [1320, 0]), read('Entries', [1540, 0]),
+        code('Plan Drafts', CORE + src('brief-common.js') + src('agenda.js') + src('draft-plan.js'), [1760, 0]), code('Requests', "const { calls } = $json;\nreturn calls.length ? calls.map(c => ({ json: { write: true, ...c.request } })) : [{ json: { write: false } }];", [1980, 0]), iff('Any Draft?', '={{ $json.write === true }}', [2200, 0]),
+        call('Write Drafts', 'WORKFLOW:Model Text', [2420, -100], onError='continueRegularOutput'), code('Apply Drafts', MAIL + src('draft-apply.js'), [2640, -100]),
+        code('Usage Row', "return [{ json: { id: -1, row: $('Apply Drafts').first().json.usage } }];", [2860, -100]), upsert('Save Usage', 'MailRuns', USAGE, [3080, -100]),
+        code('Draft Rows', "const l = $('Apply Drafts').first().json.saves;\nreturn l.length ? l.map(x => ({ json: { write: true, ...x } })) : [{ json: { write: false } }];", [3300, -100]), iff('Write Rows?', '={{ $json.write === true }}', [3520, -100]), upsert('Save Drafts', 'Deals', [('stepAt', 'string')] + DRAFT, [3740, -200])]
+for t in ('Every Night', 'Start'): link(d_c, t, 'Configuration')
+chain(d_c, 'Configuration', 'Read Settings', 'Read Usage', 'Read Mailboxes', 'Read Contacts', 'Read Deals', 'Read Entries', 'Plan Drafts', 'Requests', 'Any Draft?', 'Write Drafts', 'Apply Drafts', 'Usage Row', 'Save Usage', 'Draft Rows', 'Write Rows?', 'Save Drafts')
+d_n.append(note("""## 📇 CRM - Entwürfe
+**Funktion:** bereitet die Seite *Heute dran* vor. Für jeden fälligen Vorgang schreibt sie eine E-Mail vor oder schlägt nach Neuigkeiten den nächsten Schritt vor. Verschickt wird nichts, geändert auch nicht: Gespeichert werden nur `draft`, `draftKey` und `stepAt` in *plugin crm · Deals*.
+
+**Wann:** nachts um 2:20 Uhr, nach einem E-Mail-Abgleich mit neuen Einträgen, beim Speichern der Einstellungen und mit `dealId` nach einer Aktion auf der Seite (dann nur dieser Vorgang).
+
+**Wer ist dran?** Entscheiden feste Regeln ohne Sprachmodell (gemeinsamer Teil wortgleich in *CRM - Seite*): Termin erreicht, Kunde wartet, sieben Tage keine Antwort, Neues seit dem letzten Schritt, kein nächster Schritt, 30 Tage nach der Rechnung.
+
+**Kosten:** ein Aufruf von *Model Text* (Systemmodell *Schnell*) je fälligem Vorgang, erneut nur, wenn sich sein Stand geändert hat (`draftKey`). Zählt zum Tageslimit.
+
+**Schutz:** keine E-Mail-Adressen und Telefonnummern an das Modell, keine Werkzeuge. Links und Zahlen, die nicht im CRM stehen, verwerfen den Text.
+
+**Configuration:** `dailyCalls` (Tageslimit, solange keins eingestellt ist), `maxCalls` (Entwürfe je Lauf).""", 440))
+draft_wf = {'name': '📇 CRM - Entwürfe', 'description': 'Schreibt für fällige Vorgänge E-Mails vor und schlägt nach Neuigkeiten den nächsten Schritt vor; verschickt nie etwas (Plugin crm).', 'nodes': d_n, 'connections': d_c, 'settings': OWN}
+
 # ---------------- Seiten ----------------
 pn, pc = [], {}
 pn += [{'name': 'Webhook', 'type': 'n8n-nodes-base.webhook', 'typeVersion': 2.1, 'position': [0, 0], 'credentials': PORTAL,
         'parameters': {'httpMethod': 'POST', 'path': 'ai-xforce/plugin/crm', 'authentication': 'headerAuth', 'responseMode': 'responseNode', 'options': {}}},
-       read('Contacts', [220, 0]), read('Deals', [440, 0]), read('Entries', [660, 0]), read('Mailboxes', [660, 200]), read('MailRuns', [660, 400]), settings([660, 600]), usage([660, 800]), code('Plan Request', CORE + src('page-plan.js'), [880, 0]), switch('Route', ['save', 'delete', 'describe', 'mailbox', 'settings', 'respond'], [1100, 0]),
+       read('Contacts', [220, 0]), read('Deals', [440, 0]), read('Entries', [660, 0]), read('Mailboxes', [660, 200]), read('MailRuns', [660, 400]), settings([660, 600]), usage([660, 800]), code('Plan Request', CORE + src('brief-common.js') + src('agenda.js') + src('page-plan.js'), [880, 0]), switch('Route', ['save', 'delete', 'describe', 'mailbox', 'settings', 'respond'], [1100, 0]),
        code('Settings Row', "return [{ json: $('Plan Request').first().json.settings }];", [1320, 960]), upsert('Save Settings', 'MailRuns', MAIL_SETTINGS, [1540, 960]),
        # Was sich geändert hat, gleich zusammenfassen; ist die Lage ausgeschaltet oder aktuell, endet der Lauf ohne Modellaufruf.
-       call('Start Briefs', 'PLUGIN_WORKFLOW:Briefs', [1540, 1160], wait=False, onError='continueRegularOutput'),
+       call('Start Briefs', 'PLUGIN_WORKFLOW:Briefs', [1540, 1160], wait=False, onError='continueRegularOutput'), call('Refresh Drafts', 'PLUGIN_WORKFLOW:Drafts', [1760, 1160], wait=False, onError='continueRegularOutput'),
        code('Settings Saved', "// Wartendes nicht bis zur nächsten Stunde liegen lassen.\nconst mode = $('Plan Request').first().json.settings.row.mode;\nreturn [{ json: { write: mode !== 'night', more: true, status: 200, body: { version: 1, message: 'Gespeichert.' } } }];", [1760, 960]),
        code('Mailbox Call', "return [{ json: $('Plan Request').first().json.call }];", [1320, 700]), call('Manage Mailbox', 'PLUGIN_WORKFLOW:Mailbox', [1540, 700], onError='continueRegularOutput'),
        code('Mailbox Answer', """const p = $('Plan Request').first().json, r = $input.first().json, ok = r.status === 200;
 return [{ json: { write: ok && p.sync === true, status: r.status ?? 502, body: r.body ?? { version: 1, error: 'Postfach nicht erreichbar. Bitte erneut versuchen.' } } }];""", [1760, 700]), iff('Sync Now?', '={{ $json.write === true }}', [1980, 700]),
        call('Start Sync', 'PLUGIN_WORKFLOW:Mail Sync', [2200, 600], wait=False), code('Sync Started', "return [{ json: { status: 200, body: { version: 1, message: $('Plan Request').first().json.route === 'settings' ? 'Gespeichert.' : 'Abgleich gestartet. Das Ergebnis steht in ein paar Minuten hier.' } } }];", [2420, 600]),
-       code('Describe', CORE + src('brief-common.js') + src('page-describe.js'), [3080, 480]),
+       code('Describe', CORE + src('brief-common.js') + src('agenda.js') + src('page-describe.js'), [3080, 480]),
        # -1 gibt es nie: So läuft die Kette auch für einen Kontakt ohne Vorgänge.
        code('Deals To Delete', "return [-1, ...$('Plan Request').first().json.dealIds].map(dealId => ({ json: { dealId } }));", [1320, 240]),
        delete('Delete Entries', 'Entries', 'dealId', '={{ $json.dealId }}', [1540, 240]),
@@ -349,16 +376,18 @@ return [{ json: { write: ok && p.sync === true, status: r.status ?? 502, body: r
        code('Deleted', "return [{ json: { status: 200, body: { version: 1, message: $('Plan Request').first().json.message } } }];", [2640, 240]),
        {'name': 'Respond', 'type': 'n8n-nodes-base.respondToWebhook', 'typeVersion': 1.5, 'position': [3520, 0],
         'parameters': {'respondWith': 'json', 'responseBody': '={{ $json.body }}', 'options': {'responseCode': '={{ $json.status }}', 'responseHeaders': {'entries': [{'name': 'Cache-Control', 'value': 'no-store'}]}}}}]
-for a, b in [('Webhook', 'Read Contacts'), ('Read Contacts', 'Read Deals'), ('Read Deals', 'Read Entries'), ('Read Entries', 'Read Mailboxes'), ('Read Mailboxes', 'Read MailRuns'), ('Read MailRuns', 'Read Settings'), ('Read Settings', 'Read Usage'), ('Read Usage', 'Plan Request'), ('Settings Row', 'Save Settings'), ('Save Settings', 'Start Briefs'), ('Start Briefs', 'Settings Saved'), ('Settings Saved', 'Sync Now?'), ('Plan Request', 'Route'), ('Describe', 'Respond'), ('Mailbox Call', 'Manage Mailbox'), ('Manage Mailbox', 'Mailbox Answer'), ('Mailbox Answer', 'Sync Now?'), ('Start Sync', 'Sync Started'), ('Sync Started', 'Respond'), ('Deals To Delete', 'Delete Entries'),
+for a, b in [('Webhook', 'Read Contacts'), ('Read Contacts', 'Read Deals'), ('Read Deals', 'Read Entries'), ('Read Entries', 'Read Mailboxes'), ('Read Mailboxes', 'Read MailRuns'), ('Read MailRuns', 'Read Settings'), ('Read Settings', 'Read Usage'), ('Read Usage', 'Plan Request'), ('Settings Row', 'Save Settings'), ('Save Settings', 'Start Briefs'), ('Start Briefs', 'Refresh Drafts'), ('Refresh Drafts', 'Settings Saved'), ('Settings Saved', 'Sync Now?'), ('Plan Request', 'Route'), ('Describe', 'Respond'), ('Mailbox Call', 'Manage Mailbox'), ('Manage Mailbox', 'Mailbox Answer'), ('Mailbox Answer', 'Sync Now?'), ('Start Sync', 'Sync Started'), ('Sync Started', 'Respond'), ('Deals To Delete', 'Delete Entries'),
              ('Delete Entries', 'Deals Again'), ('Deals Again', 'Delete Deals'), ('Delete Deals', 'Contact To Delete'), ('Contact To Delete', 'Delete Contact'), ('Delete Contact', 'Deleted'), ('Deleted', 'Respond')]: link(pc, a, b)
 write_chain(pn, pc, 'Plan Request', 1320, """const p = $('Plan Request').first().json;
 // Nach dem Anlegen direkt in die neue Akte.
 const id = p.open === 'deal' ? $('Save Deal').first().json.id : p.open ? $('Save Contact').first().json.id : null;
-return [{ json: { status: 200, body: { version: 1, message: p.message, ...(id !== null ? { open: { page: { deal: 'deals', contact: 'contacts', company: 'companies' }[p.open], item: String(id) } } : {}) } } }];""")
-link(pc, 'Saved', 'Respond')
+return [{ json: { write: p.draft === true, dealId: p.deal?.id ?? 0, status: 200, body: { version: 1, message: p.message, ...(id !== null ? { open: { page: { deal: 'deals', contact: 'contacts', company: 'companies' }[p.open], item: String(id) } } : {}) } } }];""")
+# Neuer Schritt auf „Heute dran“: Der Entwurf entsteht gleich, die Seite zeigt ihn mit der Antwort. Scheitert er, bleibt die Änderung trotzdem gespeichert.
+pn += [iff('Draft Now?', '={{ $json.write === true }}', [3520, 200]), call('Draft Deal', 'PLUGIN_WORKFLOW:Drafts', [3740, 200], onError='continueRegularOutput'), code('Drafted', "return $('Saved').all();", [3960, 200])]
+link(pc, 'Saved', 'Draft Now?'); link(pc, 'Draft Now?', 'Draft Deal', 'Respond'); chain(pc, 'Draft Deal', 'Drafted', 'Respond')
 link(pc, 'Route', 'Prepare Contact', 'Deals To Delete', 'Describe', 'Mailbox Call', 'Settings Row', 'Respond'); link(pc, 'Sync Now?', 'Start Sync', 'Respond')
 pn.append(note("""## 📇 CRM - Seite
-**Funktion:** Seiten des Plugins crm im Portal (`POST /webhook/ai-xforce/plugin/crm`, Header-Auth des Portals): Hauptmenü *CRM* mit *Unternehmen*, *Vorgänge*, *Offene Fragen*, *Kontakte* und der Akte je Eintrag; ohne `page` die Einrichtungsseite für Administratoren, dort auch die Postfächer des E-Mail-Abgleichs (*CRM - Postfach*, *CRM - E-Mail-Abgleich*).
+**Funktion:** Seiten des Plugins crm im Portal (`POST /webhook/ai-xforce/plugin/crm`, Header-Auth des Portals): Hauptmenü *CRM* mit *Heute dran*, *Unternehmen*, *Vorgänge*, *Offene Fragen*, *Kontakte* und der Akte je Eintrag; ohne `page` die Einrichtungsseite für Administratoren, dort auch die Postfächer des E-Mail-Abgleichs (*CRM - Postfach*, *CRM - E-Mail-Abgleich*).
 
 **Rechte:** Das Portal prüft Person und Stufe und schickt sie als `viewer`. Lesen = ansehen, Bearbeiten = anlegen, ändern, antworten, Verwalten = zusätzlich endgültig löschen. *Describe* bietet nur Erlaubtes an, *Plan Request* prüft jede Schreibaktion erneut.
 
@@ -368,15 +397,15 @@ pn.append(note("""## 📇 CRM - Seite
 page_wf = {'name': '📇 CRM - Seite', 'description': 'Seiten des Plugins crm im Hauptmenü des Portals: Unternehmen, Vorgänge, offene Fragen und Kontakte ansehen und pflegen (Plugin-API).', 'nodes': pn, 'connections': pc, 'settings': {**SETTINGS, 'callerPolicy': 'none'}}
 
 bundle = {'format': 1, 'id': 'crm', 'name': 'CRM', 'version': VERSION, 'pluginApi': 8,
-  'description': 'Einfaches CRM im Hauptmenü: Unternehmen mit Personen, Vorgängen, nächstem Schritt, gemeinsamem Verlauf und offenen Fragen zum Beantworten. Hält sich auf Wunsch aus E-Mail-Postfächern aktuell: sofort, stündlich oder nachts. Rechte je Benutzer; KI-Mitarbeiter arbeiten über das Werkzeug Crm mit.',
+  'description': 'Einfaches CRM im Hauptmenü: Heute dran mit fertigen E-Mail-Entwürfen, Unternehmen mit Personen, Vorgängen, nächstem Schritt, gemeinsamem Verlauf und offenen Fragen zum Beantworten. Hält sich auf Wunsch aus E-Mail-Postfächern aktuell: sofort, stündlich oder nachts. Rechte je Benutzer; KI-Mitarbeiter arbeiten über das Werkzeug Crm mit.',
   'requires': ['WORKFLOW:Autonomy Gate', 'WORKFLOW:Model Text', 'TABLE:Personnel', 'CREDENTIAL:Portal Header Auth', 'CREDENTIAL:n8n API', 'CONFIG:n8n API Base URL'],
   'access': {'internet': ['IMAP-Server der verbundenen Postfächer (nur lesend)'], 'coreData': ['Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)', 'Name und Recht des angemeldeten Benutzers (vom Portal)', 'n8n-API: Zugang und Lese-Workflow je Postfach anlegen', 'E-Mail-Adressen der KI-Mitarbeiter (gelten beim Abgleich als intern)'],
-             'notes': ['Speichert Kontaktdaten und Kundenverlauf in eigenen Tabellen dieser Installation.', 'E-Mail-Abgleich nur mit verbundenem Postfach: Text möglicher Kunden-E-Mails geht an das Systemmodell Schnell (Kosten je Aufruf, Tageslimit einstellbar); danach wird er hier gelöscht.', 'Lage je Unternehmen (mit verbundenem Postfach an, sonst aus, umschaltbar): Vorgänge und Verlauf gehen nachts an das Systemmodell Schnell, ohne E-Mail-Adressen und Telefonnummern.', 'Läufe werden nicht gespeichert.']},
-  'menu': {'label': 'CRM', 'pages': [{'key': 'companies', 'label': 'Unternehmen'}, {'key': 'deals', 'label': 'Vorgänge'}, {'key': 'questions', 'label': 'Offene Fragen'}, {'key': 'contacts', 'label': 'Kontakte'}],
+             'notes': ['Speichert Kontaktdaten und Kundenverlauf in eigenen Tabellen dieser Installation.', 'E-Mail-Abgleich nur mit verbundenem Postfach: Text möglicher Kunden-E-Mails geht an das Systemmodell Schnell (Kosten je Aufruf, Tageslimit einstellbar); danach wird er hier gelöscht.', 'Lage je Unternehmen (mit verbundenem Postfach an, sonst aus, umschaltbar): Vorgänge und Verlauf gehen nachts an das Systemmodell Schnell, ohne E-Mail-Adressen und Telefonnummern.', 'Entwürfe für „Heute dran“ (Voreinstellung wie die Lage, umschaltbar): dieselben Angaben, ein Aufruf je fälligem Vorgang; das Plugin verschickt nie etwas.', 'Läufe werden nicht gespeichert.']},
+  'menu': {'label': 'CRM', 'pages': [{'key': 'today', 'label': 'Heute dran'}, {'key': 'companies', 'label': 'Unternehmen'}, {'key': 'deals', 'label': 'Vorgänge'}, {'key': 'questions', 'label': 'Offene Fragen'}, {'key': 'contacts', 'label': 'Kontakte'}],
            'levels': {'reader': 'Unternehmen, Vorgänge, Fragen und Kontakte ansehen.', 'editor': 'Zusätzlich anlegen, ändern und Fragen beantworten.', 'manager': 'Zusätzlich Vorgänge und Kontakte endgültig löschen.'}},
-  'tables': [{'key': k, 'columns': [{'name': c, 'type': t} for c, t in cols]} for k, cols in [('Contacts', CONTACTS + BRIEF), ('Deals', DEALS), ('Entries', ENTRIES + [('mailId', 'string')]), ('Mailboxes', MAILBOX + MAILBOX_STATE + [('lastMailAt', 'string')]), ('Mails', MAILS), ('MailRuns', RUNS + [('mode', 'string'), ('dailyCalls', 'number'), ('day', 'string'), ('brief', 'string')])]],
+  'tables': [{'key': k, 'columns': [{'name': c, 'type': t} for c, t in cols]} for k, cols in [('Contacts', CONTACTS + BRIEF), ('Deals', DEALS + DRAFT), ('Entries', ENTRIES + [('mailId', 'string')]), ('Mailboxes', MAILBOX + MAILBOX_STATE + [('lastMailAt', 'string')]), ('Mails', MAILS), ('MailRuns', RUNS + [('mode', 'string'), ('dailyCalls', 'number'), ('day', 'string'), ('brief', 'string'), ('drafts', 'string'), ('style', 'string')])]],
   'managed': {'table': 'Mailboxes', 'workflow': 'workflowId', 'credential': 'credentialId'},
-  'workflows': [{'key': 'Tool', 'workflow': tool_wf}, {'key': 'Mailbox', 'workflow': mailbox_wf}, {'key': 'Mail Intake', 'workflow': intake_wf}, {'key': 'Mail Sync', 'workflow': sync_wf}, {'key': 'Briefs', 'workflow': brief_wf}, {'key': 'Page', 'workflow': page_wf}],
+  'workflows': [{'key': 'Tool', 'workflow': tool_wf}, {'key': 'Mailbox', 'workflow': mailbox_wf}, {'key': 'Mail Intake', 'workflow': intake_wf}, {'key': 'Mail Sync', 'workflow': sync_wf}, {'key': 'Briefs', 'workflow': brief_wf}, {'key': 'Drafts', 'workflow': draft_wf}, {'key': 'Page', 'workflow': page_wf}],
   'tools': [tool], 'api': 'Page'}
 json.dump(bundle, open(OUT, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 open(OUT, 'a').write('\n')

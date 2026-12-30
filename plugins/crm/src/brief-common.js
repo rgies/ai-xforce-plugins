@@ -17,6 +17,7 @@ const briefInput = (state, g) => {
     offeneFragen: all.filter(isOpenQuestion).slice(0, 5).map(e => hide(e.text, 300)) };
 };
 /** Kennung des Stands: Nur wenn sie sich ändert, wird das Modell gefragt. */
-const briefKey = input => { const s = BRIEF_VERSION + JSON.stringify(input); let a = 5381, b = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = (a * 33 ^ c) >>> 0; b = (b * 31 + c) >>> 0; } return a.toString(36) + '-' + b.toString(36); };
+const hashOf = s => { let a = 5381, b = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = (a * 33 ^ c) >>> 0; b = (b * 31 + c) >>> 0; } return a.toString(36) + '-' + b.toString(36); };
+const briefKey = input => hashOf(BRIEF_VERSION + JSON.stringify(input));
 /** An, wenn eingeschaltet; ohne Einstellung nur dort, wo mit einem verbundenen Postfach ohnehin schon ein Modell mitliest. */
 const briefOn = (set, boxes) => set?.brief ? set.brief === 'on' : boxes.length > 0;
