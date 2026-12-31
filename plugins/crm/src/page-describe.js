@@ -9,7 +9,10 @@ const cut = (v, n) => { const s = String(v ?? ''); return s.length > n ? s.slice
 const questions = state.entries.filter(e => isOpenQuestion(e) && state.dealById.has(Number(e.dealId)))
   .sort((a, c) => dealOrder(state.dealById.get(Number(a.dealId)), state.dealById.get(Number(c.dealId))) || Number(a.id) - Number(c.id));
 const running = state.deals.filter(d => !isClosed(d));
-const counts = { questions: questions.length };
+// Heute dran: ohne Postfach kann niemand prüfen, ob eine geöffnete E-Mail wirklich hinausging.
+const checkedDay = rows('Read Mailboxes').length ? rows('Read MailRuns').filter(r => r.startedAt && r.finishedAt).map(r => new Date(r.startedAt).toLocaleDateString('sv-SE', { timeZone: $now.zoneName })).sort().at(-1) ?? '' : '';
+const plan = agenda(state, checkedDay), due = plan.filter(x => x.due <= today);
+const counts = { today: due.length, questions: questions.length };
 const openCount = id => state.entriesOf(id).filter(isOpenQuestion).length;
 
 if (b.page === undefined) {
@@ -49,7 +52,7 @@ if (b.page === undefined) {
       hint: 'Newsletter, interne und automatische E-Mails werden vorher aussortiert. Den Text der übrigen wertet das Systemmodell „Schnell“ aus, danach wird er hier gelöscht. Was das kostet, steht unter „Letzte Abgleiche“.', form: { section: 'mailbox', label: 'Neues Postfach verbinden' } },
     // Das Portal öffnet beide Formulare direkt in ihrem Block; ein älteres zeigt sie als eigene Knöpfe darunter.
     { type: 'text', id: 'ai', title: 'KI-Auswertung', icon: 'note', eyebrow: 'Schritt 4 · freiwillig',
-      body: 'Lege fest, wann das CRM E-Mails auswertet, ob es zu jedem Unternehmen die Lage in drei Sätzen schreibt und wie viele Modellaufrufe am Tag erlaubt sind. Ohne Neuigkeiten entstehen keine Kosten.\n\nZurzeit: Lage ' + (briefOn(set, boxes) ? 'nachts' : 'aus') + (boxes.length ? ', E-Mails ' + MODE[mode] : '') + ', höchstens ' + daily + ' Aufrufe am Tag.',
+      body: 'Lege fest, wann das CRM E-Mails auswertet, ob es zu jedem Unternehmen die Lage in drei Sätzen und für „Heute dran“ E-Mails entwirft und wie viele Modellaufrufe am Tag erlaubt sind. Ohne Neuigkeiten entstehen keine Kosten.\n\nZurzeit: Lage ' + (briefOn(set, boxes) ? 'nachts' : 'aus') + ', Entwürfe ' + (draftsOn(set, boxes) ? 'an' : 'aus') + (boxes.length ? ', E-Mails ' + MODE[mode] : '') + ', höchstens ' + daily + ' Aufrufe am Tag.',
       form: { section: 'sync', label: 'Einstellen' } },
     { type: 'form', id: 'mailbox', title: 'Neues Postfach verbinden', collapsed: true, submit: { label: 'Prüfen und verbinden', action: 'mailbox-save' },
       text: 'Die Daten stehen in der Anleitung deines E-Mail-Anbieters unter „IMAP“.' + ' Gelesen werden danach der Posteingang und, wenn erkannt, der Ordner für Gesendetes.' + (boxes.length > editable.length ? ' Ein Postfach ohne eigenen Knopf „Bearbeiten“ änderst du, indem du es hier noch einmal einträgst; ohne Passwort gilt das gespeicherte.' : ''),
@@ -60,6 +63,8 @@ if (b.page === undefined) {
     ...editable.map(x => { const e = mailFields(x); return { type: 'form', id: 'mailbox-' + x.id, title: cut(x.address, 100) + ' bearbeiten', collapsed: true, submit: { label: 'Speichern', action: 'mailbox-edit-' + x.id }, fields: [e.folder, e.unknown, e.host, e.port, e.login, e.password] }; }),
     { type: 'form', id: 'sync', title: 'KI-Auswertung einstellen', collapsed: true, submit: { label: 'Speichern', action: 'mailbox-settings' }, text: runs.length ? undefined : usage, fields: [
       { name: 'brief', label: 'Lage je Unternehmen', type: 'select', required: true, default: briefOn(set, boxes) ? 'on' : 'off', options: [{ value: 'on', label: 'Nachts erneuern' }, { value: 'off', label: 'Aus' }], help: 'Drei Sätze oben in der Akte: worum es geht, was offen ist, was als Nächstes ansteht. Dafür gehen Vorgänge und Verlauf an das Systemmodell „Schnell“, ohne Adressen und Telefonnummern. Ein Aufruf je Unternehmen mit Neuigkeiten; beim Speichern beginnt es sofort.' },
+      { name: 'drafts', label: 'Entwürfe für „Heute dran“', type: 'select', required: true, default: draftsOn(set, boxes) ? 'on' : 'off', options: [{ value: 'on', label: 'Für fällige Vorgänge schreiben' }, { value: 'off', label: 'Aus' }], help: 'Ein Aufruf je fälligem Vorgang, erneut nur nach einer Änderung. Verschickt wird nie automatisch.' },
+      { name: 'style', label: 'So schreiben wir', type: 'textarea', default: block(set.style, 600) || undefined, placeholder: STYLE, help: 'Ton, Du oder Sie, Gruß; am besten mit zwei, drei typischen Sätzen. Den Namen ergänzt das CRM. Höchstens 600 Zeichen.' },
       ...(boxes.length ? [{ name: 'mode', label: 'E-Mails auswerten', type: 'select', required: true, default: mode, options: [{ value: 'now', label: 'Sofort' }, { value: 'hour', label: 'Stündlich' }, { value: 'night', label: 'Nachts um 1:45 Uhr' }], help: 'Sofort heißt etwa eine Minute nach Eingang. Bei „Sofort“ und „Stündlich“ fasst das CRM nachts zusammen, was am selben Tag zum selben Vorgang kam.' }] : []),
       { name: 'dailyCalls', label: 'Tageslimit für Modellaufrufe', type: 'select', required: true, default: String(daily), options: LIMITS.map(l => ({ value: String(l), label: l + ' Aufrufe' + estimate(l) })), help: 'Kostenbremse. Ist es erreicht, wartet der Rest bis nach Mitternacht. Die Lage nutzt je Lauf höchstens die Hälfte.' + (pricedCalls > 0 ? ' In Klammern: Kosten am Tag, wenn es ausgeschöpft wird.' : '') }] },
     ...(runs.length ? [{ type: 'rows', id: 'runs', title: 'Letzte Abgleiche', text: usage, columns: [{ key: 'at', label: 'Wann' }, { key: 'read', label: 'Gelesen' }, { key: 'ignored', label: 'Aussortiert' }, { key: 'logged', label: 'Eingetragen' }, { key: 'created', label: 'Neue Vorgänge' }, { key: 'cost', label: 'Kosten' }],
@@ -70,8 +75,7 @@ if (b.page === undefined) {
 }
 
 // Kopf aller Listen: Kennzahlen, die offenen Fragen führen auf ihre Seite.
-const overdue = running.filter(isOverdue).length;
-const LIST = { eyebrow: 'XFORCE · KUNDEN', subtitle: 'Wer ist dran, was ist offen, was kommt als Nächstes?', counts, metrics: [{ label: 'Laufend', value: String(running.length) }, { label: 'Überfällig', value: String(overdue), ...(overdue ? { tone: 'warn' } : {}) },
+const LIST = { eyebrow: 'XFORCE · KUNDEN', subtitle: 'Wer ist dran, was ist offen, was kommt als Nächstes?', counts, metrics: [{ label: 'Laufend', value: String(running.length) }, { label: 'Heute dran', value: String(due.length), ...(due.length ? { tone: 'warn' } : {}), open: { page: 'today' } },
   { label: 'Offene Fragen', value: String(questions.length), ...(questions.length ? { tone: 'warn' } : {}), open: { page: 'questions' } }] };
 // Stufenleiste bis „Bezahlt“; „Beendet“ ist ein Abbruch und steht nur als Status.
 const PATH = STAGES.filter(s => s !== 'Beendet'), pathOf = d => PATH.indexOf(d.stage);
@@ -85,6 +89,7 @@ const contactOptions = first => {
 const stageField = value => ({ name: 'stage', label: 'Stufe', type: 'select', half: true, required: true, default: value, options: STAGES.map(s => ({ value: s, label: s })) });
 const contactFields = c => [{ name: 'name', label: 'Name', type: 'text', half: true, default: c?.name || undefined, placeholder: 'Erika Muster' }, { name: 'company', label: 'Firma', type: 'text', half: true, default: c?.company || undefined, placeholder: 'Beispiel GmbH' },
   { name: 'role', label: 'Funktion', type: 'text', default: c?.role || undefined }, { name: 'email', label: 'E-Mail', type: 'email', half: true, default: c?.email || undefined }, { name: 'phone', label: 'Telefon', type: 'text', half: true, default: c?.phone || undefined },
+  { name: 'salutation', label: 'Anrede', type: 'select', half: true, default: c?.salutation || undefined, options: ['Du', 'Sie'].map(x => ({ value: x, label: x })) },
   { name: 'note', label: 'Notiz', type: 'textarea', default: c?.note || undefined }];
 const dealRows = (deals, target) => deals.map(d => {
   const c = state.contactById.get(Number(d.contactId)), open = openCount(d.id), late = isOverdue(d);
@@ -107,6 +112,30 @@ const nextOf = d => !d ? '' : d.nextStep || (d.stage === 'Abgerechnet' ? 'Zahlun
 /** Der laufende Vorgang, um den es als Nächstes geht: mit Termin, sonst mit nächstem Schritt. */
 const nextDeal = live => live.find(d => d.dueDate) ?? live.find(d => d.nextStep) ?? live[0];
 const REPLY = { label: 'Antworten', action: 'answer', placeholder: 'Ein bis zwei Sätze reichen' };
+
+if (b.page === 'today' && b.item === undefined) {
+  const set = rows('Read Settings')[0], writing = draftsOn(set, rows('Read Mailboxes')), style = styleOf(set), me = line(b.viewer?.name, 120).split(' ')[0];
+  const mailTo = c => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(c?.email ?? '')) ? c.email : '';
+  const LATER = { label: 'Später', action: 'today-later', choices: [{ value: '1', label: 'Morgen' }, { value: '7', label: '1 Woche' }, { value: '30', label: '1 Monat' }] }, REST = { label: 'Ruht', action: 'today-rest' };
+  const item = ({ d, kind, reason, tone, news }) => {
+    const c = state.contactById.get(Number(d.contactId)), stored = writing ? parseDraft(d) : null;
+    // Ein Entwurf gilt nur für den Stand, zu dem er entstand; nur eine nicht gefundene E-Mail behält ihren.
+    const x = stored && (kind === 'sent' || (DRAFT_KINDS.includes(kind) && draftKey(draftInput(state, d, kind), style) === d.draftKey)) ? stored : null, mail = x?.art === 'mail' && ['todo', 'sent'].includes(kind) ? x : null, meeting = kind === 'todo' && x?.art === 'termin';
+    const text = kind === 'news' ? 'Neu' + (news.date ? ' am ' + german(news.kind === 'Frage' ? news.answeredAt : news.date) : '') + ': ' + cut(news.kind === 'Frage' ? news.text + ' ' + news.answer : news.text, 700) + '\nNächster Schritt bisher: ' + (d.nextStep || 'keiner')
+      : kind === 'sent' ? 'Du hast die E-Mail am ' + german(d.mailedAt) + ' geöffnet. Der Abgleich hat sie unter „Gesendet“ nicht eingetragen.' : kind === 'pay' ? 'Ist das Geld da? Dann ist der Vorgang abgeschlossen.' : kind === 'none' ? 'Wie geht es hier weiter?' : 'Nächster Schritt: ' + d.nextStep;
+    const hint = x?.ruht ? 'Vorschlag: ruhen lassen.' + (x.hinweis ? ' ' + x.hinweis : '') : x?.hinweis || '';
+    const field = kind === 'news' || kind === 'none' ? { label: 'Nächster Schritt', default: x?.schritt || d.nextStep || undefined, placeholder: 'Was ist als Nächstes zu tun?', submit: { label: 'Übernehmen', action: 'today-step' } }
+      : kind === 'todo' && !mail ? { label: meeting ? 'Was kam heraus?' : 'Erledigt? Was kam heraus?', multiline: true, placeholder: 'Ein bis zwei Sätze reichen', submit: { label: 'Eintragen', action: 'today-note' } } : undefined;
+    return { id: String(d.id), title: cut(c?.company || c?.name || d.title, 120), note: cut([c?.company && c?.name, d.title].filter(Boolean).join(' · '), 200) || undefined, avatar: face(c), reason: meeting && d.dueDate === today ? 'Termin heute' : reason, ...(tone ? { tone } : {}), text, ...(hint ? { hint: cut(hint, 400) } : {}), open: { page: 'deals', item: String(d.id) },
+      ...(edit ? { ...(mail ? { mail: { to: mailTo(c), subject: mail.betreff, body: mail.text.replace(/\[Name\]/g, me), action: 'today-mail' } } : {}), ...(field ? { field } : {}),
+        actions: [...(kind === 'pay' ? [{ label: 'Bezahlt', action: 'today-paid', primary: true }] : kind === 'sent' ? [{ label: 'Ist raus', action: 'today-sent', primary: !mail }] : []), LATER, ...(kind === 'pay' || kind === 'sent' ? [] : [{ ...REST, ...(x?.ruht ? { primary: true } : {}) }])] } : { actions: [] }) };
+  };
+  const next = plan.filter(x => x.due > today).sort((a, c) => a.due.localeCompare(c.due)).slice(0, 5);
+  return page({ title: 'Heute dran', ...LIST, sections: [
+    { type: 'agenda', id: 'today', title: 'Heute dran', text: due.length > 50 ? 'Angezeigt werden die dringendsten 50 von ' + due.length + '.' : due.length ? undefined : running.length ? 'Für heute ist alles erledigt.' : 'Noch kein laufender Vorgang.', items: due.slice(0, 50).map(item) },
+    ...(next.length ? [{ type: 'rows', id: 'next', title: 'Kommt als Nächstes', columns: [{ key: 'name', label: 'Unternehmen' }, { key: 'nextStep', label: 'Nächster Schritt' }, { key: 'due', label: 'Wieder dran' }], actions: [], rows: next.map(({ d, due }) => { const c = state.contactById.get(Number(d.contactId)); return { id: String(d.id), avatar: face(c), note: cut(d.title, 200), open: { page: 'deals', item: String(d.id) }, cells: { name: c?.company || c?.name || d.title, nextStep: nextOf(d), due: german(due) } }; }) }] : []),
+  ] });
+}
 
 if (b.page === 'companies' && b.item === undefined) {
   // Ein Eintrag je Unternehmen; Personen ohne Firma stehen für sich. Zuerst, wo etwas läuft, dann frühere, dann reine Kontakte.

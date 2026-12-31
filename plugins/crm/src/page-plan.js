@@ -11,8 +11,8 @@ const plan = () => {
     const edited = b.action.match(/^mailbox-edit-(\d{1,15})$/);
     if (edited) return { route: 'mailbox', call: { action: 'save', mailboxId: edited[1], values: b.values ?? {} } };
     if (b.action === 'mailbox-settings') {
-      const v = b.values ?? {}, old = rows('Read Settings')[0], dailyCalls = Number(v.dailyCalls), mode = v.mode ?? old?.mode ?? 'night'; if (!['now', 'hour', 'night'].includes(mode) || !['on', 'off'].includes(v.brief) || !Number.isInteger(dailyCalls) || dailyCalls < 1 || dailyCalls > 5000) no(400, 'Einstellung ungültig.');
-      return { route: 'settings', settings: { id: Number(old?.id ?? -1), row: { kind: 'settings', mode, dailyCalls, brief: v.brief } } };
+      const v = b.values ?? {}, old = rows('Read Settings')[0], dailyCalls = Number(v.dailyCalls), mode = v.mode ?? old?.mode ?? 'night'; if (!['now', 'hour', 'night'].includes(mode) || !['on', 'off'].includes(v.brief) || ![undefined, 'on', 'off'].includes(v.drafts) || !Number.isInteger(dailyCalls) || dailyCalls < 1 || dailyCalls > 5000) no(400, 'Einstellung ungültig.');
+      return { route: 'settings', settings: { id: Number(old?.id ?? -1), row: { kind: 'settings', mode, dailyCalls, brief: v.brief, drafts: v.drafts ?? old?.drafts ?? '', style: v.drafts === undefined ? old?.style ?? '' : block(v.style, 600) } } };
     }
     if (b.action === 'mailbox-sync') return { route: 'mailbox', call: { action: 'check', mailboxId: b.rowId }, sync: true };
     if (b.action === 'mailbox-remove') return { route: 'mailbox', call: { action: 'remove', mailboxId: b.rowId } };
@@ -24,6 +24,28 @@ const plan = () => {
   const contact = id => state.contactById.get(Number(id)) ?? no(404, 'Kontakt nicht gefunden.');
   // Formulare schicken leere Felder nicht mit: Ein angezeigtes, geleertes Feld wird geleert.
   const all = (...keys) => Object.fromEntries(keys.map(k => [k, v[k] ?? '']));
+  // Heute dran: Jeder Knopf legt fest, wann der Vorgang wieder vorgelegt wird.
+  if (/^today-/.test(b.action)) {
+    may(2);
+    const old = deal(b.rowId), on = german, step = (values, extra = {}) => { const r = dealRow(old, values, author, ''); return { deal: { id: Number(old.id), row: { ...r.row, stepAt: nowIso(), mailedAt: '', ...extra } }, entries: r.entries }; };
+    if (isClosed(old)) no(409, 'Dieser Vorgang ist schon abgeschlossen.');
+    if (b.action === 'today-mail') {
+      const c = state.contactById.get(Number(old.contactId)), due = addDays(today, FOLLOW_UP_DAYS), watched = rows('Read Mailboxes').length > 0, name = c?.name || c?.company || 'dem Kunden';
+      // Mit Postfach trägt der Abgleich die gesendete E-Mail ein und prüft, ob sie hinausging; ohne steht sie gleich im Verlauf.
+      const s = step({ nextStep: 'Auf Antwort von ' + name + ' warten', dueDate: due }, watched ? { mailedAt: today } : {});
+      return save({ ...s, entries: watched ? s.entries : [entryRow({ kind: 'E-Mail', text: 'E-Mail an ' + name + (v.text ? ': ' + line(v.text, 300) : '') }, author, 'Heute dran'), ...s.entries], message: 'Dein Mailprogramm ist offen, bitte dort senden. Ohne Antwort ist ' + (who(c) || 'der Vorgang') + ' am ' + on(due) + ' wieder dran.' });
+    }
+    if (b.action === 'today-sent') return save({ deal: { id: Number(old.id), row: { ...dealRow(old, {}, author, '').row, mailedAt: '' } }, message: 'Gut. Wieder dran am ' + on(old.dueDate || addDays(today, FOLLOW_UP_DAYS)) + '.' });
+    if (b.action === 'today-later' || b.action === 'today-rest') {
+      const n = b.action === 'today-rest' ? 90 : Number(v.choice); if (![1, 7, 30, 90].includes(n)) no(400, 'Zeitraum unbekannt.');
+      return save({ ...step({ dueDate: addDays(today, n) }), message: (n === 90 ? 'Ruht bis ' : 'Wieder dran am ') + on(addDays(today, n)) + '.' });
+    }
+    if (b.action === 'today-paid') return save({ ...step({ stage: 'Bezahlt', nextStep: '', dueDate: '' }), message: 'Als bezahlt abgeschlossen.' });
+    if (b.action === 'today-step') { const text = line(v.text, 300) || no(400, 'Nächster Schritt fehlt.'), wait = waits(text); return save({ ...step({ nextStep: text, dueDate: wait ? addDays(today, FOLLOW_UP_DAYS) : today }), draft: !wait, message: wait ? 'Gespeichert. Wieder dran am ' + on(addDays(today, FOLLOW_UP_DAYS)) + '.' : 'Nächster Schritt gespeichert.' }); }
+    // Nach dem Ergebnis steht der nächste Schritt neu zur Wahl: Der alte gilt als vor dem Eintrag gesetzt.
+    if (b.action === 'today-note') return save({ ...step({ dueDate: '' }, { stepAt: new Date(Date.parse(nowIso()) - 3600000).toISOString() }), entries: [entryRow({ kind: v.kind === 'Termin' || parseDraft(old)?.art === 'termin' ? 'Termin' : 'Notiz', text: v.text }, author, '')], draft: true, message: 'Eingetragen.' });
+    no(400, 'Ungültige Aktion.');
+  }
   const answered = b.action.match(/^answer-(\d{1,15})$/);
   const company = () => companyByItem(state, b.item) ?? no(404, 'Unternehmen nicht gefunden.');
   if (b.action === 'deal-new') {
@@ -56,10 +78,11 @@ const plan = () => {
     const old = deal(e.dealId);
     // Das Formular in der Akte zeigt nächsten Schritt und Termin vorbelegt: geleert heißt leeren. Das Antwortfeld der Listen kennt nur den Text.
     const d = answered ? dealRow(old, all('nextStep', 'dueDate'), author, '') : null;
-    return save({ deal: { id: Number(old.id), row: d?.changed ? d.row : null }, entries: [answerRow(e, v.text, author)], message: 'Antwort gespeichert.' });
+    // Wer den nächsten Schritt dabei vor sich sieht, bestätigt ihn mit.
+    return save({ deal: { id: Number(old.id), row: d ? { ...d.row, stepAt: nowIso() } : null }, entries: [answerRow(e, v.text, author)], message: 'Antwort gespeichert.' });
   }
-  if (b.action === 'contact-new') { may(2); const row = newContact(state, all('name', 'company', 'role', 'email', 'phone', 'note')); return save({ contact: { id: -1, row }, message: 'Kontakt angelegt.', open: 'contact' }); }
-  if (b.action === 'contact-edit') { may(2); const c = contact(b.item); return save({ contact: { id: Number(c.id), row: contactRow(c, all('name', 'company', 'role', 'email', 'phone', 'note')) }, message: 'Gespeichert.' }); }
+  if (b.action === 'contact-new') { may(2); const row = newContact(state, all('name', 'company', 'role', 'email', 'phone', 'note', 'salutation')); return save({ contact: { id: -1, row }, message: 'Kontakt angelegt.', open: 'contact' }); }
+  if (b.action === 'contact-edit') { may(2); const c = contact(b.item); return save({ contact: { id: Number(c.id), row: contactRow(c, all('name', 'company', 'role', 'email', 'phone', 'note', 'salutation')) }, message: 'Gespeichert.' }); }
   if (b.action === 'company-new') {
     may(2);
     const row = newContact(state, all('name', 'company', 'role', 'email', 'phone', 'note')); if (!row.company) no(400, 'Name des Unternehmens fehlt.');
@@ -70,7 +93,7 @@ const plan = () => {
   }
   if (b.action === 'person-new') {
     may(2);
-    const g = company(), row = contactRow(null, { ...all('name', 'role', 'email', 'phone', 'note'), company: g.name }); if (!row.name) no(400, 'Name fehlt.');
+    const g = company(), row = contactRow(null, { ...all('name', 'role', 'email', 'phone', 'note', 'salutation'), company: g.name }); if (!row.name) no(400, 'Name fehlt.');
     const twin = findContacts(state, row)[0]; if (twin) no(409, 'Diesen Kontakt gibt es schon: ' + who(twin) + '.');
     return save({ contact: { id: -1, row }, message: 'Person angelegt.' });
   }

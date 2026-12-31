@@ -1,12 +1,12 @@
 # CRM
 
-Ein einfaches CRM im Hauptmenü des Portals: Bei welchem Unternehmen läuft was, mit wem, was ist der nächste Schritt, und was ist noch offen? Menschen und KI-Mitarbeiter arbeiten mit denselben Vorgängen. Fehlt eine Information, steht sie als **offene Frage** im CRM und lässt sich dort direkt beantworten.
+Ein einfaches CRM im Hauptmenü des Portals: Wer ist heute dran, bei welchem Unternehmen läuft was, mit wem, was ist der nächste Schritt, und was ist noch offen? Menschen und KI-Mitarbeiter arbeiten mit denselben Vorgängen. Fehlt eine Information, steht sie als **offene Frage** im CRM und lässt sich dort direkt beantworten.
 
 **Aufwand:** etwa 2 Minuten, mit E-Mail-Abgleich 5.
 
 ## Voraussetzungen
 - AI-XForce mit Plugin-Vertrag 8 (ab Version 1.2; Version 1.1 läuft mit Vertrag 7), Rolle Administrator.
-- Zuerst AI-XForce aktualisieren (Portal und n8n-Kern), dann das Plugin.
+- Zuerst AI-XForce aktualisieren (Portal und n8n-Kern), dann das Plugin. Die Startseite *Heute dran* (ab 1.7) braucht ein Portal ab dem 30.12.2026; ein älteres zeigt dort nur einen Hinweis, alles andere läuft.
 - Für den E-Mail-Abgleich: ein Postfach mit IMAP-Zugang. Microsoft 365 und Exchange Online erlauben IMAP nicht mehr mit Passwort und gehen deshalb noch nicht.
 
 ## Installieren
@@ -69,13 +69,40 @@ Oben in der Akte steht in höchstens drei Sätzen, worum es geht, was offen ist 
 - *Was das Modell sieht:* Vorgänge, die neuesten 12 Einträge, offene Fragen, Namen und Funktionen. Keine E-Mail-Adressen, keine Telefonnummern.
 - *Grenzen:* Eine Lage mit einer Zahl, die nicht im CRM steht, wird verworfen. Trotzdem kann eine Zusammenfassung danebenliegen: Verbindlich sind Vorgänge und Verlauf. Kam nach der letzten Lage etwas dazu, steht „seitdem gab es Neues“ dabei. Unternehmen, bei denen nichts läuft und nur ein Eintrag steht, bekommen keine.
 
+## Heute dran
+Die Startseite zeigt nur die Vorgänge, bei denen du jetzt am Zug bist. Ein Eintrag nach dem anderen: lesen, E-Mail senden oder entscheiden, der nächste öffnet sich.
+
+**Wann ein Vorgang dran ist** (feste Regeln, kein Sprachmodell):
+
+| Anlass | Wann |
+|---|---|
+| Termin gesetzt | am Tag des Termins |
+| Kunde hat geschrieben, wir sind am Zug | sofort nach dem E-Mail-Abgleich |
+| Wir warten auf den Kunden | nach 7 Tagen ohne Antwort |
+| Eigener Schritt ohne Termin | nach 2 Tagen |
+| Neues seit dem letzten Schritt, etwa eine E-Mail oder die Antwort auf eine offene Frage | sofort, mit der Frage, ob der Schritt noch passt |
+| Kein nächster Schritt | sofort |
+| *Abgerechnet* ohne nächsten Schritt | nach 30 Tagen, mit dem Knopf *Bezahlt* |
+
+**Was du tun kannst**
+- **E-Mail senden:** Der Entwurf lässt sich direkt ändern. Der Knopf öffnet dein Mailprogramm mit dem fertigen Text, verschickt wird erst dort. Ohne Antwort ist der Kunde nach 7 Tagen wieder dran. Mit verbundenem Postfach trägt der Abgleich die gesendete E-Mail ein; findet er am nächsten Tag keine, fragt das CRM nach.
+- **Später:** morgen, in 1 Woche oder in 1 Monat. **Ruht:** in 90 Tagen; meldet sich der Kunde vorher, ist er sofort wieder dran.
+- **Was kam heraus?** (bei Terminen und Aufgaben): Der Text steht im Verlauf, danach schlägt das CRM den nächsten Schritt vor.
+- **Übernehmen:** bestätigt oder ändert den nächsten Schritt.
+
+**Entwürfe** schreibt das Systemmodell *Schnell*, nachts um 2:20 Uhr, nach einem Abgleich mit neuen Einträgen und nach einer Aktion auf der Seite.
+- *Einschalten und Ton:* *Einstellungen → Plugins → CRM → KI-Auswertung → Einstellen*. Unter **So schreiben wir** stehen Ton, Du oder Sie und Gruß, am besten mit zwei, drei typischen Sätzen. Du oder Sie lässt sich je Kontakt festlegen (*Anrede*); der Abgleich ergänzt es aus E-Mails. Den Namen unter dem Gruß setzt das CRM ein: der Vorname dessen, der die Seite öffnet.
+- *Kosten:* ein Modellaufruf je fälligem Vorgang, erneut nur nach einer Änderung, im Tageslimit enthalten. In der Erprobung rund 0,0002 $ je Entwurf.
+- *Was das Modell sieht:* Vorgang, die neuesten 8 Einträge, offene Fragen, Name und Funktion. Keine E-Mail-Adressen, keine Telefonnummern.
+- *Grenzen:* Ein Entwurf mit einer Zahl, die nicht im CRM steht, wird verworfen. Lücken in eckigen Klammern füllst du aus. Vor dem Senden lesen: Der Entwurf kennt nur, was im CRM steht. Mahnungen schreibt das CRM nicht.
+
 ## So arbeitest du damit
-- **Unternehmen** (Startseite): ein Eintrag je Firma. Zuerst laufende Themen nach Termin, dann frühere (die jüngsten oben), dann reine Kontakte. Die Suche findet auch Personen; wer zu keiner Firma gehört, steht für sich.
+- **Unternehmen:** ein Eintrag je Firma. Zuerst laufende Themen nach Termin, dann frühere (die jüngsten oben), dann reine Kontakte. Die Suche findet auch Personen; wer zu keiner Firma gehört, steht für sich.
 - **Akte eines Unternehmens** (Klick darauf): Personen, Vorgänge, offene Fragen und ein gemeinsamer Verlauf über alle Vorgänge, rechts der nächste Schritt. Neue Vorgänge und Personen legst du direkt dort an.
 - **Vorgänge:** ein Thema mit einem Kontakt, einer Stufe, einem nächsten Schritt und einem Termin. Oben stehen die Kennzahlen, der Balken zeigt die Stufe. Überfällige Termine sind markiert, beendete Vorgänge stehen am Ende; suchen und nach Stufe filtern geht über der Liste.
 - **Akte** (Klick auf einen Vorgang): oben die Stufenleiste, darunter offene Fragen und Verlauf, rechts nächster Schritt und Kontakt. Beim Antworten lassen sich nächster Schritt und Termin gleich mit ändern. *Eintrag hinzufügen* hält Telefonate, E-Mails, Termine, Notizen und neue Fragen fest.
 - **Offene Fragen:** alle unbeantworteten Fragen an einem Ort, die Zahl steht am Reiter. Eine Antwort landet mit Name und Datum im Verlauf des Vorgangs.
-- **Kontakte:** alle Personen alphabetisch nach Name.
+- **Kontakte:** alle Personen alphabetisch nach Name, mit *Anrede* für die Entwürfe.
 - **Stufen:** Kontakt, Interesse, Angebot, Beauftragt, Geleistet, Abgerechnet, Bezahlt, Beendet. Jeder Wechsel steht im Verlauf. *Bezahlt* und *Beendet* gelten als abgeschlossen.
 
 ### Woher die Unternehmen kommen
@@ -100,11 +127,13 @@ Steht ein Unternehmen doppelt in der Liste, öffne eines davon, wähle **Bearbei
 | Postfach „Gestört“: Verbindung unterbrochen | Mailserver nicht erreichbar oder Passwort geändert | Der nächste Abgleich versucht es erneut und holt Versäumtes nach; sofort mit *Jetzt abgleichen* |
 | Postfach „Prüfen“: noch nichts gelesen aus einem Ordner | nach drei Tagen ohne E-Mail, meist ein falscher Ordnername | Postfach bearbeiten und den richtigen Ordner auswählen; die übrigen Ordner laufen weiter |
 | Abgleich „Teilweise“ | Das Sprachmodell hat für einzelne Firmen nicht geantwortet | nichts zu tun, bis zu drei Versuche |
+| *Heute dran*: „Gesendet? Im Postfach nicht gefunden“ | E-Mail nicht abgeschickt, der Ordner für Gesendetes ist nicht ausgewählt, oder der Abgleich hielt sie für unwichtig | senden oder *Ist raus*; Ordner unter *Bearbeiten* beim Postfach prüfen |
+| *Heute dran*: Feld statt E-Mail-Entwurf | Entwürfe aus, Tageslimit erreicht oder der Entwurf wurde verworfen | *KI-Auswertung → Einstellen*; sonst selbst schreiben |
 | KI-Mitarbeiter: „Mehrere Kontakte passen“ | Name mehrfach vorhanden | Person mit Firma oder E-Mail nennen |
 | KI-Mitarbeiter: „in Läufen von außen nicht verfügbar“ | Lauf kam von einem fremden Absender | gewollt; intern beauftragen |
 
 ## Daten und Betrieb ohne Portal
-- Tabellen *plugin crm · Contacts*, *· Deals*, *· Entries*, auch direkt in n8n pflegbar: `Deals.contactId` und `Entries.dealId` verweisen auf die `id`, Datumsfelder sind Text `JJJJ-MM-TT`, eine offene Frage ist ein Eintrag mit `kind` = `Frage` und leerem `answer`. Ein Unternehmen hat keine eigene Tabelle: Es sind alle Zeilen in *Contacts* mit derselben `company`; eine Zeile ohne `name` trägt seine eigenen Angaben (Zentrale, Notiz). `brief`, `briefKey` und `briefAt` schreibt nur der Workflow *plugin crm · Briefs*; geleert entsteht die Lage in der nächsten Nacht neu.
+- Tabellen *plugin crm · Contacts*, *· Deals*, *· Entries*, auch direkt in n8n pflegbar: `Deals.contactId` und `Entries.dealId` verweisen auf die `id`, Datumsfelder sind Text `JJJJ-MM-TT`, eine offene Frage ist ein Eintrag mit `kind` = `Frage` und leerem `answer`. Ein Unternehmen hat keine eigene Tabelle: Es sind alle Zeilen in *Contacts* mit derselben `company`; eine Zeile ohne `name` trägt seine eigenen Angaben (Zentrale, Notiz). `brief`, `briefKey` und `briefAt` schreibt nur der Workflow *plugin crm · Briefs*; geleert entsteht die Lage in der nächsten Nacht neu. In *Deals* stehen seit 1.7 zusätzlich `stepAt` (seit wann der nächste Schritt gilt), `mailedAt` (E-Mail geöffnet, noch nicht im Postfach gefunden) sowie `draft` und `draftKey` (schreibt nur der Workflow *plugin crm · Drafts*); in *Contacts* `salutation` (`Du`, `Sie` oder leer).
 - E-Mail-Abgleich: *· Mailboxes* (Postfächer ohne Passwort), *· Mails* (vorgemerkte E-Mails), *· MailRuns* (Protokoll); `Entries.mailId` ist die Kennung der E-Mail. Je Postfach gibt es einen Workflow *plugin crm · Postfach …*, nicht von Hand ändern. Uhrzeit und Grenzen stehen im Workflow *plugin crm · Mail Sync*.
 - Das Plugin läuft ohne Portal weiter, auch der Abgleich; KI-Mitarbeiter nutzen es dann wie gewohnt.
 - Löschen eines Kontakts entfernt ihn samt Vorgängen und Verlauf endgültig. In Sicherungen der Datenbank bleibt er bis zu deren Ablauf.

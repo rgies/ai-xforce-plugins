@@ -46,13 +46,15 @@ plan.calls.forEach((call, i) => {
     const s = stageOf(e.stage), before = x.row, change = {}, step = one(e.nextStep, 300), due = day(e.dueDate), date = due && due >= today ? due : '';
     if (!isClosed(before)) {
       if (s && !isClosed({ stage: s }) && STAGES.indexOf(s) > STAGES.indexOf(before.stage)) change.stage = s;
-      if (step && norm(step) !== norm(before.nextStep)) { change.nextStep = step; change.dueDate = date; if (before.nextStep) text += '\nNächster Schritt vorher: ' + before.nextStep + (before.dueDate ? ' (' + german(before.dueDate) + ')' : ''); }
+      if (step && norm(step) !== norm(before.nextStep)) { change.nextStep = step;
+        // Ohne Termin: Sind wir am Zug, gleich wieder vorlegen; wartet ihr auf den Kunden, nach einer Woche.
+        change.dueDate = date || (m.direction === 'out' || waits(step) ? addDays(today, FOLLOW_UP_DAYS) : today); if (before.nextStep) text += '\nNächster Schritt vorher: ' + before.nextStep + (before.dueDate ? ' (' + german(before.dueDate) + ')' : ''); }
       else if (date && date !== before.dueDate) change.dueDate = date;
     }
     add(x, m, 'E-Mail', text, m.day); stats.logged++;
     if (s && isClosed({ stage: s }) && !isClosed(before)) ask(x, m, 'Laut E-Mail vom ' + german(m.day) + ' ist der Vorgang „' + s + '“. Soll er abgeschlossen werden?');
     if (change.stage) add(x, m, STAGE_CHANGE, before.stage + ' → ' + change.stage, today);
-    if (Object.keys(change).length) { x.row = { ...before, ...change }; x.changed = true; }
+    if (Object.keys(change).length) { x.row = { ...before, ...change, stepAt: nowIso(), mailedAt: '' }; x.changed = true; }
   }
   const q = d.question, qm = mailOf(q?.mail), qx = qm && Number(q.deal) > 0 && call.dealIds.includes(Number(q.deal)) ? dealOf(Number(q.deal)) : qm && fresh.size === 1 ? [...fresh.values()][0] : null;
   if (qx && !isClosed(qx.row)) ask(qx, qm, q.text);
