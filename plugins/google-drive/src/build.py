@@ -3,7 +3,7 @@ import json, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'tools'))
 import google_oauth as G
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'plugin.json')
-VERSION = '1.9.2'
+VERSION = '1.10.0'
 MAX_ABLAGEN = 10  # je KI-Mitarbeiter
 # Eigene Google-Verbindung des Plugins (OAuth, Einrichtung auf der Plugin-Seite); das System Setup bleibt anbieterneutral.
 SCOPE = 'https://www.googleapis.com/auth/drive'
@@ -15,7 +15,7 @@ UPLOAD = 'https://www.googleapis.com/upload/drive/v3'
 SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets'
 DOCS = 'https://docs.googleapis.com/v1/documents'
 # Welche Aktionen zu welchem Werkzeug gehören: das Werkzeug ist in der Personalakte einzeln freigegeben, sein Workflow führt nur dessen Aktionen aus.
-ACTIONS = {'Google_Drive': ['search', 'read', 'rename', 'move', 'folder_create', 'delete', 'fetch', 'save', 'read_outside', 'fetch_outside'], 'Google_Drive_Doc': ['read', 'create', 'append', 'replace', 'overwrite'], 'Google_Drive_Sheet': ['read_rows', 'append_rows', 'create', 'tabs']}
+ACTIONS = {'Google_Drive': ['search', 'read', 'rename', 'move', 'copy', 'folder_create', 'delete', 'fetch', 'save', 'read_outside', 'fetch_outside'], 'Google_Drive_Doc': ['read', 'create', 'append', 'replace', 'overwrite'], 'Google_Drive_Sheet': ['read_rows', 'append_rows', 'create', 'tabs']}
 INPUTS = ['action', 'ablage', 'query', 'fileId', 'title', 'content', 'range', 'rows', 'name', 'folderId', 'assetId', 'format', 'replacements', 'fileName', 'folderName']
 
 def code(name, js, p): return {'name': name, 'type': 'n8n-nodes-base.code', 'typeVersion': 2, 'position': p, 'parameters': {'mode': 'runOnceForAllItems', 'jsCode': js.strip()}}
@@ -79,25 +79,37 @@ const wanted = text(i.ablage, 60);
 const hit = wanted ? mine.find(l => String(l.name).toLowerCase() === wanted.toLowerCase()) : null;
 if (wanted && !hit) return out('Die Ablage „' + wanted + '“ ist mir nicht zugeordnet. Verfügbar: ' + names(mine) + '.');
 const base = { ok: true, tool, action, outside, memberId: x.memberId, agentName: String(x.agentName ?? '').slice(0, 60), fileName: text(i.fileName, 500), folderName: text(i.folderName, 500), links: mine.map(l => ({ name: l.name, folderId: l.folderId, allow: l.allow === 'write' ? 'write' : 'read' })) };
+// Google wertet Zeilen wie eine Eingabe aus (USER_ENTERED), damit ein Datum JJJJ-MM-TT ein echtes Datum wird.
+// Jeder andere Text bekommt das Textzeichen ' vorangestellt (nicht Teil des Werts): Formeln wie =IMPORTXML bleiben Text, „007“ oder „1-2“ unverändert.
+const cellText = s => {
+  const d = /^(?:19|20)\d{2}-\d{2}-\d{2}$/.test(s) ? new Date(s + 'T00:00:00Z') : null;
+  return !s || d && !isNaN(d) && d.toISOString().slice(0, 10) === s ? s : "'" + s;
+};
 // Zeilen als JSON-Array von Zeilen (append_rows, create); null = ungültig.
 const parseRows = (v, optional) => {
   if (optional && (v === undefined || v === null || String(v).trim() === '')) return [];
   let rows; try { rows = JSON.parse(String(v ?? '')); } catch { return null; }
   const cell = x => x === null || ['string', 'number', 'boolean'].includes(typeof x);
   if (!Array.isArray(rows) || (!optional && !rows.length) || rows.length > cfg.maxRows || !rows.every(r => Array.isArray(r) && r.length && r.length <= 50 && r.every(cell))) return null;
-  return rows.map(r => r.map(x => typeof x === 'string' ? x.slice(0, 5000) : x));
+  return rows.map(r => r.map(x => typeof x === 'string' ? cellText(x.slice(0, 5000)) : x));
 };
 const ROWS_HINT = 'rows als JSON-Array von Zeilen angeben, z. B. [["2026-12-20","Beleg",12.5]] (höchstens ' + cfg.maxRows + ' Zeilen).';
 const q = s => "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
 const ALL = '&supportsAllDrives=true&includeItemsFromAllDrives=true&corpora=allDrives';
 const FIELDS = 'files(id,name,mimeType,modifiedTime,webViewLink,parents)';
+// ID aus id oder Link (Datei- oder Ordnerlink).
+const idOf = v => { const r = text(v, 500); return (r.match(/[-\w]{25,}/) ?? [])[0] ?? (/^[-\w]{10,}$/.test(r) ? r : ''); };
 if (action === 'search') {
   const targets = hit ? [hit] : mine;
   const words = text(i.query, 100);
   // Ohne Suchbegriff: zuletzt geänderte Dateien direkt in den Ablagen; mit Suchbegriff: Name oder Inhalt im ganzen Konto, danach nur Treffer aus den Ablagen.
   const where = words ? '(name contains ' + q(words) + ' or fullText contains ' + q(words) + ')' : '(' + targets.map(l => q(l.folderId) + ' in parents').join(' or ') + ')';
-  const order = words ? '' : '&orderBy=modifiedTime desc';
-  return [{ json: { ...base, route: 'list', only: targets.map(l => l.folderId), url: '""" + DRIVE + r"""/files?q=' + encodeURIComponent('trashed=false and ' + where) + '&fields=' + encodeURIComponent(FIELDS) + '&pageSize=' + cfg.searchPageSize + order + ALL } }];
+  // Mit folderId: nur der direkte Inhalt dieses Ordners, Unterordner zuerst (Ordner gleichen Namens gibt es oft mehrfach).
+  const parent = idOf(i.folderId);
+  if (text(i.folderId, 500) && !parent) return out('folderId ungültig (id oder Link des Ordners).');
+  const cond = parent ? q(parent) + ' in parents' + (words ? ' and ' + where : '') : where;
+  const order = parent ? '&orderBy=folder,name' : words ? '' : '&orderBy=modifiedTime desc';
+  return [{ json: { ...base, route: 'list', only: targets.map(l => l.folderId), url: '""" + DRIVE + r"""/files?q=' + encodeURIComponent('trashed=false and ' + cond) + '&fields=' + encodeURIComponent(FIELDS) + '&pageSize=' + cfg.searchPageSize + order + ALL } }];
 }
 if (action === 'create' && tool === 'Google_Drive_Sheet') {
   // Neues Google Sheet in einer beschreibbaren Ablage, optional mit ersten Zeilen (z. B. Kopfzeile).
@@ -110,8 +122,6 @@ if (action === 'create' && tool === 'Google_Drive_Sheet') {
   if (rows === null) return out(ROWS_HINT);
   return [{ json: { ...base, route: 'folder', title, rows, ablage: writable[0].name, url: '""" + DRIVE + r"""/files?supportsAllDrives=true&fields=id,name,webViewLink', body: { name: title, mimeType: '""" + SHEET_MIME + r"""', parents: [writable[0].folderId] } } }];
 }
-// ID aus id oder Link (Datei- oder Ordnerlink).
-const idOf = v => { const r = text(v, 500); return (r.match(/[-\w]{25,}/) ?? [])[0] ?? (/^[-\w]{10,}$/.test(r) ? r : ''); };
 const name = text(i.name, 201).replace(/[\u0000-\u001f]/g, '');
 const fileUrl = id => '""" + DRIVE + r"""/files/' + encodeURIComponent(id) + '?fields=id,name,mimeType,modifiedTime,webViewLink,parents,size&supportsAllDrives=true';
 if (action === 'create') {
@@ -126,7 +136,7 @@ if (action === 'create') {
   if (writable.length !== 1) return out(writable.length ? 'Bitte die Ablage angeben: ' + names(writable) + '.' : 'Ich darf in keiner meiner Ablagen Dateien anlegen.');
   return [{ json: { ...base, route: 'create', title, content, ablage: writable[0].name, folderId: writable[0].folderId } }];
 }
-// Ziel für move/folder_create ohne folderId: die angegebene Ablage bzw. die einzige beschreibbare.
+// Ziel für move/copy/folder_create ohne folderId: die angegebene Ablage bzw. die einzige beschreibbare.
 const targetLink = () => { const w = (hit ? [hit] : mine).filter(l => l.allow === 'write'); return hit && hit.allow !== 'write' ? null : w.length === 1 ? w[0] : null; };
 if (action === 'save') {
   // Smart File (z. B. Anhang aus dem Chat oder Ergebnis von Office_File_Create) als Datei in einer beschreibbaren Ablage ablegen.
@@ -155,9 +165,13 @@ if (action === 'rename') {
   if (!name || name.length > 200) return out('Neuer Name fehlt oder ist zu lang (höchstens 200 Zeichen).');
   more.name = name;
 }
-if (action === 'move') {
+if (action === 'copy') {
+  if (!name || name.length > 200) return out('Name der Kopie fehlt oder ist zu lang (höchstens 200 Zeichen).');
+  more.name = name;
+}
+if (action === 'move' || action === 'copy') {
   const target = idOf(i.folderId);
-  if (target) { if (target === fileId) return out('Ziel und Datei sind gleich.'); return [{ json: { ...base, route: 'list', fileId, url: fileUrl(fileId) } }, { json: { route: 'list', url: fileUrl(target) } }]; }
+  if (target) { if (target === fileId) return out('Ziel und Datei sind gleich.'); return [{ json: { ...base, ...more, route: 'list', fileId, url: fileUrl(fileId) } }, { json: { route: 'list', url: fileUrl(target) } }]; }
   const t = targetLink();
   if (!t) return out(hit ? 'In der Ablage „' + hit.name + '“ darf ich nur lesen.' : 'Bitte das Ziel angeben: ablage oder folderId.');
   more.targetFolder = t.folderId; more.targetAblage = t.name;
@@ -254,11 +268,11 @@ const KIND = { '""" + DOC_MIME + r"""': 'Google Doc', '""" + SHEET_MIME + r"""':
 const kind = m => KIND[m] ?? (m.startsWith('image/') ? 'Bild' : m.startsWith('text/') ? 'Text' : 'Datei');
 if (p.action === 'search') {
   const hits = st.candidates.map(c => ({ c, a: within(c) })).filter(h => h.a.length).slice(0, cfg.maxSearchResults)
-    .map(({ c, a }) => ({ id: c.id, name: c.name, type: kind(c.mimeType), ablage: a[0].name, modified: c.modifiedTime, link: c.link }));
+    .map(({ c, a }) => ({ id: c.id, name: c.name, type: kind(c.mimeType), ablage: a[0].name, folderId: c.parents[0] ?? null, modified: c.modifiedTime, link: c.link }));
   return [{ json: { route: 'done', ok: true, files: hits, ...(hits.length ? {} : { message: 'Keine passenden Dateien in meinen Ablagen.' }) } }];
 }
 const c = st.candidates[0];
-// Ordner, die selbst eine Ablage sind, zählen als in der Ablage (Ziel von move und folder_create).
+// Ordner, die selbst eine Ablage sind, zählen als in der Ablage (Ziel von move, copy und folder_create).
 const inside = x => byFolder.has(x.id) ? [byFolder.get(x.id)] : within(x);
 const a = c ? (['folder_create', 'rename', 'move', 'delete', 'save', 'create'].includes(p.action) ? inside(c) : within(c)) : [];
 // Außerhalb der Ablagen nur lesen und nur über read_outside/fetch_outside (Freigabe im Autonomy Gate); ändern nur in Ablagen.
@@ -267,8 +281,9 @@ if (!a.length && readOnly && p.outside !== true) return out('„' + (c?.name ?? 
 if (!a.length && !readOnly) return out(['folder_create', 'save', 'create'].includes(p.action) ? 'Dieser Ordner liegt in keiner meiner Ablagen.' : 'Diese Datei liegt in keiner meiner Ablagen.');
 const right = a.some(l => l.allow === 'write') ? 'write' : 'read';
 const file = { id: c.id, name: c.name, type: kind(c.mimeType), ablage: a.length ? (a.find(l => l.allow === 'write') ?? a[0]).name : null, link: c.link };
-const write = ['append', 'replace', 'overwrite', 'append_rows', 'rename', 'move', 'delete', 'folder_create', 'save', 'create'].includes(p.action);
-if (write && right !== 'write') return out('In der Ablage „' + a[0].name + '“ darf ich nur lesen.');
+const write = ['append', 'replace', 'overwrite', 'append_rows', 'rename', 'move', 'copy', 'delete', 'folder_create', 'save', 'create'].includes(p.action);
+// copy lässt die Quelle unverändert: dort reicht Lesen, Schreibrecht braucht nur das Ziel.
+if (write && p.action !== 'copy' && right !== 'write') return out('In der Ablage „' + a[0].name + '“ darf ich nur lesen.');
 // Freigabekarten zeigen Namen statt IDs. Der KI-Mitarbeiter nennt sie, hier zählt der echte Name bei Google: Abweichung = nichts ändern.
 // Bei einer Ablage selbst gilt auch der Name, unter dem sie zugeordnet ist.
 const same = v => String(v ?? '').normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 500).toLowerCase();
@@ -294,17 +309,19 @@ if (p.action === 'folder_create') {
   if (c.mimeType !== '""" + FOLDER_MIME + r"""') return out('„' + c.name + '“ ist kein Ordner.');
   return [{ json: { route: 'folder', file, url: '""" + DRIVE + r"""/files?supportsAllDrives=true&fields=id,name,webViewLink', body: { name: p.name, mimeType: '""" + FOLDER_MIME + r"""', parents: [c.id] } } }];
 }
-if (p.action === 'move') {
+if (p.action === 'copy' && c.mimeType === '""" + FOLDER_MIME + r"""') return out('Ordner kann ich nicht kopieren, nur einzelne Dateien.');
+if (p.action === 'move' || p.action === 'copy') {
   let to = p.targetFolder, toAblage = p.targetAblage;
   if (!to) {
     const t = st.candidates[1];
     const ta = t ? inside(t) : [];
     if (!t || t.mimeType !== '""" + FOLDER_MIME + r"""') return out('Das Ziel ist kein Ordner.');
-    if (!ta.some(l => l.allow === 'write')) return out(ta.length ? 'In die Ablage „' + ta[0].name + '“ darf ich nichts verschieben (nur lesen).' : 'Das Ziel liegt in keiner meiner Ablagen.');
+    if (!ta.some(l => l.allow === 'write')) return out(ta.length ? 'In die Ablage „' + ta[0].name + '“ darf ich nichts ' + (p.action === 'copy' ? 'kopieren' : 'verschieben') + ' (nur lesen).' : 'Das Ziel liegt in keiner meiner Ablagen.');
     const wrongTarget = misnamed(t, p.folderName, 'folderName');
     if (wrongTarget) return out(wrongTarget);
     to = t.id; toAblage = ta.find(l => l.allow === 'write').name;
   }
+  if (p.action === 'copy') return [{ json: { route: 'folder', file: { ...file, ablage: toAblage }, url: '""" + DRIVE + r"""/files/' + encodeURIComponent(c.id) + '/copy?supportsAllDrives=true&fields=id,name,webViewLink', body: { name: p.name, parents: [to] } } }];
   if (c.parents.includes(to)) return out('„' + c.name + '“ liegt schon dort.');
   return [{ json: { route: 'modify', file: { ...file, ablage: toAblage }, url: FILES + '&addParents=' + encodeURIComponent(to) + '&removeParents=' + encodeURIComponent(c.parents.join(',')), body: {} } }];
 }
@@ -340,10 +357,26 @@ if (p.action === 'overwrite') return [{ json: { route: 'write', file } }];
 // Tabellenblätter eines Sheets (Name, Zeilen, Spalten), damit read_rows/append_rows das richtige Blatt treffen.
 if (p.action === 'tabs') return [{ json: { route: 'rows', tabs: true, file, url: '""" + SHEETS + r"""/' + id + '?fields=' + encodeURIComponent('sheets.properties(title,index,gridProperties(rowCount,columnCount))') } }];
 if (p.action === 'read' && isSheet || p.action === 'read_rows') return [{ json: { route: 'rows', file, url: '""" + SHEETS + r"""/' + id + '/values/' + encodeURIComponent(p.action === 'read' ? 'A1:Z' + cfg.maxRows : range) + '?majorDimension=ROWS' } }];
-if (p.action === 'append_rows') return [{ json: { route: 'append', file, url: '""" + SHEETS + r"""/' + id + '/values/' + encodeURIComponent(range) + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS', body: { values: p.rows } } }];
+if (p.action === 'append_rows') {
+  // Vorab die obersten Zeilen lesen (so viele, wie direkt unter der Kopfzeile beschrieben würden); Plan Append entscheidet danach über die Art des Anhängens.
+  const parts = range.match(/^(.*)!([^!]*)$/), isCells = /^\$?[a-z]{1,3}\$?\d+(:.*)?$|^\$?[a-z]{1,3}:/i.test(range);
+  const tab = parts ? parts[1] : isCells ? '' : range, cells = parts ? parts[2] : isCells ? range : '';
+  const head = (tab ? (tab.startsWith("'") ? tab : "'" + tab.replace(/'/g, "''") + "'") + '!' : '') + '1:' + (p.rows.length + 1);
+  const base = '""" + SHEETS + r"""/' + id + '/values/';
+  return [{ json: { route: 'append', file, url: base + encodeURIComponent(head) + '?majorDimension=ROWS', atTop: !cells || /^\$?a(\$?1)?(:|$)/i.test(cells), appendUrl: base + encodeURIComponent(range) + ':append?valueInputOption=USER_ENTERED&insertDataOption=', body: { values: p.rows } } }];
+}
 const textual = /^text\//.test(c.mimeType) || ['application/json', 'application/xml'].includes(c.mimeType);
 if (textual && Number(c.size ?? 0) <= cfg.maxMediaBytes) return [{ json: { route: 'media', file, url: '""" + DRIVE + r"""/files/' + id + '?alt=media&supportsAllDrives=true' } }];
 return [{ json: { route: 'done', ok: true, file, message: 'Den Inhalt dieses Dateityps (' + file.type + ') kann ich nicht lesen; Name und Link stehen oben.' } }];
+"""
+plan_append = r"""
+// Eingefügte Zeilen übernehmen bei Google das Format der Zeile darüber. Steht erst die Kopfzeile da (z. B. frische Kopie einer Vorlage), wären sie formatiert wie der Kopf:
+// dann in die vorhandenen leeren Zeilen schreiben (OVERWRITE), deren Format bleibt. Das passiert nur, wenn alle Zielzeilen nachweislich leer sind; sonst immer einfügen.
+const e = $('Evaluate').first().json, r = $input.first().json;
+const rows = r.statusCode === 200 ? (Array.isArray(r.body?.values) ? r.body.values : []) : null;
+const filled = x => Array.isArray(x) && x.some(v => v !== '' && v !== null && v !== undefined);
+const headOnly = e.atTop === true && rows !== null && filled(rows[0]) && !rows.slice(1).some(filled);
+return [{ json: { url: e.appendUrl + (headOnly ? 'OVERWRITE' : 'INSERT_ROWS'), body: e.body } }];
 """
 clean_html = r"""
 // Google-Docs-Export ohne Kopf, Stile und Skripte; Markdown-Umwandlung folgt im nächsten Knoten.
@@ -807,7 +840,7 @@ if (p.action === 'replace') {
   return [{ json: { ok: true, id: f.id, name: f.name, link: f.link, ablage, changed, message: 'Textstellen geändert; alles andere samt Formatierung, Bildern und Kommentaren ist unverändert.' } }];
 }
 if (p.action === 'append_rows') return [{ json: { ok: true, ablage, updatedRange: b.updates?.updatedRange ?? null, rows: b.updates?.updatedRows ?? null, message: 'Zeilen angehängt.' } }];
-const msg = { save: 'In Google Drive gespeichert.', create: 'Google Doc angelegt.', append: 'Text angehängt.', overwrite: 'Inhalt ersetzt; der vorige Stand bleibt im Versionsverlauf.', rename: 'Umbenannt.', move: 'Verschoben.',
+const msg = { save: 'In Google Drive gespeichert.', create: 'Google Doc angelegt.', append: 'Text angehängt.', overwrite: 'Inhalt ersetzt; der vorige Stand bleibt im Versionsverlauf.', rename: 'Umbenannt.', move: 'Verschoben.', copy: 'Kopie angelegt; das Original ist unverändert.',
   delete: 'In den Papierkorb verschoben; dort 30 Tage wiederherstellbar.', folder_create: 'Ordner angelegt.' }[p.action];
 return [{ json: { ok: true, id: b.id ?? null, name: b.name ?? null, link: b.webViewLink ?? null, ablage, message: msg } }];
 """
@@ -835,7 +868,9 @@ core_nodes.append(switch('Route File', ['done', 'export', 'write', 'rows', 'appe
 core_nodes.append(google('Google Modify', [2640, -200], method='PATCH', body='json'))
 core_nodes.append(google('Google Create File', [2640, -100], method='POST', body='json'))
 core_nodes.append(iff('Initial Rows?', "={{ $('Plan').first().json.tool === 'Google_Drive_Sheet' && ($('Plan').first().json.rows ?? []).length > 0 && $json.statusCode === 200 }}", [2860, -100]))
-core_nodes.append(code('Plan Initial Rows', "const p = $('Plan').first().json, r = $input.first().json;\nreturn [{ json: { url: '" + SHEETS + "/' + encodeURIComponent(r.body.id) + '/values/A1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS', body: { values: p.rows } } }];", [3080, -100]))
+core_nodes.append(code('Plan Initial Rows', "const p = $('Plan').first().json, r = $input.first().json;\nreturn [{ json: { url: '" + SHEETS + "/' + encodeURIComponent(r.body.id) + '/values/A1:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS', body: { values: p.rows } } }];", [3080, -100]))
+core_nodes.append(google('Google Head Rows', [2640, 0]))
+core_nodes.append(code('Plan Append', plan_append, [2860, 0]))
 core_nodes.append(google('Google Export', [2640, -800], text=True))
 core_nodes.append(code('Clean Export', clean_html, [2860, -800]))
 core_nodes.append(iff('Export OK?', "={{ $json.route === 'ok' }}", [3080, -800]))
@@ -897,12 +932,12 @@ link(cc, 'Route Plan', 'Result', 'Google Find', 'Content to HTML', 'Google Creat
 link(cc, 'Google Find', 'Collect'); link(cc, 'Collect', 'Walk?'); link(cc, 'Walk?', 'Next Parents', 'Result')
 link(cc, 'Next Parents', 'Resolved?'); link(cc, 'Resolved?', 'Evaluate', 'Google Parent'); link(cc, 'Google Parent', 'Merge Parents'); link(cc, 'Merge Parents', 'Next Parents')
 link(cc, 'Evaluate', 'Route File')
-link(cc, 'Route File', 'Result', 'Google Export', 'Content to HTML', 'Google Rows', 'Google Append Rows', 'Google Media', 'Google Modify', 'Google Create File', 'Google Download', 'Plan Fetch', 'Content to HTML', 'Google Doc Text')
+link(cc, 'Route File', 'Result', 'Google Export', 'Content to HTML', 'Google Rows', 'Google Head Rows', 'Google Media', 'Google Modify', 'Google Create File', 'Google Download', 'Plan Fetch', 'Content to HTML', 'Google Doc Text')
 link(cc, 'Google Doc Text', 'Plan Doc Replace'); link(cc, 'Plan Doc Replace', 'Doc Append OK?')
 link(cc, 'Google Doc Get', 'Plan Doc Append'); link(cc, 'Plan Doc Append', 'Doc Append OK?'); link(cc, 'Doc Append OK?', 'Google Doc Batch', 'Image Doc Left?'); link(cc, 'Google Doc Batch', 'Format Write')
 link(cc, 'Google Download', 'Plan Store'); link(cc, 'Plan Store', 'Download OK?'); link(cc, 'Download OK?', 'Store Smart File', 'Result'); link(cc, 'Store Smart File', 'Format File'); link(cc, 'Format File', 'Result')
 link(cc, 'Plan Fetch', 'Fetch Smart File'); link(cc, 'Fetch Smart File', 'Build File Upload'); link(cc, 'Build File Upload', 'Upload Ready?'); link(cc, 'Upload Ready?', 'Google Upload File', 'Result'); link(cc, 'Google Upload File', 'Format Write')
-link(cc, 'Google Modify', 'Format Write'); link(cc, 'Google Create File', 'Initial Rows?'); link(cc, 'Initial Rows?', 'Plan Initial Rows', 'Format Write'); link(cc, 'Plan Initial Rows', 'Google Append Rows')
+link(cc, 'Google Head Rows', 'Plan Append'); link(cc, 'Plan Append', 'Google Append Rows'); link(cc, 'Google Modify', 'Format Write'); link(cc, 'Google Create File', 'Initial Rows?'); link(cc, 'Initial Rows?', 'Plan Initial Rows', 'Format Write'); link(cc, 'Plan Initial Rows', 'Google Append Rows')
 link(cc, 'Google Export', 'Clean Export'); link(cc, 'Clean Export', 'Export OK?'); link(cc, 'Export OK?', 'HTML to Markdown', 'Result')
 link(cc, 'HTML to Markdown', 'Format Read'); link(cc, 'Google Rows', 'Format Read'); link(cc, 'Google Media', 'Format Read'); link(cc, 'Format Read', 'Result')
 link(cc, 'Content to HTML', 'Plan Images'); link(cc, 'Plan Images', 'Route Images'); link(cc, 'Route Images', 'Result', 'Build Upload', 'Google Doc Get', 'Google Image Export', 'Refresh Google Images'); link(cc, 'Refresh Google Images', 'Plan Assets')
@@ -913,13 +948,13 @@ link(cc, 'Image Doc Left?', 'Plan Cleanup', 'Result'); link(cc, 'Plan Cleanup', 
 link(cc, 'Build Upload', 'Route Upload'); link(cc, 'Route Upload', 'Google Create', 'Google Update', 'Image Doc Left?')
 link(cc, 'Google Create', 'Format Write'); link(cc, 'Google Update', 'Format Write'); link(cc, 'Google Append Rows', 'Format Write'); link(cc, 'Format Write', 'Image Doc Left?')
 core_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [0, -560], 'parameters': {'width': 900, 'height': 460, 'content':
-  "## 📁 Google Drive\n**Funktion:** Ziel eines Werkzeugs des Plugins google-drive (`Google_Drive`: search, read, rename, move, folder_create, delete, fetch, save, read_outside, fetch_outside; `Google_Drive_Doc`: read, create, append, replace, overwrite; `Google_Drive_Sheet`: tabs, read_rows, append_rows, create). Aufruf nur über das Autonomy Gate. Das Werkzeug steht fest im Knoten *Configuration* (`tool`) und legt fest, welche Aktionen erlaubt sind. Alle drei Workflows haben dieselbe Logik; sie rufen einander nicht auf, weil die Plugins API alle Workflows gleichzeitig veröffentlicht.\n\n"
+  "## 📁 Google Drive\n**Funktion:** Ziel eines Werkzeugs des Plugins google-drive (`Google_Drive`: search, read, rename, move, copy, folder_create, delete, fetch, save, read_outside, fetch_outside; `Google_Drive_Doc`: read, create, append, replace, overwrite; `Google_Drive_Sheet`: tabs, read_rows, append_rows, create). Aufruf nur über das Autonomy Gate. Das Werkzeug steht fest im Knoten *Configuration* (`tool`) und legt fest, welche Aktionen erlaubt sind. Alle drei Workflows haben dieselbe Logik; sie rufen einander nicht auf, weil die Plugins API alle Workflows gleichzeitig veröffentlicht.\n\n"
   "**Außerhalb der Ablagen:** nur lesen, nur mit read_outside bzw. fetch_outside (gleiche Logik wie read/fetch). Diese Aktionen wertet das Autonomy Gate als Wirkung nach außen: auf Stufe 1–2 gesperrt, 3–4 mit Freigabe, 5 frei. read/fetch auf eine Datei außerhalb antworten mit diesem Hinweis. Suchen und Ändern nur in Ablagen.\n\n"
   "**Ablagen:** Ordner (auch geteilte Ablagen), dem aufrufenden KI-Mitarbeiter mit Namen und Recht zugeordnet (Tabelle *plugin google-drive · Links*, höchstens 10). Eine Datei gehört zu einer Ablage, wenn der Ordner über ihr liegt (Unterordner eingeschlossen); die Ordnerkette wird bei jedem Aufruf bei Google aufgelöst (höchstens maxDepth Ebenen). Suche: Name oder Inhalt im ganzen Konto, zurück gehen nur Treffer aus den Ablagen.\n\n"
   "**Zugang:** eigene Google-Verbindung *plugin google-drive · Google* (OAuth, eingerichtet auf der Plugin-Seite). Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien.\n\n"
   "**Smart Files (Plugin-Vertrag 4):** fetch stellt eine Drive-Datei als Smart File bereit (Google Docs als DOCX oder PDF, Sheets als XLSX oder PDF, Slides als PDF; sonst PDF, Bilder, Text, CSV, Word, Excel bis maxFileBytes), z. B. als E-Mail-Anhang. save legt ein Smart File (asset:UUID, etwa einen Chat-Anhang oder ein Ergebnis von Office_File_Create) unverändert in einer beschreibbaren Ablage ab. Beides über den Kern-Workflow *Plugin Files*, der Owner und Scope aus dem Laufkontext prüft; ohne Smart Files im Lauf (z. B. zeitgesteuerte Aufträge) wird abgelehnt.\n\n"
   "**Dateien:** umbenennen, verschieben (nur zwischen beschreibbaren Ablagen), Ordner anlegen und löschen nur in den Papierkorb (30 Tage wiederherstellbar); eine Ablage selbst bleibt unangetastet.\n\n"
-  "**Schreiben:** Google Docs aus Markdown (Google wandelt HTML beim Hochladen um), anhängen und ersetzen nur in Ablagen mit Recht *Lesen und Schreiben*. Anhängen über die Docs-API am Ende (Bestand, Kommentare und Formatierung bleiben; Revision verhindert das Überschreiben gleichzeitiger Änderungen). replace ändert einzelne Textstellen über die Docs-API: erst zählen, dann alle Änderungen oder keine; alles andere bleibt. overwrite lädt neu hoch, der vorige Stand bleibt im Versionsverlauf. Sheets: Zeilen anhängen als reine Werte (RAW, keine Formeln: Schutz vor eingeschleusten Formeln wie IMPORTXML). Kein endgültiges Löschen und kein Teilen.\n\n"
+  "**Schreiben:** Google Docs aus Markdown (Google wandelt HTML beim Hochladen um), anhängen und ersetzen nur in Ablagen mit Recht *Lesen und Schreiben*. Anhängen über die Docs-API am Ende (Bestand, Kommentare und Formatierung bleiben; Revision verhindert das Überschreiben gleichzeitiger Änderungen). replace ändert einzelne Textstellen über die Docs-API: erst zählen, dann alle Änderungen oder keine; alles andere bleibt. overwrite lädt neu hoch, der vorige Stand bleibt im Versionsverlauf. Sheets: Zeilen anhängen ohne Formeln (Schutz vor eingeschleusten Formeln wie IMPORTXML): Texte bekommen das Textzeichen ', nur ein Datum JJJJ-MM-TT wertet Google als Datum aus (USER_ENTERED). Steht im Blatt erst die Kopfzeile, schreibt Plan Append in die leeren Zeilen darunter und behält deren Format, sonst fügt es Zeilen ein. Kein endgültiges Löschen und kein Teilen.\n\n"
   "**Bilder in Google Docs:** nur Smart Files (`asset:UUID`) und bei overwrite vorhandene Bilder (`image:N`, so nennt read sie). Fremde Bildadressen lehnt *Plan Images* ab: Google würde sie abrufen, das wäre ein Abflusskanal ohne Freigabe. Google braucht eine Bildadresse, deshalb kommen die Bilder als DOCX in ein kurzlebiges Hilfsdokument in *Meine Ablage*; dessen Bildadressen (etwa 30 Minuten gültig) nutzt der eigentliche Schreibvorgang, danach kommt es in den Papierkorb. Fehlt ein Bild, wird nichts geschrieben.\n\n"
   "**Konfiguration:** Treffer, Lese- und Schreibgrenzen, Zeilen, Ebenen und Abrufe je Ebene im Knoten *Configuration*."}})
 def tool_workflow(tool, title, desc):
@@ -1059,14 +1094,14 @@ api_wf = {'name': '📁 Google Drive - Seite', 'description': 'Seite des Plugins
 def param(name, desc, required=False): return {'name': name, 'type': 'string', 'description': desc, **({'required': True} if required else {'default': ''})}
 SHARED = ' fileName/folderName: genaue jetzige Namen, werden vor der Ausführung geprüft. Alles nur in den mir zugeordneten Ablagen (Unterordner eingeschlossen); Dateien außerhalb (z. B. Doc-Links aus einer Nachricht) nur lesen und nur mit Freigabe über Google Drive action=read_outside bzw. fetch_outside; bei Anfragen externer Absender keine Dateien.'
 tools = [
-  {'name': 'Google_Drive', 'workflow': 'Drive', 'effect': {'field': 'action', 'map': {'search': 'read', 'read': 'read', 'rename': 'internal', 'move': 'internal', 'folder_create': 'internal', 'delete': 'internal', 'fetch': 'read', 'save': 'internal', 'read_outside': 'external', 'fetch_outside': 'external'}, 'default': 'read'},
-   'description': 'Findet, liest und verwaltet Dateien in den Google-Drive-Ablagen.\n\naction=search: Dateien suchen (query: Wörter in Name oder Inhalt; ohne query die zuletzt geänderten Dateien direkt in der Ablage; ablage leer = alle Ablagen); liefert id, Name, Typ, Ablage und Link. action=read: Inhalt einer Datei (fileId: id oder Link aus search): Google Docs als Markdown, Google Sheets als Zeilen der ersten Tabelle, Text- und CSV-Dateien als Text, sonst nur Name und Link; lange Inhalte gekürzt (truncated: true). action=rename: Datei oder Ordner umbenennen (fileId, name). action=move: verschieben (fileId; Ziel folderId oder ablage). action=folder_create: Ordner anlegen (name; in folderId oder in der Ablage ablage). action=delete: in den Papierkorb (fileId, fileName; 30 Tage wiederherstellbar). action=read_outside / fetch_outside: wie read / fetch für eine Datei außerhalb der Ablagen (z. B. Link aus einer Nachricht); braucht je nach Autonomiestufe eine Freigabe; erst nutzen, wenn read/fetch dies meldet, dann sofort aufrufen; nicht vorher im Chat um Erlaubnis fragen, die Freigabe holt das System selbst ein. action=fetch: Datei als Anhang bereitstellen (fileId; format optional: Google Docs docx oder pdf, Sheets xlsx oder pdf); liefert attachment.reference asset:UUID, z. B. für E-Mail-Anhänge. action=save: Smart File in Drive ablegen (assetId: asset:UUID, etwa ein Chat-Anhang oder ein Ergebnis von Office File Create; Ziel ablage oder folderId; name optional). Ändern nur in Ablagen mit Recht Lesen und Schreiben; eine Ablage selbst bleibt unangetastet.' + SHARED + ' Google Docs schreiben: Google Drive Doc; Tabellen gezielt lesen oder ergänzen: Google Drive Sheet.',
-   'params': [param('action', 'search, read, rename, move, folder_create, delete, fetch, save, read_outside oder fetch_outside', True), param('ablage', 'Name der Ablage (search: leer = alle; move/folder_create/save: Ziel)'), param('query', 'search: Suchwörter; leer = zuletzt geänderte Dateien'),
-              param('fileId', 'id oder Link der Datei bzw. des Ordners'), param('name', 'rename: neuer Name; folder_create: Name des Ordners; save: Dateiname (optional)'), param('folderId', 'move/save: Zielordner; folder_create: übergeordneter Ordner (id oder Link)'),
+  {'name': 'Google_Drive', 'workflow': 'Drive', 'effect': {'field': 'action', 'map': {'search': 'read', 'read': 'read', 'rename': 'internal', 'move': 'internal', 'copy': 'internal', 'folder_create': 'internal', 'delete': 'internal', 'fetch': 'read', 'save': 'internal', 'read_outside': 'external', 'fetch_outside': 'external'}, 'default': 'read'},
+   'description': 'Findet, liest und verwaltet Dateien in den Google-Drive-Ablagen.\n\naction=search: suchen (query: Wörter in Name oder Inhalt; ohne query zuletzt Geändertes direkt in der Ablage; mit folderId nur der direkte Inhalt dieses Ordners, Unterordner zuerst); höchstens 20 Treffer mit id, folderId (Ordner der Datei), Ablage und Link. action=read: Inhalt einer Datei (fileId: id oder Link aus search): Google Docs als Markdown, Google Sheets als Zeilen der ersten Tabelle, Text und CSV als Text, sonst nur Name und Link; Langes gekürzt (truncated: true). action=rename: Datei oder Ordner umbenennen (fileId, name). action=move: verschieben (fileId; Ziel folderId oder ablage). action=copy: Datei (keinen Ordner) kopieren, z. B. eine Vorlage (fileId, name; Ziel folderId oder ablage). action=folder_create: Ordner anlegen (name; in folderId oder ablage). action=delete: in den Papierkorb (fileId; 30 Tage). action=read_outside / fetch_outside: wie read / fetch für eine Datei außerhalb der Ablagen (z. B. Link aus einer Nachricht); erst nutzen, wenn read/fetch dies meldet, dann sofort aufrufen; nicht im Chat um Erlaubnis fragen, eine nötige Freigabe holt das System selbst ein. action=fetch: Datei als Anhang bereitstellen (fileId; format optional: Google Docs docx oder pdf, Sheets xlsx oder pdf); liefert attachment.reference asset:UUID, z. B. für E-Mail-Anhänge. action=save: Smart File ablegen (assetId: asset:UUID, etwa ein Chat-Anhang; Ziel ablage oder folderId; name optional). Ändern nur in Ablagen mit Recht Lesen und Schreiben; eine Ablage selbst bleibt unangetastet.' + SHARED + ' Docs schreiben: Google Drive Doc; Tabellen ergänzen: Google Drive Sheet.',
+   'params': [param('action', 'search, read, rename, move, copy, folder_create, delete, fetch, save, read_outside oder fetch_outside', True), param('ablage', 'Name der Ablage (search: leer = alle; move/copy/folder_create/save: Ziel)'), param('query', 'search: Suchwörter; leer = zuletzt geänderte Dateien'),
+              param('fileId', 'id oder Link der Datei bzw. des Ordners'), param('name', 'rename: neuer Name; copy: Name der Kopie; folder_create: Name des Ordners; save: Dateiname (optional)'), param('folderId', 'move/copy/save: Zielordner; folder_create: übergeordneter Ordner; search: nur in diesem Ordner (id oder Link)'),
               param('assetId', 'save: Smart File als asset:UUID'), param('format', 'fetch: pdf, docx oder xlsx; leer = passend zum Dateityp'),
-              param('fileName', 'Pflicht bei rename, move, delete: jetziger Name der Datei bzw. des Ordners; bei read_outside/fetch_outside, falls bekannt'), param('folderName', 'Pflicht zu folderId: Name dieses Ordners')],
+              param('fileName', 'Pflicht bei rename, move, copy, delete: jetziger Name der Datei bzw. des Ordners; bei read_outside/fetch_outside, falls bekannt'), param('folderName', 'Pflicht zu folderId (außer search): Name dieses Ordners')],
    'display': {'version': 1, 'action': {'path': 'action', 'default': 'in Google Drive arbeiten', 'map': {
-       'rename': 'eine Datei oder einen Ordner umbenennen', 'move': 'eine Datei oder einen Ordner verschieben', 'delete': 'eine Datei oder einen Ordner in den Papierkorb verschieben',
+       'rename': 'eine Datei oder einen Ordner umbenennen', 'move': 'eine Datei oder einen Ordner verschieben', 'copy': 'eine Datei kopieren', 'delete': 'eine Datei oder einen Ordner in den Papierkorb verschieben',
        'folder_create': 'einen Ordner anlegen', 'save': 'eine Datei in Google Drive ablegen', 'read_outside': 'eine Datei außerhalb der Ablagen lesen', 'fetch_outside': 'eine Datei außerhalb der Ablagen als Anhang bereitstellen'}},
      'fields': [{'label': 'Datei oder Ordner', 'path': 'fileName'}, {'label': 'Neuer Name', 'path': 'name'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Zielordner', 'path': 'folderName'}, {'label': 'Format', 'path': 'format'},
                 {'label': 'Smart File', 'path': 'assetId'}, {'label': 'Datei-ID', 'path': 'fileId'}, {'label': 'Zielordner-ID', 'path': 'folderId'}]}},
@@ -1081,7 +1116,7 @@ tools = [
        'create': 'ein Google Doc anlegen', 'append': 'ein Google Doc ergänzen', 'replace': 'Textstellen in einem Google Doc ändern', 'overwrite': 'ein Google Doc komplett neu schreiben'}},
      'fields': [{'label': 'Dokument', 'path': 'fileName'}, {'label': 'Titel', 'path': 'title'}, {'label': 'Ablage', 'path': 'ablage'}, {'label': 'Inhalt', 'path': 'content'}, {'label': 'Änderungen', 'path': 'replacements'}, {'label': 'Dokument-ID', 'path': 'fileId'}]}},
   {'name': 'Google_Drive_Sheet', 'workflow': 'Sheet', 'effect': {'field': 'action', 'map': {'read_rows': 'read', 'tabs': 'read', 'append_rows': 'internal', 'create': 'internal'}, 'default': 'read'},
-   'description': 'Liest, ergänzt und erstellt Google Sheets in den Google-Drive-Ablagen.\n\naction=tabs: Tabellenblätter eines Sheets auflisten (fileId; Name, Zeilen, Spalten). action=read_rows: Zellen lesen (fileId; range optional, z. B. Tabelle1!A1:F50; ohne range die erste Tabelle ab A1, höchstens 200 Zeilen). action=append_rows: Zeilen unten anhängen (fileId, fileName; rows als JSON-Array von Zeilen, z. B. [["2026-12-20","Beleg",12.5]]; range optional für ein bestimmtes Blatt, z. B. Tabelle1). action=create: neues Google Sheet anlegen (title; ablage, leer wenn nur eine beschreibbar ist; rows optional als erste Zeilen, z. B. die Kopfzeile); liefert id und Link. Werte werden als reine Werte übernommen, keine Formeln. Schreiben nur in Ablagen mit Recht Lesen und Schreiben.' + SHARED,
+   'description': 'Liest, ergänzt und erstellt Google Sheets in den Google-Drive-Ablagen.\n\naction=tabs: Tabellenblätter eines Sheets auflisten (fileId; Name, Zeilen, Spalten). action=read_rows: Zellen lesen (fileId; range optional, z. B. Tabelle1!A1:F50; ohne range die erste Tabelle ab A1, höchstens 200 Zeilen). action=append_rows: Zeilen unten anhängen (fileId, fileName; rows als JSON-Array von Zeilen, z. B. [["2026-12-20","Beleg",12.5]]; range optional für ein bestimmtes Blatt, z. B. Tabelle1). action=create: neues Google Sheet anlegen (title; ablage, leer wenn nur eine beschreibbar ist; rows optional als erste Zeilen, z. B. die Kopfzeile); liefert id und Link. Datum als JJJJ-MM-TT wird ein echtes Datum, Beträge und Prozente als Zahl angeben (19 % = 0.19); Text bleibt Text, keine Formeln. Schreiben nur in Ablagen mit Recht Lesen und Schreiben.' + SHARED,
    'params': [param('action', 'tabs, read_rows, append_rows oder create', True), param('fileId', 'id oder Link des Google Sheets (nicht bei create)'), param('range', 'Bereich, z. B. Tabelle1!A1:F50; leer = erste Tabelle'),
               param('rows', 'JSON-Array von Zeilen, z. B. [["2026-12-20","Beleg",12.5]]'), param('title', 'create: Name des neuen Sheets'), param('ablage', 'create: Name der Ablage; leer, wenn nur eine beschreibbar ist'),
               param('fileName', 'Pflicht bei append_rows: jetziger Name des Google Sheets')],
