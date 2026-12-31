@@ -357,10 +357,26 @@ if (p.action === 'overwrite') return [{ json: { route: 'write', file } }];
 // Tabellenblätter eines Sheets (Name, Zeilen, Spalten), damit read_rows/append_rows das richtige Blatt treffen.
 if (p.action === 'tabs') return [{ json: { route: 'rows', tabs: true, file, url: '""" + SHEETS + r"""/' + id + '?fields=' + encodeURIComponent('sheets.properties(title,index,gridProperties(rowCount,columnCount))') } }];
 if (p.action === 'read' && isSheet || p.action === 'read_rows') return [{ json: { route: 'rows', file, url: '""" + SHEETS + r"""/' + id + '/values/' + encodeURIComponent(p.action === 'read' ? 'A1:Z' + cfg.maxRows : range) + '?majorDimension=ROWS' } }];
-if (p.action === 'append_rows') return [{ json: { route: 'append', file, url: '""" + SHEETS + r"""/' + id + '/values/' + encodeURIComponent(range) + ':append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS', body: { values: p.rows } } }];
+if (p.action === 'append_rows') {
+  // Vorab die obersten Zeilen lesen (so viele, wie direkt unter der Kopfzeile beschrieben würden); Plan Append entscheidet danach über die Art des Anhängens.
+  const parts = range.match(/^(.*)!([^!]*)$/), isCells = /^\$?[a-z]{1,3}\$?\d+(:.*)?$|^\$?[a-z]{1,3}:/i.test(range);
+  const tab = parts ? parts[1] : isCells ? '' : range, cells = parts ? parts[2] : isCells ? range : '';
+  const head = (tab ? (tab.startsWith("'") ? tab : "'" + tab.replace(/'/g, "''") + "'") + '!' : '') + '1:' + (p.rows.length + 1);
+  const base = '""" + SHEETS + r"""/' + id + '/values/';
+  return [{ json: { route: 'append', file, url: base + encodeURIComponent(head) + '?majorDimension=ROWS', atTop: !cells || /^\$?a(\$?1)?(:|$)/i.test(cells), appendUrl: base + encodeURIComponent(range) + ':append?valueInputOption=USER_ENTERED&insertDataOption=', body: { values: p.rows } } }];
+}
 const textual = /^text\//.test(c.mimeType) || ['application/json', 'application/xml'].includes(c.mimeType);
 if (textual && Number(c.size ?? 0) <= cfg.maxMediaBytes) return [{ json: { route: 'media', file, url: '""" + DRIVE + r"""/files/' + id + '?alt=media&supportsAllDrives=true' } }];
 return [{ json: { route: 'done', ok: true, file, message: 'Den Inhalt dieses Dateityps (' + file.type + ') kann ich nicht lesen; Name und Link stehen oben.' } }];
+"""
+plan_append = r"""
+// Eingefügte Zeilen übernehmen bei Google das Format der Zeile darüber. Steht erst die Kopfzeile da (z. B. frische Kopie einer Vorlage), wären sie formatiert wie der Kopf:
+// dann in die vorhandenen leeren Zeilen schreiben (OVERWRITE), deren Format bleibt. Das passiert nur, wenn alle Zielzeilen nachweislich leer sind; sonst immer einfügen.
+const e = $('Evaluate').first().json, r = $input.first().json;
+const rows = r.statusCode === 200 ? (Array.isArray(r.body?.values) ? r.body.values : []) : null;
+const filled = x => Array.isArray(x) && x.some(v => v !== '' && v !== null && v !== undefined);
+const headOnly = e.atTop === true && rows !== null && filled(rows[0]) && !rows.slice(1).some(filled);
+return [{ json: { url: e.appendUrl + (headOnly ? 'OVERWRITE' : 'INSERT_ROWS'), body: e.body } }];
 """
 clean_html = r"""
 // Google-Docs-Export ohne Kopf, Stile und Skripte; Markdown-Umwandlung folgt im nächsten Knoten.
@@ -853,6 +869,8 @@ core_nodes.append(google('Google Modify', [2640, -200], method='PATCH', body='js
 core_nodes.append(google('Google Create File', [2640, -100], method='POST', body='json'))
 core_nodes.append(iff('Initial Rows?', "={{ $('Plan').first().json.tool === 'Google_Drive_Sheet' && ($('Plan').first().json.rows ?? []).length > 0 && $json.statusCode === 200 }}", [2860, -100]))
 core_nodes.append(code('Plan Initial Rows', "const p = $('Plan').first().json, r = $input.first().json;\nreturn [{ json: { url: '" + SHEETS + "/' + encodeURIComponent(r.body.id) + '/values/A1:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS', body: { values: p.rows } } }];", [3080, -100]))
+core_nodes.append(google('Google Head Rows', [2640, 0]))
+core_nodes.append(code('Plan Append', plan_append, [2860, 0]))
 core_nodes.append(google('Google Export', [2640, -800], text=True))
 core_nodes.append(code('Clean Export', clean_html, [2860, -800]))
 core_nodes.append(iff('Export OK?', "={{ $json.route === 'ok' }}", [3080, -800]))
@@ -914,12 +932,12 @@ link(cc, 'Route Plan', 'Result', 'Google Find', 'Content to HTML', 'Google Creat
 link(cc, 'Google Find', 'Collect'); link(cc, 'Collect', 'Walk?'); link(cc, 'Walk?', 'Next Parents', 'Result')
 link(cc, 'Next Parents', 'Resolved?'); link(cc, 'Resolved?', 'Evaluate', 'Google Parent'); link(cc, 'Google Parent', 'Merge Parents'); link(cc, 'Merge Parents', 'Next Parents')
 link(cc, 'Evaluate', 'Route File')
-link(cc, 'Route File', 'Result', 'Google Export', 'Content to HTML', 'Google Rows', 'Google Append Rows', 'Google Media', 'Google Modify', 'Google Create File', 'Google Download', 'Plan Fetch', 'Content to HTML', 'Google Doc Text')
+link(cc, 'Route File', 'Result', 'Google Export', 'Content to HTML', 'Google Rows', 'Google Head Rows', 'Google Media', 'Google Modify', 'Google Create File', 'Google Download', 'Plan Fetch', 'Content to HTML', 'Google Doc Text')
 link(cc, 'Google Doc Text', 'Plan Doc Replace'); link(cc, 'Plan Doc Replace', 'Doc Append OK?')
 link(cc, 'Google Doc Get', 'Plan Doc Append'); link(cc, 'Plan Doc Append', 'Doc Append OK?'); link(cc, 'Doc Append OK?', 'Google Doc Batch', 'Image Doc Left?'); link(cc, 'Google Doc Batch', 'Format Write')
 link(cc, 'Google Download', 'Plan Store'); link(cc, 'Plan Store', 'Download OK?'); link(cc, 'Download OK?', 'Store Smart File', 'Result'); link(cc, 'Store Smart File', 'Format File'); link(cc, 'Format File', 'Result')
 link(cc, 'Plan Fetch', 'Fetch Smart File'); link(cc, 'Fetch Smart File', 'Build File Upload'); link(cc, 'Build File Upload', 'Upload Ready?'); link(cc, 'Upload Ready?', 'Google Upload File', 'Result'); link(cc, 'Google Upload File', 'Format Write')
-link(cc, 'Google Modify', 'Format Write'); link(cc, 'Google Create File', 'Initial Rows?'); link(cc, 'Initial Rows?', 'Plan Initial Rows', 'Format Write'); link(cc, 'Plan Initial Rows', 'Google Append Rows')
+link(cc, 'Google Head Rows', 'Plan Append'); link(cc, 'Plan Append', 'Google Append Rows'); link(cc, 'Google Modify', 'Format Write'); link(cc, 'Google Create File', 'Initial Rows?'); link(cc, 'Initial Rows?', 'Plan Initial Rows', 'Format Write'); link(cc, 'Plan Initial Rows', 'Google Append Rows')
 link(cc, 'Google Export', 'Clean Export'); link(cc, 'Clean Export', 'Export OK?'); link(cc, 'Export OK?', 'HTML to Markdown', 'Result')
 link(cc, 'HTML to Markdown', 'Format Read'); link(cc, 'Google Rows', 'Format Read'); link(cc, 'Google Media', 'Format Read'); link(cc, 'Format Read', 'Result')
 link(cc, 'Content to HTML', 'Plan Images'); link(cc, 'Plan Images', 'Route Images'); link(cc, 'Route Images', 'Result', 'Build Upload', 'Google Doc Get', 'Google Image Export', 'Refresh Google Images'); link(cc, 'Refresh Google Images', 'Plan Assets')
@@ -936,7 +954,7 @@ core_nodes.append({'name': 'Documentation', 'type': 'n8n-nodes-base.stickyNote',
   "**Zugang:** eigene Google-Verbindung *plugin google-drive · Google* (OAuth, eingerichtet auf der Plugin-Seite). Läufe aus E-Mails externer Absender arbeiten nicht mit Dateien.\n\n"
   "**Smart Files (Plugin-Vertrag 4):** fetch stellt eine Drive-Datei als Smart File bereit (Google Docs als DOCX oder PDF, Sheets als XLSX oder PDF, Slides als PDF; sonst PDF, Bilder, Text, CSV, Word, Excel bis maxFileBytes), z. B. als E-Mail-Anhang. save legt ein Smart File (asset:UUID, etwa einen Chat-Anhang oder ein Ergebnis von Office_File_Create) unverändert in einer beschreibbaren Ablage ab. Beides über den Kern-Workflow *Plugin Files*, der Owner und Scope aus dem Laufkontext prüft; ohne Smart Files im Lauf (z. B. zeitgesteuerte Aufträge) wird abgelehnt.\n\n"
   "**Dateien:** umbenennen, verschieben (nur zwischen beschreibbaren Ablagen), Ordner anlegen und löschen nur in den Papierkorb (30 Tage wiederherstellbar); eine Ablage selbst bleibt unangetastet.\n\n"
-  "**Schreiben:** Google Docs aus Markdown (Google wandelt HTML beim Hochladen um), anhängen und ersetzen nur in Ablagen mit Recht *Lesen und Schreiben*. Anhängen über die Docs-API am Ende (Bestand, Kommentare und Formatierung bleiben; Revision verhindert das Überschreiben gleichzeitiger Änderungen). replace ändert einzelne Textstellen über die Docs-API: erst zählen, dann alle Änderungen oder keine; alles andere bleibt. overwrite lädt neu hoch, der vorige Stand bleibt im Versionsverlauf. Sheets: Zeilen anhängen ohne Formeln (Schutz vor eingeschleusten Formeln wie IMPORTXML): Texte bekommen das Textzeichen ', nur ein Datum JJJJ-MM-TT wertet Google als Datum aus (USER_ENTERED). Kein endgültiges Löschen und kein Teilen.\n\n"
+  "**Schreiben:** Google Docs aus Markdown (Google wandelt HTML beim Hochladen um), anhängen und ersetzen nur in Ablagen mit Recht *Lesen und Schreiben*. Anhängen über die Docs-API am Ende (Bestand, Kommentare und Formatierung bleiben; Revision verhindert das Überschreiben gleichzeitiger Änderungen). replace ändert einzelne Textstellen über die Docs-API: erst zählen, dann alle Änderungen oder keine; alles andere bleibt. overwrite lädt neu hoch, der vorige Stand bleibt im Versionsverlauf. Sheets: Zeilen anhängen ohne Formeln (Schutz vor eingeschleusten Formeln wie IMPORTXML): Texte bekommen das Textzeichen ', nur ein Datum JJJJ-MM-TT wertet Google als Datum aus (USER_ENTERED). Steht im Blatt erst die Kopfzeile, schreibt Plan Append in die leeren Zeilen darunter und behält deren Format, sonst fügt es Zeilen ein. Kein endgültiges Löschen und kein Teilen.\n\n"
   "**Bilder in Google Docs:** nur Smart Files (`asset:UUID`) und bei overwrite vorhandene Bilder (`image:N`, so nennt read sie). Fremde Bildadressen lehnt *Plan Images* ab: Google würde sie abrufen, das wäre ein Abflusskanal ohne Freigabe. Google braucht eine Bildadresse, deshalb kommen die Bilder als DOCX in ein kurzlebiges Hilfsdokument in *Meine Ablage*; dessen Bildadressen (etwa 30 Minuten gültig) nutzt der eigentliche Schreibvorgang, danach kommt es in den Papierkorb. Fehlt ein Bild, wird nichts geschrieben.\n\n"
   "**Konfiguration:** Treffer, Lese- und Schreibgrenzen, Zeilen, Ebenen und Abrufe je Ebene im Knoten *Configuration*."}})
 def tool_workflow(tool, title, desc):

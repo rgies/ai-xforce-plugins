@@ -124,7 +124,8 @@ test("Lesen und Schreiben: Recht der Ablage, Dateityp passend zum Werkzeug", () 
   const sheet = [f("Belege 2026", SHEET, ["FOLDER_BELEGE_0000000001"], { id: FILE })];
   const add = walk(plan({ tool: "Google_Drive_Sheet", action: "append_rows", fileId: FILE, fileName: "Belege 2026", rows: '[["2026-12-20","Beleg",12.5]]' }), sheet);
   assert.equal(add.route, "append"); assert.deepEqual(add.body, { values: [["2026-12-20", "'Beleg", 12.5]] });
-  assert.match(add.url, /values\/A1:append\?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS/);
+  assert.match(add.appendUrl, /values\/A1:append\?valueInputOption=USER_ENTERED&insertDataOption=$/);
+  assert.match(add.url, /values\/1%3A2\?majorDimension=ROWS/, "vorher nur die Zielzeilen lesen");
   const rows = walk(plan({ tool: "Google_Drive_Sheet", action: "read_rows", fileId: FILE, range: "Tabelle1!A1:C10" }), sheet);
   assert.match(rows.url, /values\/Tabelle1!A1%3AC10|values\/Tabelle1%21A1%3AC10/);
   assert.equal(walk(plan({ tool: "Google_Drive", action: "read", fileId: FILE }), sheet).route, "rows", "Sheet über read: erste Tabelle");
@@ -642,6 +643,31 @@ test("Sheets: Datum wird ein echtes Datum, alles andere bleibt Text oder Zahl, n
   assert.deepEqual(cells(['=IMPORTXML("http://x";"//a")', "+1", "-1", "@x", "007", "1-2", "'=1+1"]), ["'=IMPORTXML(\"http://x\";\"//a\")", "'+1", "'-1", "'@x", "'007", "'1-2", "''=1+1"]);
   assert.deepEqual(cells([12.5, 0.19, true, null, ""]), [12.5, 0.19, true, null, ""]);
   assert.ok(!JSON.stringify(p).includes("valueInputOption=RAW"));
+});
+
+test("Sheets anhängen: unter der Kopfzeile in leere formatierte Zeilen, sonst einfügen, nie Vorhandenes überschreiben", () => {
+  const sheet = [f("Belege 2026", SHEET, ["FOLDER_BELEGE_0000000001"], { id: FILE })];
+  const ev = (range, n = 1) => walk(plan({ tool: "Google_Drive_Sheet", action: "append_rows", fileId: FILE, fileName: "Belege 2026", range, rows: JSON.stringify(Array(n).fill(["x"])) }), sheet);
+  const mode = (e, res) => run("Sheet", "Plan Append", [res], { Evaluate: [e] })[0].url.split("insertDataOption=")[1];
+  const got = (values) => ({ statusCode: 200, body: { ...(values ? { values } : {}) } });
+  const e = ev("Ausgaben!A1", 2);
+  assert.equal(decodeURIComponent(e.url.match(/values\/([^?]+)/)[1]), "'Ausgaben'!1:3", "genau die Zeilen, die beschrieben würden");
+  assert.match(e.appendUrl, /values\/Ausgaben(!|%21)A1:append/);
+  assert.equal(mode(e, got([["Datum", "Betrag"]])), "OVERWRITE");
+  assert.equal(mode(e, got([["Datum"], [], ["", ""]])), "OVERWRITE", "leere Zellen zählen nicht");
+  assert.equal(mode(e, got([["Datum"], ["2026-12-01"]])), "INSERT_ROWS", "schon Daten: Format der letzten Zeile");
+  assert.equal(mode(e, got([["Datum"], [], ["Zweite Tabelle"]])), "INSERT_ROWS", "nichts darunter überschreiben");
+  assert.equal(mode(e, got([[], ["Kopf in Zeile 2"]])), "INSERT_ROWS");
+  assert.equal(mode(e, got()), "INSERT_ROWS", "leeres Blatt wie bisher");
+  assert.equal(mode(e, { statusCode: 400, body: {} }), "INSERT_ROWS", "Lesen fehlgeschlagen");
+  assert.equal(mode(e, { error: { message: "timeout" } }), "INSERT_ROWS");
+  for (const [range, tab, top] of [["", "1:2", true], ["Juli", "'Juli'!1:2", true], ["'Mein Blatt'!A1:L1", "'Mein Blatt'!1:2", true], ["Rob's!A:L", "'Rob''s'!1:2", true], ["A1:F50", "1:2", true], ["Juli!D10", "'Juli'!1:2", false], ["AB1", "1:2", false], ["Juli!A10", "'Juli'!1:2", false]]) {
+    const x = ev(range); assert.deepEqual([decodeURIComponent(x.url.match(/values\/([^?]+)/)[1]), x.atTop], [tab, top], range);
+    assert.equal(mode(x, got([["Kopf"]])), top ? "OVERWRITE" : "INSERT_ROWS", range);
+  }
+  const c = wf("Sheet").connections;
+  assert.deepEqual([c["Google Head Rows"].main[0][0].node, c["Plan Append"].main[0][0].node], ["Plan Append", "Google Append Rows"]);
+  assert.equal(node("Sheet", "Google Head Rows").parameters.method, "GET");
 });
 
 test("Suche in einem Ordner: nur direkter Inhalt, Treffer nennen ihren Ordner", () => {
