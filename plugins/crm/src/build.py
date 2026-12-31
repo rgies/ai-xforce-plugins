@@ -2,14 +2,14 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.7.0'
+VERSION = '1.8.0'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
 CORE = src('core.js')
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
 PORTAL = {'httpHeaderAuth': {'id': '{{CREDENTIAL:Portal Header Auth}}', 'name': 'AI-XForce Portal Auth account'}}
 
 # Tabellen: Datumsfelder sind Text JJJJ-MM-TT (ein Tag ohne Uhrzeit und Zeitzone).
-CONTACTS = [('name', 'string'), ('company', 'string'), ('role', 'string'), ('email', 'string'), ('phone', 'string'), ('note', 'string'), ('salutation', 'string')]
+CONTACTS = [('name', 'string'), ('company', 'string'), ('role', 'string'), ('email', 'string'), ('phone', 'string'), ('note', 'string'), ('salutation', 'string'), ('linkedin', 'string')]
 # Lage je Unternehmen, in der Zeile mit der kleinsten Nummer; schreibt nur der nächtliche Lauf.
 BRIEF = [('brief', 'string'), ('briefKey', 'string'), ('briefAt', 'string')]
 DEALS = [('title', 'string'), ('contactId', 'number'), ('stage', 'string'), ('nextStep', 'string'), ('dueDate', 'string'), ('owner', 'string'), ('stepAt', 'string'), ('mailedAt', 'string')]
@@ -115,11 +115,12 @@ PARAMS = [
     param('role', 'Funktion der Person (create, update)'),
     param('email', 'E-Mail-Adresse der Person (create, update)'),
     param('phone', 'Telefonnummer der Person (create, update)'),
-    param('stage', 'Kontakt, Interesse, Angebot, Beauftragt, Geleistet, Abgerechnet, Bezahlt oder Beendet'),
+    param('linkedin', 'LinkedIn-Profil der Person, z. B. linkedin.com/in/erika-muster (create, update)'),
+    param('stage', 'Wunschkontakt, Kontakt, Interesse, Angebot, Beauftragt, Geleistet, Abgerechnet, Bezahlt oder Beendet'),
     param('nextStep', 'Nächster Schritt in einem Satz'),
     param('dueDate', 'Termin des nächsten Schritts, JJJJ-MM-TT'),
     param('owner', 'Wer sich kümmert (Name)'),
-    param('kind', 'Art des Eintrags für log: Telefonat, E-Mail, Termin, Notiz oder Frage'),
+    param('kind', 'Art des Eintrags für log: Telefonat, E-Mail, Termin, LinkedIn, Notiz oder Frage'),
     param('text', 'Inhalt des Eintrags, der Frage oder der Antwort'),
     param('date', 'Tag des Ereignisses, JJJJ-MM-TT; leer = heute'),
     param('source', 'Beleg, z. B. „E-Mail vom 03.02.2027“'),
@@ -128,10 +129,10 @@ DESCRIPTION = """Führt Kontakte, Vorgänge, Verlauf und offene Fragen im CRM.
 
 Vorgang = ein Thema mit einem Kontakt, mit Stufe, nächstem Schritt und Termin.
 action:
-- search: Vorgänge suchen; ohne query alle laufenden. Immer zuerst, um deal zu kennen.
+- search: Vorgänge suchen; ohne query alle laufenden, ohne Wunschkontakte (stage=Wunschkontakt zeigt sie). Immer zuerst, um deal zu kennen.
 - read: ein Vorgang mit Kontakt und Verlauf (deal).
 - questions: offene Fragen an Menschen.
-- create: neuer Vorgang (title, contact und/oder company). Vorhandene Kontakte werden erkannt.
+- create: neuer Vorgang (title, contact und/oder company). Vorhandene Kontakte werden erkannt. Mit stage=Wunschkontakt jemand, den ein Mensch bei LinkedIn kennenlernen will: contact, company, linkedin; Termin und ersten Schritt setzt das CRM.
 - update: Stufe, nächster Schritt, Termin, Zuständige, Titel oder Kontaktdaten ändern (deal). Leer = unverändert, "-" = Feld leeren.
 - log: Eintrag in den Verlauf (deal, kind, text), auf Wunsch gleich mit stage, nextStep, dueDate.
 - answer: offene Frage beantworten (question, text), auf Wunsch gleich mit stage, nextStep, dueDate.
@@ -237,9 +238,11 @@ i_n.append(note("""## 📇 CRM - E-Mail-Eingang
 
 **Aussortiert ohne Sprachmodell:** interne E-Mails (eigene Postfächer, KI-Mitarbeiter und deren Domains), Newsletter und automatische Nachrichten (außer von bekannten Kontakten), automatische Antworten, gefälschte Absender (DMARC) und, je Postfach einstellbar, unbekannte Kontakte. Davon bleiben nur Zeitpunkt und Grund, nie Absender oder Inhalt.
 
+**LinkedIn:** Benachrichtigungen über Kommentare und Nachrichten werden an Absender und Betreff erkannt, aber nur für Personen aus dem CRM vorgemerkt. Links entstehen neu aus den Kennungen, Anmelde-Kennungen aus der E-Mail bleiben draußen.
+
 **Vorgemerkt:** Absender, Beteiligte, Betreff und der neue Text ohne Zitate (höchstens 3.000 Zeichen), Anhänge nie. Nach dem Abgleich wird der Inhalt gelöscht. Dieselbe E-Mail in zwei Postfächern zählt einmal (Message-ID).
 
-**Läufe** werden nicht gespeichert.""", 380))
+**Läufe** werden nicht gespeichert.""", 460))
 intake_wf = {'name': '📇 CRM - E-Mail-Eingang', 'description': 'Nimmt neue E-Mails der verbundenen Postfächer an, sortiert Unwichtiges aus und merkt den Rest für den Abgleich vor; beim Takt „sofort“ startet sie ihn gleich (Plugin crm).', 'nodes': i_n, 'connections': i_c, 'settings': OWN}
 
 # Abgleich: nachts, stündlich oder sofort
@@ -302,9 +305,11 @@ s_n.append(note("""## 📇 CRM - E-Mail-Abgleich
 
 **Regeln:** Der Abgleich ergänzt, außer beim Aufräumen eigener Einträge. Stufen nur vorwärts; *Bezahlt* und *Beendet* werden zur offenen Frage. Vorhandene Kontaktdaten bleiben, ein ersetzter nächster Schritt steht im Eintrag. Jeder Eintrag nennt seine E-Mail, keine wird zweimal eingetragen (`mailId`).
 
+**LinkedIn:** Vorgemerkte Benachrichtigungen trägt *Apply Reviews* ohne Modell ein, beim laufenden Vorgang der Person oder einem neuen Wunschkontakt.
+
 **Schutz:** E-Mails sind fremder Inhalt: Das Modell hat keine Werkzeuge und liefert nur Vorschläge nach Schema, Links werden entfernt.
 
-**Configuration:** `dailyCalls` (Tageslimit, solange keins eingestellt ist), `maxCalls` (Auswertungen je Lauf, danach folgt gleich der nächste), `maxMailsPerCall`, `maxAttempts` (Versuche je E-Mail), `keepDays` (Vermerke und Protokoll in Tagen), `maxRunMinutes` (danach gilt ein Lauf als abgebrochen).""", 560))
+**Configuration:** `dailyCalls` (Tageslimit, solange keins eingestellt ist), `maxCalls` (Auswertungen je Lauf, danach folgt gleich der nächste), `maxMailsPerCall`, `maxAttempts` (Versuche je E-Mail), `keepDays` (Vermerke und Protokoll in Tagen), `maxRunMinutes` (danach gilt ein Lauf als abgebrochen).""", 600))
 sync_wf = {'name': '📇 CRM - E-Mail-Abgleich', 'description': 'Hält das CRM nachts, stündlich oder sofort aus den verbundenen Postfächern aktuell: Verlauf, Stufe, nächster Schritt und neue Anfragen (Plugin crm).', 'nodes': s_n, 'connections': s_c, 'settings': OWN}
 
 # Lage je Unternehmen: nachts nach dem E-Mail-Abgleich, unabhängig von Postfächern
@@ -345,11 +350,13 @@ d_n.append(note("""## 📇 CRM - Entwürfe
 
 **Wer ist dran?** Entscheiden feste Regeln ohne Sprachmodell (gemeinsamer Teil wortgleich in *CRM - Seite*): Termin erreicht, Kunde wartet, sieben Tage keine Antwort, Neues seit dem letzten Schritt, kein nächster Schritt, 30 Tage nach der Rechnung.
 
+**LinkedIn:** Schritte mit dem Wort „LinkedIn“ und Benachrichtigungen bekommen einen kurzen Text statt einer E-Mail. Für fremde Beiträge fügt der Benutzer den Text ein (`post`, `thought`), sonst gibt es keinen Aufruf.
+
 **Kosten:** ein Aufruf von *Model Text* (Systemmodell *Schnell*) je fälligem Vorgang, erneut nur, wenn sich sein Stand geändert hat (`draftKey`). Zählt zum Tageslimit.
 
 **Schutz:** keine E-Mail-Adressen und Telefonnummern an das Modell, keine Werkzeuge. Links und Zahlen, die nicht im CRM stehen, verwerfen den Text.
 
-**Configuration:** `dailyCalls` (Tageslimit, solange keins eingestellt ist), `maxCalls` (Entwürfe je Lauf).""", 440))
+**Configuration:** `dailyCalls` (Tageslimit, solange keins eingestellt ist), `maxCalls` (Entwürfe je Lauf).""", 520))
 draft_wf = {'name': '📇 CRM - Entwürfe', 'description': 'Schreibt für fällige Vorgänge E-Mails vor und schlägt nach Neuigkeiten den nächsten Schritt vor; verschickt nie etwas (Plugin crm).', 'nodes': d_n, 'connections': d_c, 'settings': OWN}
 
 # ---------------- Seiten ----------------
@@ -381,9 +388,11 @@ for a, b in [('Webhook', 'Read Contacts'), ('Read Contacts', 'Read Deals'), ('Re
 write_chain(pn, pc, 'Plan Request', 1320, """const p = $('Plan Request').first().json;
 // Nach dem Anlegen direkt in die neue Akte.
 const id = p.open === 'deal' ? $('Save Deal').first().json.id : p.open ? $('Save Contact').first().json.id : null;
-return [{ json: { write: p.draft === true, dealId: p.deal?.id ?? 0, status: 200, body: { version: 1, message: p.message, ...(id !== null ? { open: { page: { deal: 'deals', contact: 'contacts', company: 'companies' }[p.open], item: String(id) } } : {}) } } }];""")
+return [{ json: { write: p.draft === true, dealId: p.deal?.id ?? 0, ...(p.ask ?? {}), status: 200, body: { version: 1, message: p.message, ...(id !== null ? { open: { page: { deal: 'deals', contact: 'contacts', company: 'companies' }[p.open], item: String(id) } } : {}) } } }];""")
 # Neuer Schritt auf „Heute dran“: Der Entwurf entsteht gleich, die Seite zeigt ihn mit der Antwort. Scheitert er, bleibt die Änderung trotzdem gespeichert.
-pn += [iff('Draft Now?', '={{ $json.write === true }}', [3520, 200]), call('Draft Deal', 'PLUGIN_WORKFLOW:Drafts', [3740, 200], onError='continueRegularOutput'), code('Drafted', "return $('Saved').all();", [3960, 200])]
+pn += [iff('Draft Now?', '={{ $json.write === true }}', [3520, 200]), call('Draft Deal', 'PLUGIN_WORKFLOW:Drafts', [3740, 200], onError='continueRegularOutput'), code('Drafted', """// Wer einen Beitrag einfügt, wartet auf den Entwurf: Fehlt er, eine Meldung statt einer leeren Seite; das Eingefügte bleibt stehen.
+const text = x => { try { return JSON.parse(x.json.draft).text; } catch { return ''; } };
+return $('Plan Request').first().json.ask && !$input.all().some(text) ? [{ json: { status: 502, body: { version: 1, error: 'Gerade kein Entwurf möglich (Modell nicht erreichbar oder Tageslimit erreicht). Bitte später erneut versuchen.' } } }] : $('Saved').all();""", [3960, 200])]
 link(pc, 'Saved', 'Draft Now?'); link(pc, 'Draft Now?', 'Draft Deal', 'Respond'); chain(pc, 'Draft Deal', 'Drafted', 'Respond')
 link(pc, 'Route', 'Prepare Contact', 'Deals To Delete', 'Describe', 'Mailbox Call', 'Settings Row', 'Respond'); link(pc, 'Sync Now?', 'Start Sync', 'Respond')
 pn.append(note("""## 📇 CRM - Seite
@@ -397,10 +406,10 @@ pn.append(note("""## 📇 CRM - Seite
 page_wf = {'name': '📇 CRM - Seite', 'description': 'Seiten des Plugins crm im Hauptmenü des Portals: Unternehmen, Vorgänge, offene Fragen und Kontakte ansehen und pflegen (Plugin-API).', 'nodes': pn, 'connections': pc, 'settings': {**SETTINGS, 'callerPolicy': 'none'}}
 
 bundle = {'format': 1, 'id': 'crm', 'name': 'CRM', 'version': VERSION, 'pluginApi': 8,
-  'description': 'Einfaches CRM im Hauptmenü: Heute dran mit fertigen E-Mail-Entwürfen, Unternehmen mit Personen, Vorgängen, nächstem Schritt, gemeinsamem Verlauf und offenen Fragen zum Beantworten. Hält sich auf Wunsch aus E-Mail-Postfächern aktuell: sofort, stündlich oder nachts. Rechte je Benutzer; KI-Mitarbeiter arbeiten über das Werkzeug Crm mit.',
+  'description': 'Einfaches CRM im Hauptmenü: Heute dran mit fertigen Entwürfen für E-Mail und LinkedIn, Unternehmen mit Personen, Vorgängen, nächstem Schritt, gemeinsamem Verlauf und offenen Fragen zum Beantworten. Hält sich auf Wunsch aus E-Mail-Postfächern aktuell: sofort, stündlich oder nachts. Rechte je Benutzer; KI-Mitarbeiter arbeiten über das Werkzeug Crm mit.',
   'requires': ['WORKFLOW:Autonomy Gate', 'WORKFLOW:Model Text', 'TABLE:Personnel', 'CREDENTIAL:Portal Header Auth', 'CREDENTIAL:n8n API', 'CONFIG:n8n API Base URL'],
   'access': {'internet': ['IMAP-Server der verbundenen Postfächer (nur lesend)'], 'coreData': ['Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)', 'Name und Recht des angemeldeten Benutzers (vom Portal)', 'n8n-API: Zugang und Lese-Workflow je Postfach anlegen', 'E-Mail-Adressen der KI-Mitarbeiter (gelten beim Abgleich als intern)'],
-             'notes': ['Speichert Kontaktdaten und Kundenverlauf in eigenen Tabellen dieser Installation.', 'E-Mail-Abgleich nur mit verbundenem Postfach: Text möglicher Kunden-E-Mails geht an das Systemmodell Schnell (Kosten je Aufruf, Tageslimit einstellbar); danach wird er hier gelöscht.', 'Lage je Unternehmen (mit verbundenem Postfach an, sonst aus, umschaltbar): Vorgänge und Verlauf gehen nachts an das Systemmodell Schnell, ohne E-Mail-Adressen und Telefonnummern.', 'Entwürfe für „Heute dran“ (Voreinstellung wie die Lage, umschaltbar): dieselben Angaben, ein Aufruf je fälligem Vorgang; das Plugin verschickt nie etwas.', 'Läufe werden nicht gespeichert.']},
+             'notes': ['Speichert Kontaktdaten und Kundenverlauf in eigenen Tabellen dieser Installation.', 'E-Mail-Abgleich nur mit verbundenem Postfach: Text möglicher Kunden-E-Mails geht an das Systemmodell Schnell (Kosten je Aufruf, Tageslimit einstellbar); danach wird er hier gelöscht.', 'Lage je Unternehmen (mit verbundenem Postfach an, sonst aus, umschaltbar): Vorgänge und Verlauf gehen nachts an das Systemmodell Schnell, ohne E-Mail-Adressen und Telefonnummern.', 'Entwürfe für „Heute dran“ (Voreinstellung wie die Lage, umschaltbar): dieselben Angaben, ein Aufruf je fälligem Vorgang; das Plugin verschickt nie etwas.', 'LinkedIn: kein Zugriff auf LinkedIn. Aus dem Postfach werden nur Benachrichtigungen zu Personen aus dem CRM eingetragen; eingefügte Beiträge gehen für den Entwurf an das Systemmodell Schnell.', 'Läufe werden nicht gespeichert.']},
   'menu': {'label': 'CRM', 'pages': [{'key': 'today', 'label': 'Heute dran'}, {'key': 'companies', 'label': 'Unternehmen'}, {'key': 'deals', 'label': 'Vorgänge'}, {'key': 'questions', 'label': 'Offene Fragen'}, {'key': 'contacts', 'label': 'Kontakte'}],
            'levels': {'reader': 'Unternehmen, Vorgänge, Fragen und Kontakte ansehen.', 'editor': 'Zusätzlich anlegen, ändern und Fragen beantworten.', 'manager': 'Zusätzlich Vorgänge und Kontakte endgültig löschen.'}},
   'tables': [{'key': k, 'columns': [{'name': c, 'type': t} for c, t in cols]} for k, cols in [('Contacts', CONTACTS + BRIEF), ('Deals', DEALS + DRAFT), ('Entries', ENTRIES + [('mailId', 'string')]), ('Mailboxes', MAILBOX + MAILBOX_STATE + [('lastMailAt', 'string')]), ('Mails', MAILS), ('MailRuns', RUNS + [('mode', 'string'), ('dailyCalls', 'number'), ('day', 'string'), ('brief', 'string'), ('drafts', 'string'), ('style', 'string')])]],

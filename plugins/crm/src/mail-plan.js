@@ -1,12 +1,15 @@
 // Abgleich, Teil 1: vorgemerkte E-Mails je Firma bündeln und mit den passenden Vorgängen für die Auswertung vorbereiten.
 const cfg = $('Configuration').first().json, state = load(), boxes = rows('Read Mailboxes');
-const written = new Set(rows('Read Entries').map(e => String(e.mailId ?? '')).filter(Boolean)), closed = [], groups = new Map(), taken = new Set();
+const written = new Set(rows('Read Entries').map(e => String(e.mailId ?? '')).filter(Boolean)), closed = [], linkedin = [], groups = new Map(), taken = new Set();
+const mailDay = m => new Date(m.receivedAt).toLocaleDateString('sv-SE', { timeZone: $now.zoneName });
 const people = m => { try { const p = JSON.parse(m.participants || '[]'); return Array.isArray(p) ? p : []; } catch { return []; } };
 const pending = rows('Read Mails').filter(m => m.status === 'pending').sort((a, b) => String(a.receivedAt).localeCompare(String(b.receivedAt)) || Number(a.id) - Number(b.id));
 for (const m of pending) {
   const end = result => closed.push({ id: Number(m.id), status: 'ignored', result, attempts: Number(m.attempts ?? 0) });
   // Nach einem abgebrochenen Lauf oder in zwei Postfächern: jede E-Mail nur einmal.
   if (written.has(m.messageId) || taken.has(m.messageId)) { end('schon eingetragen'); continue; } taken.add(m.messageId);
+  // LinkedIn-Benachrichtigungen brauchen kein Sprachmodell.
+  if (m.sender === 'linkedin') { const [n] = people(m); linkedin.push({ id: Number(m.id), messageId: m.messageId, day: mailDay(m), type: m.subject, name: m.senderName, text: m.text, url: n?.url ?? '', profile: n?.profile ?? '', attempts: Number(m.attempts ?? 0) }); continue; }
   const outside = people(m), emails = outside.map(p => p.email), hits = contactsFor(state.contacts, emails), box = boxes.find(b => Number(b.id) === Number(m.mailboxId));
   if (!hits.length && (m.direction === 'out' || box?.unknown === 'ignore')) { end('unbekannter Kontakt'); continue; }
   const main = m.direction === 'in' ? m.sender : emails[0], company = hits.map(c => norm(c.company)).find(Boolean);
@@ -15,7 +18,6 @@ for (const m of pending) {
   const g = groups.get(key); g.mails.push({ ...m, outside });
   for (const c of [...hits, ...(company ? state.contacts.filter(c => norm(c.company) === company) : [])]) g.contacts.set(Number(c.id), c);
 }
-const mailDay = m => new Date(m.receivedAt).toLocaleDateString('sv-SE', { timeZone: $now.zoneName });
 const own = boxes.map(b => b.address);
 const INSTRUCTIONS = `Du pflegst das CRM eines Unternehmens aus seinem E-Mail-Verkehr. Eingabe: JSON mit heute, unserePostfaecher, bekannteKontakte, vorgaenge (mit Verlauf) und emails (älteste zuerst).
 
@@ -37,7 +39,7 @@ Ist bekannteKontakte leer, ist der Absender neu: Nur wenn er bei uns etwas anfra
 
 question: höchstens eine Frage an die Kollegen, wenn ohne die Antwort der Vorgang nicht weitergeht und sie weder in E-Mails noch Verlauf steht. mail und deal wie oben. Sonst mail 0, deal 0, text leer.`;
 const str = { type: 'string' }, int = { type: 'integer' }, obj = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
-const SCHEMA = obj({ entries: { type: 'array', items: obj({ mail: int, deal: int, newDeal: str, text: str, stage: { type: 'string', enum: ['', ...STAGES] }, nextStep: str, dueDate: str }) },
+const SCHEMA = obj({ entries: { type: 'array', items: obj({ mail: int, deal: int, newDeal: str, text: str, stage: { type: 'string', enum: ['', ...STAGES.filter(s => s !== WISH)] }, nextStep: str, dueDate: str }) },
   contacts: { type: 'array', items: obj({ contact: int, name: str, company: str, role: str, email: str, phone: str, salutation: { type: 'string', enum: ['', 'Du', 'Sie'] } }) }, question: obj({ mail: int, deal: int, text: str }) });
 // Bekannte Kunden zuerst; was nicht mehr in diesen Lauf oder das Tageslimit passt, bleibt vorgemerkt.
 const ordered = [...groups.values()].sort((a, b) => Number(b.contacts.size > 0) - Number(a.contacts.size > 0)), calls = ordered.slice(0, Math.min(cfg.maxCalls, $('Gate').first().json.left)).map((g, i) => {
@@ -49,4 +51,4 @@ const ordered = [...groups.values()].sort((a, b) => Number(b.contacts.size > 0) 
   return { ref: 'g' + i, request: { operation: 'extract', ref: 'g' + i, instructions: INSTRUCTIONS, input: JSON.stringify(input), schema: SCHEMA }, contactIds: contacts.map(c => Number(c.id)), dealIds: deals.map(d => Number(d.id)),
     mails: mails.map(m => ({ id: Number(m.id), messageId: m.messageId, day: mailDay(m), sender: m.sender, senderName: m.senderName, direction: m.direction, subject: m.subject, outside: m.outside, attempts: Number(m.attempts ?? 0) })) };
 });
-return [{ json: { calls, closed, read: pending.length, waiting: pending.length - closed.length - calls.reduce((n, c) => n + c.mails.length, 0) } }];
+return [{ json: { calls, closed, linkedin, read: pending.length, waiting: pending.length - closed.length - linkedin.length - calls.reduce((n, c) => n + c.mails.length, 0) } }];

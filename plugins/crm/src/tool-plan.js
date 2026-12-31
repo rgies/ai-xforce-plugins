@@ -2,7 +2,7 @@
 const i = $('Start').first().json, x = i.xforce, state = load();
 const brief = d => { const c = state.contactById.get(Number(d.contactId)), last = state.entriesOf(d.id)[0], open = state.entriesOf(d.id).filter(isOpenQuestion).length;
   return { deal: Number(d.id), title: d.title, contact: who(c), stage: d.stage, ...(d.nextStep ? { nextStep: d.nextStep } : {}), ...(d.dueDate ? { dueDate: d.dueDate } : {}), ...(isOverdue(d) ? { overdue: true } : {}), ...(d.owner ? { owner: d.owner } : {}), ...(open ? { openQuestions: open } : {}), ...(last?.date ? { lastEntry: last.date } : {}) }; };
-const card = c => ({ contactId: Number(c.id), ...Object.fromEntries(['name', 'company', 'role', 'email', 'phone', 'note'].filter(k => c[k]).map(k => [k, c[k]])) });
+const card = c => ({ contactId: Number(c.id), ...Object.fromEntries(['name', 'company', 'role', 'email', 'phone', 'linkedin', 'note'].filter(k => c[k]).map(k => [k, c[k]])) });
 const done = o => ({ route: 'respond', result: { ok: true, ...o } });
 const plan = () => {
   if (!x || typeof x !== 'object' || x.version !== 1) no(400, 'Kein gültiger Laufkontext.');
@@ -16,8 +16,8 @@ const plan = () => {
   if (action === 'search') {
     const words = norm(i.query).split(' ').filter(Boolean), stage = line(i.stage, 40) ? stageOf(i.stage) ?? no(400, 'Stufe unbekannt. Möglich: ' + STAGES.join(', ') + '.') : null;
     const hit = t => words.every(w => norm(t).includes(w));
-    // Ohne Suchwort und Stufe nur laufende Vorgänge; mit Suchwort auch beendete.
-    const deals = state.deals.filter(d => (stage ? d.stage === stage : words.length || !isClosed(d)) && hit([d.title, who(state.contactById.get(Number(d.contactId))), d.nextStep, d.owner].join(' '))).sort(dealOrder);
+    // Ohne Suchwort und Stufe nur laufende Vorgänge ohne Wunschkontakte; mit Suchwort auch beendete.
+    const deals = state.deals.filter(d => (stage ? d.stage === stage : words.length || (!isClosed(d) && !isWish(d))) && hit([d.title, who(state.contactById.get(Number(d.contactId))), d.nextStep, d.owner].join(' '))).sort(dealOrder);
     const contacts = words.length ? state.contacts.filter(c => hit(who(c) + ' ' + (c.email ?? '')) && !deals.some(d => Number(d.contactId) === Number(c.id))) : [];
     return done({ total: deals.length, deals: deals.slice(0, 40).map(brief), ...(contacts.length ? { contactsWithoutDeal: contacts.slice(0, 10).map(card) } : {}) });
   }
@@ -31,19 +31,19 @@ const plan = () => {
     return done({ total: open.length, questions: open.slice(0, 50).map(e => ({ question: Number(e.id), text: e.text, date: e.date, author: e.author, deal: Number(e.dealId), title: state.dealById.get(Number(e.dealId)).title })) });
   }
   if (action === 'create') {
-    const c = given(['company', 'role', 'email', 'phone']); if (line(i.contact, 120)) c.name = i.contact;
+    const c = given(['company', 'role', 'email', 'phone', 'linkedin']); if (line(i.contact, 120)) c.name = i.contact;
     const wanted = newContact(state, c), byId = /^\d{1,15}$/.test(line(i.contact, 120)) ? state.contactById.get(Number(i.contact)) ?? no(404, 'Kontakt ' + Number(i.contact) + ' gibt es nicht.') : null, hits = byId ? [byId] : findContacts(state, wanted);
     if (hits.length > 1) no(409, 'Mehrere Kontakte passen. contact = contactId des richtigen Kontakts angeben.', { contacts: hits.slice(0, 10).map(card) });
     const found = hits.length && (byId || wanted.name || !hits[0].name) ? hits[0] : null;
-    const twin = found && state.deals.find(d => Number(d.contactId) === Number(found.id) && !isClosed(d) && norm(d.title) === norm(i.title));
+    const twin = found && state.deals.find(d => Number(d.contactId) === Number(found.id) && !isClosed(d) && (norm(d.title) === norm(i.title) || stageOf(i.stage) === WISH));
     if (twin) return done({ existed: true, note: 'Dieser Vorgang läuft schon; nichts angelegt.', ...brief(twin) });
     // Bei einem vorhandenen Kontakt nur leere Felder ergänzen, nie überschreiben.
-    const fill = found ? Object.fromEntries(['company', 'role', 'email', 'phone'].filter(k => !found[k] && wanted[k]).map(k => [k, wanted[k]])) : {};
-    const d = dealRow(null, { title: '', ...given(DEAL), contactId: found ? Number(found.id) : 0 }, author, source);
+    const fill = found ? Object.fromEntries(['company', 'role', 'email', 'phone', 'linkedin'].filter(k => !found[k] && wanted[k]).map(k => [k, wanted[k]])) : {};
+    const d = dealRow(null, { title: '', ...wishValues(state, given(DEAL)), contactId: found ? Number(found.id) : 0 }, author, source);
     return save({ contact: found ? (Object.keys(fill).length ? { id: Number(found.id), row: contactRow(found, fill) } : null) : { id: -1, row: wanted }, deal: { id: -1, row: d.row }, entries: line(i.text, 10) ? [entryRow({ kind: kindOf(i.kind) ?? 'Notiz', text: i.text, date: i.date }, author, source)] : [], message: 'Vorgang angelegt.' });
   }
   if (action === 'update') {
-    const old = deal(), d = dealRow(old, given(DEAL), author, source), c = state.contactById.get(Number(old.contactId)), cv = given(['company', 'role', 'email', 'phone']);
+    const old = deal(), d = dealRow(old, given(DEAL), author, source), c = state.contactById.get(Number(old.contactId)), cv = given(['company', 'role', 'email', 'phone', 'linkedin']);
     const contact = c && Object.keys(cv).length ? { id: Number(c.id), row: contactRow(c, cv) } : null;
     if (!d.changed && !contact) no(400, 'Keine Änderung angegeben.');
     return save({ contact, deal: { id: Number(old.id), row: d.changed ? d.row : null }, entries: d.entries, message: 'Gespeichert.' });
