@@ -41,12 +41,12 @@ const f = (name, mimeType, parents, extra = {}) => ({ id: name.replace(/\W/g, "_
 test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow ohne Verweise auf andere", () => {
   assert.deepEqual(validate(p, "google-drive"), []);
   assert.equal(p.pluginApi, 4);
-  assert.equal(p.version, "1.9.2");
+  assert.equal(p.version, "1.10.0");
   assert.ok(p.requires.includes("WORKFLOW:Plugin Files"), "Smart Files nur über den Kern");
   assert.deepEqual(p.credentials.map((c) => [c.key, c.type, c.data.scope]), [["Google", "googleOAuth2Api", "https://www.googleapis.com/auth/drive"]]);
   assert.ok(!p.requires.some((k) => /Google/.test(k)), "keine Google-Verbindung aus dem Kern");
   assert.deepEqual(p.tools.map((t) => [t.name, t.workflow]), [["Google_Drive", "Drive"], ["Google_Drive_Doc", "Doc"], ["Google_Drive_Sheet", "Sheet"]]);
-  assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read", rename: "internal", move: "internal", folder_create: "internal", delete: "internal", fetch: "read", save: "internal", read_outside: "external", fetch_outside: "external" }, { read: "read", create: "internal", append: "internal", replace: "internal", overwrite: "internal" }, { read_rows: "read", tabs: "read", append_rows: "internal", create: "internal" }]);
+  assert.deepEqual(p.tools.map((t) => t.effect.map), [{ search: "read", read: "read", rename: "internal", move: "internal", copy: "internal", folder_create: "internal", delete: "internal", fetch: "read", save: "internal", read_outside: "external", fetch_outside: "external" }, { read: "read", create: "internal", append: "internal", replace: "internal", overwrite: "internal" }, { read_rows: "read", tabs: "read", append_rows: "internal", create: "internal" }]);
   for (const t of p.tools) {
     const w = wf(t.workflow);
     assert.equal(w.settings.callerIds, "{{WORKFLOW:Autonomy Gate}}");
@@ -69,7 +69,7 @@ test("Paket: eigene Google-Verbindung, je Werkzeug ein eigenständiger Workflow 
 
 test("Plan: Laufkontext, Werkzeug bestimmt die erlaubten Aktionen, externe Absender ohne Dateien", () => {
   assert.match(plan({ tool: "Google_Drive", action: "search" }, null).error, /Laufkontext/);
-  assert.match(plan({ tool: "Google_Drive", action: "create", title: "x", content: "y" }).error, /Unbekannte Aktion \(search, read, rename, move, folder_create, delete, fetch, save, read_outside, fetch_outside\)/, "Doc-Aktion nicht über das Lese-Werkzeug");
+  assert.match(plan({ tool: "Google_Drive", action: "create", title: "x", content: "y" }).error, /Unbekannte Aktion \(search, read, rename, move, copy, folder_create, delete, fetch, save, read_outside, fetch_outside\)/, "Doc-Aktion nicht über das Lese-Werkzeug");
   assert.match(plan({ tool: "Google_Drive_Sheet", action: "overwrite" }).error, /Unbekannte Aktion/);
   assert.equal(plan({ tool: "Google_Drive_Doc", action: "read", fileId: FILE }).route, "list", "Lesen auch über das Doc-Werkzeug");
   assert.ok(p.tools.every((t) => t.effect.default === "read"), "unbekannte Aktion: keine Freigabekarte, der Workflow lehnt sie ab");
@@ -123,8 +123,8 @@ test("Lesen und Schreiben: Recht der Ablage, Dateityp passend zum Werkzeug", () 
   assert.match(walk(plan({ tool: "Google_Drive_Sheet", action: "read_rows", fileId: FILE }), doc(["FOLDER_BELEGE_0000000001"])).error, /kein Google Sheet/);
   const sheet = [f("Belege 2026", SHEET, ["FOLDER_BELEGE_0000000001"], { id: FILE })];
   const add = walk(plan({ tool: "Google_Drive_Sheet", action: "append_rows", fileId: FILE, fileName: "Belege 2026", rows: '[["2026-12-20","Beleg",12.5]]' }), sheet);
-  assert.equal(add.route, "append"); assert.deepEqual(add.body, { values: [["2026-12-20", "Beleg", 12.5]] });
-  assert.match(add.url, /values\/A1:append\?valueInputOption=RAW&insertDataOption=INSERT_ROWS/, "reine Werte, keine Formeln");
+  assert.equal(add.route, "append"); assert.deepEqual(add.body, { values: [["2026-12-20", "'Beleg", 12.5]] });
+  assert.match(add.url, /values\/A1:append\?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS/);
   const rows = walk(plan({ tool: "Google_Drive_Sheet", action: "read_rows", fileId: FILE, range: "Tabelle1!A1:C10" }), sheet);
   assert.match(rows.url, /values\/Tabelle1!A1%3AC10|values\/Tabelle1%21A1%3AC10/);
   assert.equal(walk(plan({ tool: "Google_Drive", action: "read", fileId: FILE }), sheet).route, "rows", "Sheet über read: erste Tabelle");
@@ -306,7 +306,7 @@ test("Dateien verwalten: umbenennen, löschen (Papierkorb), verschieben, Ordner 
 test("Sheets: anlegen (optional mit ersten Zeilen) und Tabellenblätter auflisten", () => {
   const sc = plan({ tool: "Google_Drive_Sheet", action: "create", title: "Test Sheet", rows: '[["Datum","Betrag"]]' });
   assert.deepEqual([sc.route, sc.ablage, sc.body], ["folder", "Belege", { name: "Test Sheet", mimeType: SHEET, parents: ["FOLDER_BELEGE_0000000001"] }]);
-  assert.deepEqual(sc.rows, [["Datum", "Betrag"]]);
+  assert.deepEqual(sc.rows, [["'Datum", "'Betrag"]]);
   assert.deepEqual(plan({ tool: "Google_Drive_Sheet", action: "create", title: "Leer" }).rows, [], "ohne Zeilen");
   assert.match(plan({ tool: "Google_Drive_Sheet", action: "create", title: "x", rows: "keine Liste" }).error, /JSON-Array/);
   assert.match(plan({ tool: "Google_Drive_Sheet", action: "create", title: "x", ablage: "Marketing" }).error, /nur lesen/);
@@ -315,8 +315,8 @@ test("Sheets: anlegen (optional mit ersten Zeilen) und Tabellenblätter aufliste
   // Ablauf: Anlegen, bei Zeilen danach anhängen (reine Werte).
   assert.deepEqual(wf("Sheet").connections["Google Create File"].main[0][0].node, "Initial Rows?");
   const init = run("Sheet", "Plan Initial Rows", [{ statusCode: 200, body: { id: FILE } }], { Plan: [sc] })[0];
-  assert.match(init.url, new RegExp(FILE + "/values/A1:append\\?valueInputOption=RAW"));
-  assert.deepEqual(init.body, { values: [["Datum", "Betrag"]] });
+  assert.match(init.url, new RegExp(FILE + "/values/A1:append\\?valueInputOption=USER_ENTERED"));
+  assert.deepEqual(init.body, { values: [["'Datum", "'Betrag"]] });
   const created = { statusCode: 200, body: { id: FILE, name: "Test Sheet", webViewLink: "https://docs.google.com/s" } };
   const ok = run("Sheet", "Format Write", [{ statusCode: 200, body: { updates: {} } }], { Plan: [sc], "Google Create File": [created] })[0];
   assert.deepEqual([ok.ok, ok.id, ok.message], [true, FILE, "Google Sheet angelegt. Zeilen übernommen."]);
@@ -633,6 +633,51 @@ test("Datei-Uploads: vorher immer ein Google-Aufruf ohne Datei, damit ein abgela
   assert.match(plan({ tool: "Google_Drive", action: "save", assetId: "asset:" + ASSET, ablage: "Belege" }).url, about);
   const create = plan({ tool: "Google_Drive_Doc", action: "create", title: "T", content: "x" });
   assert.match(run("Drive", "Plan Images", [{ html: `<img src="asset:${ASSET}">` }], { Plan: [create], Configuration: [cfg] })[0].url, about);
+});
+
+test("Sheets: Datum wird ein echtes Datum, alles andere bleibt Text oder Zahl, nie eine Formel", () => {
+  const cells = (row) => plan({ tool: "Google_Drive_Sheet", action: "append_rows", fileId: FILE, fileName: "x", rows: JSON.stringify([row]) }).rows[0];
+  assert.deepEqual(cells(["2026-12-20", "2024-02-29"]), ["2026-12-20", "2024-02-29"]);
+  assert.deepEqual(cells(["2026-02-30", "2026-13-01", "20.12.2026", "2026-12-20 x", " 2026-12-20", "0026-12-20"]).every((x) => x.startsWith("'")), true, "ungültiges oder anderes Format bleibt Text");
+  assert.deepEqual(cells(['=IMPORTXML("http://x";"//a")', "+1", "-1", "@x", "007", "1-2", "'=1+1"]), ["'=IMPORTXML(\"http://x\";\"//a\")", "'+1", "'-1", "'@x", "'007", "'1-2", "''=1+1"]);
+  assert.deepEqual(cells([12.5, 0.19, true, null, ""]), [12.5, 0.19, true, null, ""]);
+  assert.ok(!JSON.stringify(p).includes("valueInputOption=RAW"));
+});
+
+test("Suche in einem Ordner: nur direkter Inhalt, Treffer nennen ihren Ordner", () => {
+  const month = "DEZ_000000000000000000001";
+  const pl = plan({ tool: "Google_Drive", action: "search", folderId: "https://drive.google.com/drive/folders/" + month });
+  assert.equal(decodeURIComponent(pl.url.match(/q=([^&]+)/)[1]), "trashed=false and '" + month + "' in parents");
+  assert.match(pl.url, /orderBy=folder,name/);
+  const both = plan({ tool: "Google_Drive", action: "search", folderId: month, query: "Beleg" });
+  assert.equal(decodeURIComponent(both.url.match(/q=([^&]+)/)[1]), "trashed=false and '" + month + "' in parents and (name contains 'Beleg' or fullText contains 'Beleg')");
+  assert.match(plan({ tool: "Google_Drive", action: "search", folderId: "kurz" }).error, /folderId ungültig/);
+  assert.deepEqual(walk(pl, [f("Ausgaben", FOLDER, [month])]).files.map((x) => [x.name, x.type, x.folderId]), [["Ausgaben", "Ordner", month]]);
+  assert.match(walk(plan({ tool: "Google_Drive", action: "search", folderId: "PRIVAT_0000000000000000001" }), [f("geheim", DOC, ["PRIVAT_0000000000000000001"])]).message, /Keine passenden Dateien/, "fremder Ordner liefert nichts");
+});
+
+test("Kopieren: Vorlage in einen Ordner oder eine Ablage, Quelle nur lesbar genügt, Ziel braucht Schreibrecht", () => {
+  const src = (parents, mime = SHEET) => f("Vorlage", mime, parents, { id: FILE });
+  const month = { id: "DEZ_000000000000000000001", name: "12 Dezember", mimeType: FOLDER, parents: ["Y2026_00000000000000000001"] };
+  const pl = (over = {}) => plan({ tool: "Google_Drive", action: "copy", fileId: FILE, fileName: "Vorlage", name: "Buchhaltung_2026-12", folderId: month.id, folderName: "12 Dezember", ...over });
+  const items = run("Drive", "Plan", [], { Start: [{ action: "copy", fileId: FILE, fileName: "Vorlage", name: "K", folderId: month.id, xforce: xforce() }], Configuration: [{ ...cfg, tool: "Google_Drive" }], "Read Links": links });
+  assert.equal(items.length, 2, "Datei und Zielordner werden geprüft");
+  const ok = walkMany(pl(), [src(["FOLDER_MARKETING_00000001"]), month]);
+  assert.deepEqual([ok.route, ok.body, ok.file.ablage], ["folder", { name: "Buchhaltung_2026-12", parents: [month.id] }, "Belege"]);
+  assert.match(ok.url, new RegExp("files/" + FILE + "/copy\\?supportsAllDrives=true"));
+  const direct = walk(pl({ folderId: "", ablage: "Belege" }), [src(["FOLDER_BELEGE_0000000001"])]);
+  assert.deepEqual(direct.body.parents, ["FOLDER_BELEGE_0000000001"], "gleicher Ordner erlaubt");
+  assert.match(pl({ name: "" }).error, /Name der Kopie/);
+  assert.match(pl({ folderId: "", ablage: "Marketing" }).error, /nur lesen/);
+  assert.match(walkMany(pl(), [src(["FOLDER_BELEGE_0000000001"]), { ...month, parents: ["FOLDER_MARKETING_00000001"] }]).error, /darf ich nichts kopieren/);
+  assert.match(walkMany(pl(), [src(["FOLDER_BELEGE_0000000001"]), { ...month, parents: ["PRIVAT_0000000000000000001"] }]).error, /Ziel liegt in keiner/);
+  assert.match(walkMany(pl(), [src(["PRIVAT_0000000000000000001"]), month]).error, /in keiner meiner Ablagen/, "nichts von außerhalb hereinkopieren");
+  assert.match(walkMany(pl(), [src(["FOLDER_BELEGE_0000000001"], FOLDER), month]).error, /Ordner kann ich nicht kopieren/);
+  assert.match(walkMany(pl({ fileName: "Andere" }), [src(["FOLDER_BELEGE_0000000001"]), month]).error, /passt nicht zur ID/);
+  assert.match(walkMany(pl({ folderName: "11 November" }), [src(["FOLDER_BELEGE_0000000001"]), month]).error, /folderName „11 November“ passt nicht/);
+  const done = run("Drive", "Format Write", [{ statusCode: 200, body: { id: "NEU", name: "Buchhaltung_2026-12", webViewLink: "https://x" } }], { Plan: [pl()], Evaluate: [ok] })[0];
+  assert.deepEqual([done.ok, done.id, done.message], [true, "NEU", "Kopie angelegt; das Original ist unverändert."]);
+  assert.equal(p.tools[0].effect.map.copy, "internal");
 });
 
 test("Freigabekarte: Namen im Klartext, und nur der echte Name bei Google zählt", () => {
