@@ -27,6 +27,11 @@ const stepOf = d => isoOf(d?.stepAt) || isoOf(d?.updatedAt) || isoOf(d?.createdA
 /** Liegt der Ball beim Kunden? */
 const waits = step => /abwarten|warte[nt]|meldet sich|melden sich|wollte sich melden/i.test(String(step ?? ''));
 const FOLLOW_UP_DAYS = 7;
+/** Abgegebener Schritt als Aufgabe im Portal (JSON): id, title, who, kind und der Schritt, um den es geht. Stand und Ergebnis kennt nur das Portal. */
+const taskOf = d => { try { const t = JSON.parse(d?.task || 'null'); return Number(t?.id) > 0 ? t : null; } catch { return null; } };
+const doer = t => t.kind === 'team' && !/^team\b/i.test(t.who) ? 'Team ' + t.who : t.who;
+/** Liegt genau dieser Schritt bei jemand anderem? Ein neuer Schritt, etwa nach einer E-Mail des Kunden, gehört wieder uns. */
+const isHanded = d => { const t = taskOf(d); return !!t && norm(t.step) === norm(d.nextStep); };
 const stageOf = v => STAGES.find(s => s.toLowerCase() === line(v, 40).toLowerCase()) ?? null;
 const kindOf = v => KINDS.find(k => k.toLowerCase() === line(v, 40).toLowerCase()) ?? null;
 class Refusal extends Error { constructor(status, message, extra) { super(message); this.status = status; this.extra = extra ?? {}; } }
@@ -111,7 +116,7 @@ const dealRow = (old, v, author, source) => {
   const changed = old ? Object.keys(row).some(k => String(old[k] ?? '') !== String(row[k])) : true;
   // Wer Stufe, nächsten Schritt oder Termin setzt, bestätigt damit den Stand; eine geöffnete, noch nicht gefundene E-Mail ist dann erledigt.
   const touched = !old || ['stage', 'nextStep', 'dueDate'].some(k => String(old[k] ?? '') !== String(row[k]));
-  row.stepAt = touched ? nowIso() : stepOf(old); row.mailedAt = touched ? '' : String(old.mailedAt ?? '');
+  row.stepAt = touched ? nowIso() : stepOf(old); row.mailedAt = touched ? '' : String(old.mailedAt ?? ''); row.task = String(old?.task ?? '');
   const entries = old && old.stage !== row.stage ? [entryRow({ kind: STAGE_CHANGE, text: old.stage + ' → ' + row.stage, date: today }, author, source)] : [];
   return { row, changed, entries };
 };

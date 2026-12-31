@@ -1,7 +1,7 @@
 // Werkzeug Crm: Aufrufer und Herkunft liefert das Autonomy Gate in xforce. Gelöscht wird hier nie.
 const i = $('Start').first().json, x = i.xforce, state = load();
 const brief = d => { const c = state.contactById.get(Number(d.contactId)), last = state.entriesOf(d.id)[0], open = state.entriesOf(d.id).filter(isOpenQuestion).length;
-  return { deal: Number(d.id), title: d.title, contact: who(c), stage: d.stage, ...(d.nextStep ? { nextStep: d.nextStep } : {}), ...(d.dueDate ? { dueDate: d.dueDate } : {}), ...(isOverdue(d) ? { overdue: true } : {}), ...(d.owner ? { owner: d.owner } : {}), ...(open ? { openQuestions: open } : {}), ...(last?.date ? { lastEntry: last.date } : {}) }; };
+  return { deal: Number(d.id), title: d.title, contact: who(c), stage: d.stage, ...(d.nextStep ? { nextStep: d.nextStep } : {}), ...(d.dueDate ? { dueDate: d.dueDate } : {}), ...(isOverdue(d) ? { overdue: true } : {}), ...(d.owner ? { owner: d.owner } : {}), ...(isHanded(d) ? { handedTo: doer(taskOf(d)) } : {}), ...(open ? { openQuestions: open } : {}), ...(last?.date ? { lastEntry: last.date } : {}) }; };
 const card = c => ({ contactId: Number(c.id), ...Object.fromEntries(['name', 'company', 'role', 'email', 'phone', 'linkedin', 'note'].filter(k => c[k]).map(k => [k, c[k]])) });
 const done = o => ({ route: 'respond', result: { ok: true, ...o } });
 const plan = () => {

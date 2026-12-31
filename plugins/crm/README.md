@@ -6,7 +6,7 @@ Ein einfaches CRM im Hauptmenü des Portals: Wer ist heute dran, bei welchem Unt
 
 ## Voraussetzungen
 - AI-XForce mit Plugin-Vertrag 8 (ab Version 1.2; Version 1.1 läuft mit Vertrag 7), Rolle Administrator.
-- Zuerst AI-XForce aktualisieren (Portal und n8n-Kern), dann das Plugin. Die Startseite *Heute dran* (ab 1.7) braucht ein Portal ab dem 30.12.2026, die LinkedIn-Schritte (ab 1.8) eines ab dem 31.12.2026; ein älteres zeigt Hinweis oder Eintrag ohne Entwurf, alles andere läuft.
+- Zuerst AI-XForce aktualisieren (Portal und n8n-Kern), dann das Plugin. Die Startseite *Heute dran* (ab 1.7) braucht ein Portal ab dem 30.12.2026, die LinkedIn-Schritte (ab 1.8) und *Abgeben* (ab 1.10) eines ab dem 31.12.2026; ein älteres zeigt Hinweis oder Eintrag ohne Entwurf, alles andere läuft.
 - Für den E-Mail-Abgleich: ein Postfach mit IMAP-Zugang. Microsoft 365 und Exchange Online erlauben IMAP nicht mehr mit Passwort und gehen deshalb noch nicht.
 
 ## Installieren
@@ -88,7 +88,16 @@ Die Startseite beantwortet eine Frage: Bei welchen Kunden musst du heute selbst 
 **Was du tun kannst**
 - **E-Mail senden:** Der Entwurf lässt sich direkt ändern. Der Knopf öffnet dein Mailprogramm mit dem fertigen Text, verschickt wird erst dort. Ohne Antwort ist der Kunde nach 7 Tagen wieder dran. Mit verbundenem Postfach trägt der Abgleich die gesendete E-Mail ein; findet er am nächsten Tag keine, fragt das CRM nach.
 - **Erledigt:** Der Schritt steht im Verlauf, auf Wunsch mit deiner Notiz. Das CRM setzt gleich den nächsten und sagt, wann der Kunde wieder dran ist. Das gilt auch, wenn du außerhalb des CRM geantwortet hast; mit verbundenem Postfach merkt es das beim nächsten Abgleich selbst.
+- **Abgeben** (ab 1.10): Steht etwas anderes als eine E-Mail oder ein Termin an, übernimmt es auf Wunsch ein KI-Mitarbeiter, ein Team oder ein Kollege, siehe unten.
 - **Später:** morgen, in 1 Woche oder in 1 Monat. **Ruht:** in 90 Tagen; meldet sich der Kunde vorher, ist er sofort wieder dran.
+
+**Einen Schritt abgeben** (ab 1.10, für alle mit Recht auf Aufgaben)
+1. *Abgeben* öffnet das gewohnte Fenster *Neue Aufgabe*, ausgefüllt mit Schritt, Kunde und den letzten Einträgen, ohne E-Mail-Adressen und Telefonnummern. Deine *Notiz dazu* steht vorn in der Beschreibung. Du wählst, wer es übernimmt, und startest.
+2. Der Vorgang verschwindet aus der Liste und steht unter **Abgegeben**, mit dem Stand der Aufgabe. Schreibt der Kunde inzwischen, kommt der Vorgang trotzdem wieder dran.
+3. Ist das Ergebnis da, steht es oben in *Heute dran*: **Abnehmen** oder mit einem Satz **Zurückgeben**, dann geht die Arbeit gleich weiter. Ein Team legt dir vorher Ziel und Vorgehen zur Freigabe vor.
+4. Nach der Abnahme steht das Ergebnis in der Akte, und das CRM setzt den nächsten Schritt.
+
+*Gut zu wissen:* Abgegeben wird nur auf deinen Klick. Mehr als die mitgeschickten Einträge sieht ein KI-Mitarbeiter nur mit der Fähigkeit *Crm*; mit ihr erkennt er auch, was schon vergeben ist. Das Ergebnis kommt in die Akte, sobald jemand mit dem Recht *Bearbeiten*, der die Aufgabe sehen darf, *Heute dran* öffnet. **Zurückholen** löst nur die Verbindung; die Aufgabe beendest du unter *Aufgaben*. Ein Lauf kostet so viel wie jede andere Aufgabe, das Ausfüllen nichts.
 
 **Nächste Schritte und Entwürfe** macht das Systemmodell *Schnell*, nachts um 2:20 Uhr, nach einem Abgleich mit neuen Einträgen und nach einer Aktion im CRM. Ist es ausgeschaltet, fragt die Seite nach dem nächsten Schritt.
 - *Einschalten und Ton:* *Einstellungen → Plugins → CRM → KI-Auswertung → Einstellen*. Unter **So schreiben wir** stehen Ton, Du oder Sie und Gruß, am besten mit zwei, drei typischen Sätzen. Du oder Sie lässt sich je Kontakt festlegen (*Anrede*); der Abgleich ergänzt es aus E-Mails. Den Namen unter dem Gruß setzt das CRM ein: der Vorname dessen, der die Seite öffnet.
@@ -153,11 +162,13 @@ Steht ein Unternehmen doppelt in der Liste, öffne eines davon, wähle **Bearbei
 | Abgleich „Teilweise“ | Das Sprachmodell hat für einzelne Firmen nicht geantwortet | nichts zu tun, bis zu drei Versuche |
 | *Heute dran*: „Gesendet? Im Postfach nicht gefunden“ | E-Mail nicht abgeschickt, der Ordner für Gesendetes ist nicht ausgewählt, oder der Abgleich hielt sie für unwichtig | senden oder *Ist raus*; Ordner unter *Bearbeiten* beim Postfach prüfen |
 | *Heute dran*: Feld statt E-Mail-Entwurf | Entwürfe aus, Tageslimit erreicht oder der Entwurf wurde verworfen | *KI-Auswertung → Einstellen*; sonst selbst schreiben |
+| *Heute dran*: Knopf *Abgeben* fehlt | Für diesen Schritt gibt es einen E-Mail-Entwurf oder einen Termin, der Vorgang ist schon abgegeben, oder dir fehlt das Recht auf Aufgaben | *Benutzer → Berechtigungen → Aufgaben* prüfen |
+| *Abgegeben*: „Aufgabe nicht verfügbar“ | Aufgabe gelöscht, oder du darfst sie nicht sehen | *Zurückholen*, dann ist der Schritt wieder bei dir |
 | KI-Mitarbeiter: „Mehrere Kontakte passen“ | Name mehrfach vorhanden | Person mit Firma oder E-Mail nennen |
 | KI-Mitarbeiter: „in Läufen von außen nicht verfügbar“ | Lauf kam von einem fremden Absender | gewollt; intern beauftragen |
 
 ## Daten und Betrieb ohne Portal
-- Tabellen *plugin crm · Contacts*, *· Deals*, *· Entries*, auch direkt in n8n pflegbar: `Deals.contactId` und `Entries.dealId` verweisen auf die `id`, Datumsfelder sind Text `JJJJ-MM-TT`, eine offene Frage ist ein Eintrag mit `kind` = `Frage` und leerem `answer`. Ein Unternehmen hat keine eigene Tabelle: Es sind alle Zeilen in *Contacts* mit derselben `company`; eine Zeile ohne `name` trägt seine eigenen Angaben (Zentrale, Notiz). `brief`, `briefKey` und `briefAt` schreibt nur der Workflow *plugin crm · Briefs*; geleert entsteht die Lage in der nächsten Nacht neu. In *Deals* stehen seit 1.7 zusätzlich `stepAt` (seit wann der nächste Schritt gilt), `mailedAt` (E-Mail geöffnet, noch nicht im Postfach gefunden) sowie `draft` und `draftKey` (schreibt nur der Workflow *plugin crm · Drafts*); in *Contacts* `salutation` (`Du`, `Sie` oder leer).
+- Tabellen *plugin crm · Contacts*, *· Deals*, *· Entries*, auch direkt in n8n pflegbar: `Deals.contactId` und `Entries.dealId` verweisen auf die `id`, Datumsfelder sind Text `JJJJ-MM-TT`, eine offene Frage ist ein Eintrag mit `kind` = `Frage` und leerem `answer`. Ein Unternehmen hat keine eigene Tabelle: Es sind alle Zeilen in *Contacts* mit derselben `company`; eine Zeile ohne `name` trägt seine eigenen Angaben (Zentrale, Notiz). `brief`, `briefKey` und `briefAt` schreibt nur der Workflow *plugin crm · Briefs*; geleert entsteht die Lage in der nächsten Nacht neu. In *Deals* stehen seit 1.7 zusätzlich `stepAt` (seit wann der nächste Schritt gilt), `mailedAt` (E-Mail geöffnet, noch nicht im Postfach gefunden) sowie `draft` und `draftKey` (schreibt nur der Workflow *plugin crm · Drafts*), seit 1.10 `task` (abgegebene Aufgabe als JSON; geleert ist der Schritt wieder bei euch); in *Contacts* `salutation` (`Du`, `Sie` oder leer).
 - E-Mail-Abgleich: *· Mailboxes* (Postfächer ohne Passwort), *· Mails* (vorgemerkte E-Mails), *· MailRuns* (Protokoll); `Entries.mailId` ist die Kennung der E-Mail. Je Postfach gibt es einen Workflow *plugin crm · Postfach …*, nicht von Hand ändern. Uhrzeit und Grenzen stehen im Workflow *plugin crm · Mail Sync*.
 - Das Plugin läuft ohne Portal weiter, auch der Abgleich; KI-Mitarbeiter nutzen es dann wie gewohnt.
 - Löschen eines Kontakts entfernt ihn samt Vorgängen und Verlauf endgültig. In Sicherungen der Datenbank bleibt er bis zu deren Ablauf.

@@ -20,6 +20,8 @@ const agendaOf = (state, d, checkedDay = '') => {
   const news = told.find(e => { if (noticeOf(e)) { const at = Date.parse(e.createdAt), from = Date.parse(step); return Number.isFinite(at) && Number.isFinite(from) ? at > from : e.date > stepDay; } const on = e.kind === 'Frage' ? e.answeredAt : e.date, at = Date.parse(e.kind === 'Frage' ? e.updatedAt : e.createdAt); return (mailWay(e) !== 'an' || !waits(d.nextStep)) && !(isWish(d) && mailWay(e) !== 'von') && !(e.kind === 'Frage' && e.answeredBy === SYNC_AUTHOR) && !!on && on >= stepDay && (Number.isFinite(at) && Number.isFinite(limit) ? at > limit : on > stepDay); });
   if (noticeOf(news)) { const n = noticeOf(news); return { kind: 'linkedin', ...n, rank: 1, due: today, reason: LINKEDIN_REASON[n.mode], tone: 'warn', news }; }
   if (news) return { kind: 'news', rank: 2, due: today, reason: 'Was ist als Nächstes zu tun?', news };
+  // Abgegeben: nichts zu tun, bis das Ergebnis da ist.
+  if (isHanded(d)) return { kind: 'handed', rank: 9, due: '9999-12-31', reason: '' };
   if (d.mailedAt && checkedDay > d.mailedAt && !told.some(e => mailWay(e) === 'an' && e.date >= d.mailedAt)) return { kind: 'sent', rank: 1, due: today, reason: 'Gesendet? Im Postfach nicht gefunden', tone: 'warn' };
   if (d.stage === 'Abgerechnet' && !d.nextStep) { const since = (state.entriesOf(d.id).find(e => e.kind === STAGE_CHANGE && /→ Abgerechnet$/.test(e.text)) ?? last)?.date || stepDay; return { kind: 'pay', rank: 4, due: d.dueDate || addDays(since, PAY_DAYS), reason: 'Zahlung offen ' + ago(since) }; }
   if (!d.nextStep) return { kind: 'none', rank: 3, due: d.dueDate || stepDay, reason: 'Was ist als Nächstes zu tun?' };

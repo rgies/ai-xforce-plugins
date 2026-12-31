@@ -1,6 +1,6 @@
 // Aktionen der CRM-Seiten. Person und Stufe hat der Portalserver geprüft (viewer); jede Schreibaktion prüft die Stufe hier erneut.
 const b = $('Webhook').first().json.body ?? {}, state = load();
-const LEVEL = { reader: 1, editor: 2, manager: 3 };
+const LEVEL = { reader: 1, editor: 2, manager: 3 }, cut = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
 const plan = () => {
   if (!b || typeof b !== 'object' || typeof b.action !== 'string') no(400, 'Ungültige Aktion.');
   if (b.action === 'describe') return { route: 'describe' };
@@ -27,8 +27,24 @@ const plan = () => {
   // Heute dran: Jeder Knopf legt fest, wann der Vorgang wieder vorgelegt wird.
   if (/^today-/.test(b.action)) {
     may(2);
-    const old = deal(b.rowId), on = german, step = (values, extra = {}) => { const r = dealRow(old, values, author, ''); return { deal: { id: Number(old.id), row: { ...r.row, stepAt: nowIso(), mailedAt: '', ...extra } }, entries: r.entries }; };
+    const old = deal(String(b.rowId).replace(/^task-/, '')), on = german, step = (values, extra = {}) => { const r = dealRow(old, values, author, ''); return { deal: { id: Number(old.id), row: { ...r.row, stepAt: nowIso(), mailedAt: '', ...extra } }, entries: r.entries }; };
+    // Aufgabe zurück oder zurückgeholt. Nummer, Zuständige, Stand und Ergebnis liest der Portalserver selbst.
+    if (b.action === 'today-result' || b.action === 'today-back') {
+      const t = taskOf(old), back = b.action === 'today-back'; if (!t || (!back && Number(v.task) !== Number(t.id))) no(409, 'Diese Aufgabe ist schon übernommen.');
+      const who = doer(t), log = text => entryRow({ kind: STEP_CHANGE, text }, author, 'Aufgabe ' + t.id), mine = isHanded(old) && !isClosed(old), free = extra => ({ deal: { id: Number(old.id), row: { ...dealRow(old, {}, author, '').row, task: '', ...extra } } });
+      if (back || v.status === 'cancelled') return save({ ...(mine ? step({ dueDate: old.dueDate || today }, { task: '' }) : free()), entries: [log((back ? 'Zurückgeholt von ' : 'Ohne Ergebnis beendet von ') + who + ': ' + t.title)], message: back ? 'Wieder bei dir. Die Aufgabe selbst bleibt unter Aufgaben bestehen.' : 'Die Aufgabe „' + cut(t.title, 100) + '“ endete ohne Ergebnis. Der Schritt ist wieder bei dir.' });
+      if (v.status !== 'done') no(409, 'Diese Aufgabe ist noch nicht abgeschlossen.');
+      // Wie „Erledigt“: Das Ergebnis zählt als Neuigkeit, daraus leitet das CRM den nächsten Schritt ab.
+      const text = block(v.result, 20000), entry = entryRow({ kind: 'Notiz', text: 'Erledigt: ' + t.step + (text ? '\nErgebnis: ' + (text.length > 3400 ? text.slice(0, 3400) + '… (vollständig in der Aufgabe)' : text) : '') }, who, 'Aufgabe ' + t.id + ' · ' + t.title);
+      return save({ ...(mine ? step({ nextStep: '', dueDate: '' }, { task: '', stepAt: new Date(Date.parse(nowIso()) - 3600000).toISOString() }) : free()), entries: [entry], draft: !isClosed(old), message: 'Ergebnis von ' + who + ' steht in der Akte.' });
+    }
     if (isClosed(old)) no(409, 'Dieser Vorgang ist schon abgeschlossen.');
+    if (b.action === 'today-give') {
+      const id = Number(v.task), title = line(v.title, 150), who = line(v.assignee, 120); if (!(id > 0) || !title || !who) no(400, 'Aufgabe fehlt.');
+      if (taskOf(old)) no(409, 'Dieser Vorgang ist schon abgegeben.'); if (!old.nextStep) no(409, 'Der Stand hat sich geändert. Bitte die Seite neu öffnen.');
+      const t = { id, title, who, kind: line(v.kind, 20), step: old.nextStep };
+      return save({ ...step({}, { task: JSON.stringify(t) }), entries: [entryRow({ kind: STEP_CHANGE, text: 'Abgegeben an ' + doer(t) + ': ' + title }, author, 'Aufgabe ' + id)], message: 'Abgegeben an ' + doer(t) + '. Das Ergebnis kommt hierher zurück.' });
+    }
     if (b.action === 'today-mail') {
       const c = state.contactById.get(Number(old.contactId)), due = addDays(today, FOLLOW_UP_DAYS), watched = rows('Read Mailboxes').length > 0, name = c?.name || c?.company || 'dem Kunden';
       // Mit Postfach trägt der Abgleich die gesendete E-Mail ein und prüft, ob sie hinausging; ohne steht sie gleich im Verlauf.

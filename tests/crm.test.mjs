@@ -386,6 +386,40 @@ test("Heute dran: gemeinsame Regeln wortgleich, Entwürfe ohne Läufe und ohne V
 });
 
 const LI_URL = "https://www.linkedin.com/feed/update/urn:li:activity:7000000000000000001/";
+const GIVEN = (o = {}) => JSON.stringify({ id: 12, title: "Angebot ausarbeiten", who: "Bernd", kind: "agent", step: "Bei Erika nachfragen", ...o });
+test("Abgeben: Vorlage ohne Adressen, verknüpfen, Ergebnis zurück in die Akte", () => {
+  const seed = TODAY_SEED({ dueDate: TODAY }, [{ kind: "E-Mail", text: "Bitte an erika@example.org, Tel. +49 30 1234567.", date: "2026-12-18" }, { kind: "Frage", text: "Welches Budget?", date: "2026-12-19" }, { kind: "Nächster Schritt", text: "intern", date: "2026-12-19" }]), d = db(seed);
+  const today = (level = "editor") => section(d.page(level, { action: "describe", page: "today" }), "today"), act = (action, rowId, values, level = "editor") => d.page(level, { action, page: "today", rowId, values });
+  const h = today().items[0].handover; assert.deepEqual([h.label, h.action, h.title, h.due, h.note], ["Abgeben", "today-give", "Bei Erika nachfragen", TODAY, "text"]);
+  assert.match(h.description, /Beispiel GmbH · Erika Muster · Workshop, Stufe Interesse \(Vorgang 1\)/); assert.match(h.description, /Welches Budget\?/); assert.doesNotMatch(h.description, /erika@|1234567|intern/); assert.equal(today("reader").items[0].handover, undefined);
+  const task = { task: "12", title: "Angebot ausarbeiten", assignee: "Vertrieb", kind: "team", status: "open", result: "" };
+  assert.equal(act("today-give", "1", task, "reader").status, 403); assert.equal(act("today-give", "1", { ...task, task: "x" }).status, 400);
+  assert.match(act("today-give", "1", task).message, /^Abgegeben an Team Vertrieb\./); assert.equal(act("today-give", "1", task).status, 409, "nicht zweimal");
+  assert.equal(d.t.Entries.at(-1).text, "Abgegeben an Team Vertrieb: Angebot ausarbeiten"); assert.equal(d.t.Deals[0].nextStep, "Bei Erika nachfragen");
+  const page = d.page("editor", { action: "describe", page: "today" }), items = section(page, "today").items; assert.deepEqual([items.map((i) => i.id), page.counts.today, page.metrics.at(-1).value, section(page, "today").text, section(page, "next")], [["task-1"], 0, "1", "Sonst ist für heute nichts zu tun.", undefined]);
+  assert.deepEqual([items[0].task, items[0].actions], [{ id: 12, title: "Angebot ausarbeiten", assignee: "Vertrieb", kind: "team", action: "today-result" }, [{ label: "Zurückholen", action: "today-back" }]]); assert.deepEqual([today("reader").items[0].task.action, today("reader").items[0].actions], [undefined, []]);
+  assert.equal(section(d.page("editor", { action: "describe", page: "deals", item: "1" }), "glance").items.find((i) => i.label === "Abgegeben an").value, "Team Vertrieb: Angebot ausarbeiten");
+  const done = { ...task, status: "done", result: "# Angebot\nWorkshop, zwei Tage." };
+  assert.equal(act("today-result", "task-1", { ...done, status: "review" }).status, 409, "erst nach der Abnahme"); assert.equal(act("today-result", "task-1", { ...done, task: "13" }).status, 409); assert.equal(act("today-result", "task-1", done, "reader").status, 403);
+  assert.match(d.tool({ action: "search" }).deals[0].handedTo, /^Team Vertrieb$/); assert.equal(act("today-result", "task-1", done).message, "Ergebnis von Team Vertrieb steht in der Akte."); assert.equal(act("today-result", "task-1", done).status, 409, "ein zweiter Tab trägt nichts doppelt ein");
+  const e = d.t.Entries.at(-1); assert.deepEqual([e.text, e.author, e.source, e.kind], ["Erledigt: Bei Erika nachfragen\nErgebnis: # Angebot\nWorkshop, zwei Tage.", "Team Vertrieb", "Aufgabe 12 · Angebot ausarbeiten", "Notiz"]);
+  assert.deepEqual([d.t.Deals[0].task, d.t.Deals[0].nextStep, d.t.Deals[0].dueDate], ["", "", ""]); assert.match(today().items[0].text, /Ergebnis: # Angebot/);
+});
+
+test("Abgeben: Neues vom Kunden geht vor, zurückholen, abbrechen, beendeter Vorgang", () => {
+  const act = (action, deal = {}, values = {}, entries = []) => { const d = db(TODAY_SEED({ task: GIVEN(), stepAt: AT("2027-01-03"), ...deal }, entries)), r = d.page("editor", { action, page: "today", rowId: "task-1", values }); return { d, r, row: d.t.Deals[0], last: d.t.Entries.at(-1), items: section(d.page("editor", { action: "describe", page: "today" }), "today").items }; };
+  assert.deepEqual(due(TODAY_SEED({ task: GIVEN(), dueDate: TODAY })).items.map((i) => i.id), ["task-1"], "auch fällig bleibt es abgegeben");
+  assert.deepEqual(due(TODAY_SEED({ task: GIVEN() }, [{ kind: "E-Mail", date: "2027-01-02", author: SYNC, source: "E-Mail vom 02.01.2027 von Erika" }])).items.map((i) => [i.id, i.reason])[0], ["1", "Was ist als Nächstes zu tun?"]);
+  const own = due(TODAY_SEED({ task: GIVEN(), nextStep: "Erika zurückrufen", dueDate: TODAY })).items; assert.deepEqual([own.map((i) => i.id), own[0].handover], [["1", "task-1"], undefined], "ein neuer Schritt gehört uns, aber nur eine Aufgabe je Vorgang");
+  let x = act("today-back"); assert.deepEqual([x.row.task, x.row.nextStep, x.items.map((i) => i.id), x.last.text], ["", "Bei Erika nachfragen", ["1"], "Zurückgeholt von Bernd: Angebot ausarbeiten"]); assert.ok(x.items[0].handover);
+  x = act("today-result", {}, { task: "12", status: "cancelled" }); assert.deepEqual([x.row.task, x.row.nextStep, x.items.map((i) => i.id)], ["", "Bei Erika nachfragen", ["1"]]); assert.match(x.r.message, /ohne Ergebnis/);
+  x = act("today-result", { nextStep: "Erika zurückrufen", dueDate: "2027-01-20" }, { task: "12", status: "done", result: "x".repeat(9000) }); assert.deepEqual([x.row.nextStep, x.row.dueDate, x.row.task], ["Erika zurückrufen", "2027-01-20", ""], "der neue Schritt bleibt"); assert.match(x.last.text, /… \(vollständig in der Aufgabe\)$/); assert.ok(x.last.text.length < 4000);
+  x = act("today-result", { stage: "Beendet" }, { task: "12", status: "done", result: "Fertig" }); assert.deepEqual([x.row.task, x.row.stage, x.items.length], ["", "Beendet", 0]); assert.match(x.last.text, /Ergebnis: Fertig/);
+  // Der Lauf fasst Abgegebenes nicht an, nach dem Ergebnis setzt er den nächsten Schritt.
+  assert.equal(draft(TODAY_SEED({ task: GIVEN(), dueDate: TODAY }), null, { step: () => assert.fail("kein Modellaufruf") }).calls.length, 0);
+  for (const task of ["", null, "kaputt", "{}"]) assert.equal(due(TODAY_SEED({ task, dueDate: TODAY })).items[0].id, "1");
+});
+
 const LI_SEED = (deal = {}, entries = [], contact = {}) => { const s = TODAY_SEED({ title: "Wunschkontakt", stage: "Wunschkontakt", nextStep: "Bei LinkedIn kommentieren", dueDate: TODAY, ...deal }, entries, { MailRuns: [{ id: 1, kind: "settings", drafts: "on" }] }); Object.assign(s.Contacts[0], { linkedin: "https://www.linkedin.com/in/erika-m", ...contact }); return s; };
 const NOTICE = { kind: "LinkedIn", text: "Kommentar zu deinem Beitrag: „Es fehlt an Zuständigkeit.“", date: "2027-01-03", author: SYNC, source: "LinkedIn Kommentar: " + LI_URL, createdAt: AT(TODAY, "00:46") };
 
