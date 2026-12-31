@@ -17,7 +17,7 @@ const str = { type: 'string' }, int = { type: 'integer' }, obj = properties => (
 const SCHEMA = obj({ merged: { type: 'array', items: obj({ entries: { type: 'array', items: int }, text: str }) }, answers: { type: 'array', items: obj({ question: int, text: str }) } });
 const calls = state.deals.map(d => {
   const all = state.entriesOf(d.id), own = all.filter(e => e.author === AUTHOR).sort((a, b) => Number(a.id) - Number(b.id)), mails = own.filter(e => e.kind === 'E-Mail' && e.date === yesterday).slice(0, 20);
-  const after = q => all.filter(e => Number(e.id) > Number(q.id) && !['Frage', STAGE_CHANGE].includes(e.kind));
+  const after = q => all.filter(e => Number(e.id) > Number(q.id) && e.kind !== 'Frage' && !isLog(e));
   // Eine offene Frage nur, wenn seit gestern etwas dazugekommen ist: sonst fragt jede Nacht dasselbe Modell dasselbe.
   const merge = gate.mode !== 'night' && mails.length > 1 ? mails : [], questions = own.filter(e => isOpenQuestion(e) && after(e).some(isNew)).slice(0, 5);
   if (!merge.length && !questions.length) return null;

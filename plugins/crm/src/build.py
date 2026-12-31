@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.8.0'
+VERSION = '1.9.0'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
 CORE = src('core.js')
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
@@ -333,18 +333,35 @@ b_n.append(note("""## 📇 CRM - Lage
 **Configuration:** `dailyCalls` (Tageslimit, solange keins eingestellt ist), `maxCalls` (Aufrufe je Lauf).""", 400))
 brief_wf = {'name': '📇 CRM - Lage', 'description': 'Fasst nachts je Unternehmen zusammen, worum es geht, was offen ist und was als Nächstes ansteht (Plugin crm).', 'nodes': b_n, 'connections': b_c, 'settings': OWN}
 
-# Entwürfe für „Heute dran“: nachts nach der Lage, nach einem Abgleich mit neuen Einträgen und nach einer Aktion auf der Seite
+REQUESTS = "const { calls } = $json;\nreturn calls.length ? calls.map(c => ({ json: { write: true, ...c.request } })) : [{ json: { write: false } }];"
+# „Heute dran“ vorbereiten: nachts nach der Lage, nach einem Abgleich mit neuen Einträgen und nach einer Aktion auf der Seite
 d_n, d_c = [], {}
 d_n += [{'name': 'Every Night', 'type': 'n8n-nodes-base.scheduleTrigger', 'typeVersion': 1.2, 'position': [0, -100], 'parameters': {'rule': {'interval': [{'field': 'cronExpression', 'expression': '20 2 * * *'}]}}}, passthrough('Start', [0, 100]),
         config([220, 0], dailyCalls=40, maxCalls=20), settings([440, 0]), usage([660, 0]), read('Mailboxes', [880, 0]), read('Contacts', [1100, 0]), read('Deals', [1320, 0]), read('Entries', [1540, 0]),
-        code('Plan Drafts', CORE + src('brief-common.js') + src('agenda.js') + src('draft-plan.js'), [1760, 0]), code('Requests', "const { calls } = $json;\nreturn calls.length ? calls.map(c => ({ json: { write: true, ...c.request } })) : [{ json: { write: false } }];", [1980, 0]), iff('Any Draft?', '={{ $json.write === true }}', [2200, 0]),
-        call('Write Drafts', 'WORKFLOW:Model Text', [2420, -100], onError='continueRegularOutput'), code('Apply Drafts', MAIL + src('draft-apply.js'), [2640, -100]),
-        code('Usage Row', "return [{ json: { id: -1, row: $('Apply Drafts').first().json.usage } }];", [2860, -100]), upsert('Save Usage', 'MailRuns', USAGE, [3080, -100]),
-        code('Draft Rows', "const l = $('Apply Drafts').first().json.saves;\nreturn l.length ? l.map(x => ({ json: { write: true, ...x } })) : [{ json: { write: false } }];", [3300, -100]), iff('Write Rows?', '={{ $json.write === true }}', [3520, -100]), upsert('Save Drafts', 'Deals', [('stepAt', 'string')] + DRAFT, [3740, -200])]
+        # Zuerst den nächsten Schritt nachführen, dann für alles, was heute zu tun ist, den Text schreiben.
+        code('Plan Steps', CORE + src('brief-common.js') + src('agenda.js') + src('step-plan.js'), [1760, 0]), code('Step Requests', REQUESTS, [1980, 0]), iff('Any Step?', '={{ $json.write === true }}', [2200, 0]),
+        call('Choose Steps', 'WORKFLOW:Model Text', [2420, -200], onError='continueRegularOutput'), code('Apply Steps', MAIL + src('brief-common.js') + src('agenda.js') + src('step-apply.js'), [2640, 0]),
+        {**read('Deals', [2860, 0]), 'name': 'Read Deals Now'},
+        code('Step Rows', """// Hat in der Zwischenzeit jemand den Vorgang geändert, gilt dessen Stand.
+const now = new Map($('Read Deals Now').all().map(x => [Number(x.json.id), x.json])), seen = new Map($('Read Deals').all().map(x => [Number(x.json.id), x.json])), as = d => JSON.stringify(['stage', 'nextStep', 'dueDate', 'stepAt', 'mailedAt'].map(k => String(d?.[k] ?? '')));
+const l = $('Apply Steps').first().json.saves.filter(s => now.has(Number(s.id)) && as(now.get(Number(s.id))) === as(seen.get(Number(s.id))));
+return l.length ? l.map(x => ({ json: { write: true, ...x } })) : [{ json: { write: false } }];""", [3080, 0]), iff('Write Steps?', '={{ $json.write === true }}', [3300, 0]),
+        upsert('Save Steps', 'Deals', [(c, 'string') for c in ('nextStep', 'dueDate', 'stepAt', 'mailedAt')] + DRAFT, [3520, -200]),
+        code('Log Rows', """const day = $now.toFormat('yyyy-MM-dd'), l = $('Step Rows').all().map(x => x.json).filter(s => s.log);
+return l.length ? l.map(s => ({ json: { write: true, id: -1, row: { dealId: Number(s.id), kind: 'Nächster Schritt', text: s.log, date: day, author: 'CRM', source: '', answer: '', answeredBy: '', answeredAt: '' } } })) : [{ json: { write: false } }];""", [3740, -200]), iff('Write Log?', '={{ $json.write === true }}', [3960, -200]), upsert('Save Log', 'Entries', ENTRIES, [4180, -300]),
+        code('Plan Drafts', CORE + src('brief-common.js') + src('agenda.js') + src('draft-plan.js'), [4400, 0]), code('Requests', REQUESTS, [4620, 0]), iff('Any Draft?', '={{ $json.write === true }}', [4840, 0]),
+        call('Write Drafts', 'WORKFLOW:Model Text', [5060, -200], onError='continueRegularOutput'), code('Apply Drafts', MAIL + src('draft-apply.js'), [5280, 0]),
+        code('Usage Row', "const row = $('Apply Drafts').first().json.usage;\nreturn [{ json: { write: row.calls > 0, id: -1, row } }];", [5500, 0]), iff('Any Usage?', '={{ $json.write === true }}', [5720, 0]), upsert('Save Usage', 'MailRuns', USAGE, [5940, -200]),
+        code('Draft Rows', "const l = $('Apply Drafts').first().json.saves;\nreturn l.length ? l.map(x => ({ json: { write: true, ...x } })) : [{ json: { write: false } }];", [6160, 0]), iff('Write Rows?', '={{ $json.write === true }}', [6380, 0]), upsert('Save Drafts', 'Deals', [('stepAt', 'string')] + DRAFT, [6600, -200]),
+        code('Result', """// Für die Seite: der neue Schritt und ob ein Text entstand.
+const s = $('Step Rows').first().json, text = $('Apply Drafts').first().json.saves.some(x => { try { return !!JSON.parse(x.row.draft).text; } catch { return false; } });
+return [{ json: { ...(s.write ? { nextStep: s.row.nextStep, dueDate: s.row.dueDate } : {}), text } }];""", [6820, 0])]
 for t in ('Every Night', 'Start'): link(d_c, t, 'Configuration')
-chain(d_c, 'Configuration', 'Read Settings', 'Read Usage', 'Read Mailboxes', 'Read Contacts', 'Read Deals', 'Read Entries', 'Plan Drafts', 'Requests', 'Any Draft?', 'Write Drafts', 'Apply Drafts', 'Usage Row', 'Save Usage', 'Draft Rows', 'Write Rows?', 'Save Drafts')
+chain(d_c, 'Configuration', 'Read Settings', 'Read Usage', 'Read Mailboxes', 'Read Contacts', 'Read Deals', 'Read Entries', 'Plan Steps', 'Step Requests', 'Any Step?')
+link(d_c, 'Any Step?', 'Choose Steps', 'Apply Steps'); chain(d_c, 'Choose Steps', 'Apply Steps', 'Read Deals Now', 'Step Rows', 'Write Steps?'); link(d_c, 'Write Steps?', 'Save Steps', 'Plan Drafts'); chain(d_c, 'Save Steps', 'Log Rows', 'Write Log?'); link(d_c, 'Write Log?', 'Save Log', 'Plan Drafts')
+chain(d_c, 'Save Log', 'Plan Drafts', 'Requests', 'Any Draft?'); link(d_c, 'Any Draft?', 'Write Drafts', 'Apply Drafts'); chain(d_c, 'Write Drafts', 'Apply Drafts', 'Usage Row', 'Any Usage?'); link(d_c, 'Any Usage?', 'Save Usage', 'Draft Rows'); chain(d_c, 'Save Usage', 'Draft Rows', 'Write Rows?'); link(d_c, 'Write Rows?', 'Save Drafts', 'Result'); chain(d_c, 'Save Drafts', 'Result')
 d_n.append(note("""## 📇 CRM - Entwürfe
-**Funktion:** bereitet die Seite *Heute dran* vor. Für jeden fälligen Vorgang schreibt sie eine E-Mail vor oder schlägt nach Neuigkeiten den nächsten Schritt vor. Verschickt wird nichts, geändert auch nicht: Gespeichert werden nur `draft`, `draftKey` und `stepAt` in *plugin crm · Deals*.
+**Funktion:** bereitet die Seite *Heute dran* vor. Erst führt sie nach Neuigkeiten den nächsten Schritt samt Termin nach (*Plan Steps* bis *Save Log*), dann schreibt sie für alles, was heute zu tun ist, eine E-Mail vor. Verschickt wird nichts. Jede Änderung am nächsten Schritt steht mit dem alten im Verlauf (Art *Nächster Schritt*, Autor *CRM*); ein vereinbarter Termin bleibt, solange der Schritt noch passt. Hat inzwischen jemand den Vorgang geändert, gilt dessen Stand (*Step Rows*).
 
 **Wann:** nachts um 2:20 Uhr, nach einem E-Mail-Abgleich mit neuen Einträgen, beim Speichern der Einstellungen und mit `dealId` nach einer Aktion auf der Seite (dann nur dieser Vorgang).
 
@@ -352,12 +369,12 @@ d_n.append(note("""## 📇 CRM - Entwürfe
 
 **LinkedIn:** Schritte mit dem Wort „LinkedIn“ und Benachrichtigungen bekommen einen kurzen Text statt einer E-Mail. Für fremde Beiträge fügt der Benutzer den Text ein (`post`, `thought`), sonst gibt es keinen Aufruf.
 
-**Kosten:** ein Aufruf von *Model Text* (Systemmodell *Schnell*) je fälligem Vorgang, erneut nur, wenn sich sein Stand geändert hat (`draftKey`). Zählt zum Tageslimit.
+**Kosten:** ein Aufruf von *Model Text* (Systemmodell *Schnell*) je Vorgang mit Neuigkeiten und einer je fälligem Entwurf, erneut nur, wenn sich der Stand geändert hat (`draftKey`). Zählt zum Tageslimit.
 
-**Schutz:** keine E-Mail-Adressen und Telefonnummern an das Modell, keine Werkzeuge. Links und Zahlen, die nicht im CRM stehen, verwerfen den Text.
+**Schutz:** keine E-Mail-Adressen und Telefonnummern an das Modell, keine Werkzeuge. Links und Zahlen, die nicht im CRM stehen, verwerfen Text oder Schritt; dann fragt die Seite.
 
-**Configuration:** `dailyCalls` (Tageslimit, solange keins eingestellt ist), `maxCalls` (Entwürfe je Lauf).""", 520))
-draft_wf = {'name': '📇 CRM - Entwürfe', 'description': 'Schreibt für fällige Vorgänge E-Mails vor und schlägt nach Neuigkeiten den nächsten Schritt vor; verschickt nie etwas (Plugin crm).', 'nodes': d_n, 'connections': d_c, 'settings': OWN}
+**Configuration:** `dailyCalls` (Tageslimit, solange keins eingestellt ist), `maxCalls` (Aufrufe je Lauf, für Schritte und Entwürfe getrennt).""", 600))
+draft_wf = {'name': '📇 CRM - Entwürfe', 'description': 'Setzt nach Neuigkeiten den nächsten Schritt und schreibt für fällige Vorgänge E-Mails vor; verschickt nie etwas (Plugin crm).', 'nodes': d_n, 'connections': d_c, 'settings': OWN}
 
 # ---------------- Seiten ----------------
 pn, pc = [], {}
@@ -391,8 +408,10 @@ const id = p.open === 'deal' ? $('Save Deal').first().json.id : p.open ? $('Save
 return [{ json: { write: p.draft === true, dealId: p.deal?.id ?? 0, ...(p.ask ?? {}), status: 200, body: { version: 1, message: p.message, ...(id !== null ? { open: { page: { deal: 'deals', contact: 'contacts', company: 'companies' }[p.open], item: String(id) } } : {}) } } }];""")
 # Neuer Schritt auf „Heute dran“: Der Entwurf entsteht gleich, die Seite zeigt ihn mit der Antwort. Scheitert er, bleibt die Änderung trotzdem gespeichert.
 pn += [iff('Draft Now?', '={{ $json.write === true }}', [3520, 200]), call('Draft Deal', 'PLUGIN_WORKFLOW:Drafts', [3740, 200], onError='continueRegularOutput'), code('Drafted', """// Wer einen Beitrag einfügt, wartet auf den Entwurf: Fehlt er, eine Meldung statt einer leeren Seite; das Eingefügte bleibt stehen.
-const text = x => { try { return JSON.parse(x.json.draft).text; } catch { return ''; } };
-return $('Plan Request').first().json.ask && !$input.all().some(text) ? [{ json: { status: 502, body: { version: 1, error: 'Gerade kein Entwurf möglich (Modell nicht erreichbar oder Tageslimit erreicht). Bitte später erneut versuchen.' } } }] : $('Saved').all();""", [3960, 200])]
+const p = $('Plan Request').first().json, r = $input.first()?.json ?? {}, on = String(r.dueDate ?? '').split('-').reverse().join('.');
+// Nach „Erledigt“ oder einem Eintrag gleich sagen, wie es weitergeht.
+if (!p.ask && r.nextStep) return $('Saved').all().map(x => ({ json: { ...x.json, body: { ...x.json.body, message: x.json.body.message + (r.dueDate > $now.toFormat('yyyy-MM-dd') ? ' Wieder dran am ' + on : ' Als Nächstes') + ': ' + r.nextStep.replace(/[.\\s]+$/, '') + '.' } } }));
+return p.ask && !r.text ? [{ json: { status: 502, body: { version: 1, error: 'Gerade kein Entwurf möglich (Modell nicht erreichbar oder Tageslimit erreicht). Bitte später erneut versuchen.' } } }] : $('Saved').all();""", [3960, 200])]
 link(pc, 'Saved', 'Draft Now?'); link(pc, 'Draft Now?', 'Draft Deal', 'Respond'); chain(pc, 'Draft Deal', 'Drafted', 'Respond')
 link(pc, 'Route', 'Prepare Contact', 'Deals To Delete', 'Describe', 'Mailbox Call', 'Settings Row', 'Respond'); link(pc, 'Sync Now?', 'Start Sync', 'Respond')
 pn.append(note("""## 📇 CRM - Seite
@@ -409,7 +428,7 @@ bundle = {'format': 1, 'id': 'crm', 'name': 'CRM', 'version': VERSION, 'pluginAp
   'description': 'Einfaches CRM im Hauptmenü: Heute dran mit fertigen Entwürfen für E-Mail und LinkedIn, Unternehmen mit Personen, Vorgängen, nächstem Schritt, gemeinsamem Verlauf und offenen Fragen zum Beantworten. Hält sich auf Wunsch aus E-Mail-Postfächern aktuell: sofort, stündlich oder nachts. Rechte je Benutzer; KI-Mitarbeiter arbeiten über das Werkzeug Crm mit.',
   'requires': ['WORKFLOW:Autonomy Gate', 'WORKFLOW:Model Text', 'TABLE:Personnel', 'CREDENTIAL:Portal Header Auth', 'CREDENTIAL:n8n API', 'CONFIG:n8n API Base URL'],
   'access': {'internet': ['IMAP-Server der verbundenen Postfächer (nur lesend)'], 'coreData': ['Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)', 'Name und Recht des angemeldeten Benutzers (vom Portal)', 'n8n-API: Zugang und Lese-Workflow je Postfach anlegen', 'E-Mail-Adressen der KI-Mitarbeiter (gelten beim Abgleich als intern)'],
-             'notes': ['Speichert Kontaktdaten und Kundenverlauf in eigenen Tabellen dieser Installation.', 'E-Mail-Abgleich nur mit verbundenem Postfach: Text möglicher Kunden-E-Mails geht an das Systemmodell Schnell (Kosten je Aufruf, Tageslimit einstellbar); danach wird er hier gelöscht.', 'Lage je Unternehmen (mit verbundenem Postfach an, sonst aus, umschaltbar): Vorgänge und Verlauf gehen nachts an das Systemmodell Schnell, ohne E-Mail-Adressen und Telefonnummern.', 'Entwürfe für „Heute dran“ (Voreinstellung wie die Lage, umschaltbar): dieselben Angaben, ein Aufruf je fälligem Vorgang; das Plugin verschickt nie etwas.', 'LinkedIn: kein Zugriff auf LinkedIn. Aus dem Postfach werden nur Benachrichtigungen zu Personen aus dem CRM eingetragen; eingefügte Beiträge gehen für den Entwurf an das Systemmodell Schnell.', 'Läufe werden nicht gespeichert.']},
+             'notes': ['Speichert Kontaktdaten und Kundenverlauf in eigenen Tabellen dieser Installation.', 'E-Mail-Abgleich nur mit verbundenem Postfach: Text möglicher Kunden-E-Mails geht an das Systemmodell Schnell (Kosten je Aufruf, Tageslimit einstellbar); danach wird er hier gelöscht.', 'Lage je Unternehmen (mit verbundenem Postfach an, sonst aus, umschaltbar): Vorgänge und Verlauf gehen nachts an das Systemmodell Schnell, ohne E-Mail-Adressen und Telefonnummern.', '„Heute dran“ (Voreinstellung wie die Lage, umschaltbar): Mit denselben Angaben setzt das Modell nach Neuigkeiten den nächsten Schritt und schreibt E-Mails vor; das Plugin verschickt nie etwas.', 'LinkedIn: kein Zugriff auf LinkedIn. Aus dem Postfach werden nur Benachrichtigungen zu Personen aus dem CRM eingetragen; eingefügte Beiträge gehen für den Entwurf an das Systemmodell Schnell.', 'Läufe werden nicht gespeichert.']},
   'menu': {'label': 'CRM', 'pages': [{'key': 'today', 'label': 'Heute dran'}, {'key': 'companies', 'label': 'Unternehmen'}, {'key': 'deals', 'label': 'Vorgänge'}, {'key': 'questions', 'label': 'Offene Fragen'}, {'key': 'contacts', 'label': 'Kontakte'}],
            'levels': {'reader': 'Unternehmen, Vorgänge, Fragen und Kontakte ansehen.', 'editor': 'Zusätzlich anlegen, ändern und Fragen beantworten.', 'manager': 'Zusätzlich Vorgänge und Kontakte endgültig löschen.'}},
   'tables': [{'key': k, 'columns': [{'name': c, 'type': t} for c, t in cols]} for k, cols in [('Contacts', CONTACTS + BRIEF), ('Deals', DEALS + DRAFT), ('Entries', ENTRIES + [('mailId', 'string')]), ('Mailboxes', MAILBOX + MAILBOX_STATE + [('lastMailAt', 'string')]), ('Mails', MAILS), ('MailRuns', RUNS + [('mode', 'string'), ('dailyCalls', 'number'), ('day', 'string'), ('brief', 'string'), ('drafts', 'string'), ('style', 'string')])]],
