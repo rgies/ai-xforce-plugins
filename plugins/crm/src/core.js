@@ -3,7 +3,9 @@ const WISH = 'Wunschkontakt'; // Jemand, den ihr kennenlernen wollt: noch kein l
 const STAGES = [WISH, 'Kontakt', 'Interesse', 'Angebot', 'Beauftragt', 'Geleistet', 'Abgerechnet', 'Bezahlt', 'Beendet'];
 const CLOSED = ['Bezahlt', 'Beendet'];
 const KINDS = ['Telefonat', 'E-Mail', 'Termin', 'LinkedIn', 'Notiz', 'Frage'];
-const STAGE_CHANGE = 'Stufenwechsel';
+const STAGE_CHANGE = 'Stufenwechsel', STEP_CHANGE = 'Nächster Schritt';
+/** Vermerke des CRM über eigene Änderungen: Sie stehen im Verlauf, sind aber keine Neuigkeit vom Kunden. */
+const isLog = e => e.kind === STAGE_CHANGE || e.kind === STEP_CHANGE;
 const line = (v, n) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
 const block = (v, n) => String(v ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, n);
 const norm = v => line(v, 4000).toLowerCase().replace(/[\s?!.,;:„“"'–-]+/g, ' ').trim();

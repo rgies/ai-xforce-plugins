@@ -269,14 +269,15 @@ test("Heute dran: wann ein Vorgang dran ist und warum", () => {
   assert.equal(reason({ dueDate: "2027-01-04" }), "Heute"); assert.equal(reason({ dueDate: "2027-01-01" }), "Fällig seit 3 Tagen"); assert.equal(reason({ dueDate: "2027-01-05" }), "05.01.2027");
   assert.equal(reason({}), "Offen seit 15 Tagen"); assert.equal(reason({ stepAt: AT("2027-01-03") }), "05.01.2027", "eigener Schritt ohne Termin: nach zwei Tagen");
   assert.equal(reason({ nextStep: "Auf Antwort von Erika warten", stepAt: AT("2026-12-28") }), "Keine Antwort seit 7 Tagen"); assert.equal(reason({ nextStep: "Auf Antwort von Erika warten", stepAt: AT("2026-12-29") }), "05.01.2027");
-  assert.equal(reason({ nextStep: "" }), "Kein nächster Schritt");
+  assert.equal(reason({ nextStep: "" }), "Was ist als Nächstes zu tun?");
   assert.equal(reason({ stage: "Abgerechnet", nextStep: "" }, [{ kind: "Stufenwechsel", text: "Geleistet → Abgerechnet", date: "2026-12-01" }]), "Zahlung offen seit 34 Tagen"); assert.equal(reason({ stage: "Abgerechnet", nextStep: "" }, [{ kind: "Stufenwechsel", text: "Geleistet → Abgerechnet", date: "2026-12-10" }]), "09.01.2027");
   const mail = { kind: "E-Mail", date: "2027-01-02", author: SYNC, source: "E-Mail vom 02.01.2027 von Erika: „Termin“", createdAt: AT("2027-01-03") };
   assert.equal(reason({ stepAt: AT("2027-01-03"), nextStep: "Erika antworten", dueDate: "2027-01-03" }, [mail]), "Wartet seit 2 Tagen auf Antwort");
-  assert.equal(reason({}, [mail]), "Neues: Passt der nächste Schritt noch?", "der Abgleich trug etwas ein und ließ den Schritt stehen"); assert.equal(reason({ dueDate: "2027-03-01" }, [mail]), "Neues: Passt der nächste Schritt noch?", "auch ein ruhender Vorgang meldet sich");
-  assert.equal(reason({ dueDate: "2027-03-01" }, [{ ...mail, source: "E-Mail vom 02.01.2027 an Erika: „Termin“" }]), "01.03.2027", "die eigene E-Mail ist keine Neuigkeit");
+  assert.equal(reason({}, [mail]), "Was ist als Nächstes zu tun?", "der Abgleich trug etwas ein und ließ den Schritt stehen"); assert.equal(reason({ dueDate: "2027-03-01" }, [mail]), "Was ist als Nächstes zu tun?", "auch ein ruhender Vorgang meldet sich");
+  assert.equal(reason({ dueDate: "2027-03-01" }, [{ ...mail, source: "E-Mail vom 02.01.2027 an Erika: „Termin“" }]), "Was ist als Nächstes zu tun?", "selbst geantwortet, ohne die Seite zu nutzen");
+  assert.equal(reason({ nextStep: "Auf Antwort von Erika warten", dueDate: "2027-03-01" }, [{ ...mail, source: "E-Mail vom 02.01.2027 an Erika: „Termin“" }]), "01.03.2027", "die eigene E-Mail, auf deren Antwort wir warten");
   assert.equal(reason({ dueDate: "2027-03-01" }, [{ date: "2026-11-01", createdAt: AT("2027-01-03") }]), "01.03.2027", "nachgetragene alte Notiz"); assert.equal(reason({ dueDate: "2027-03-01" }, [{ kind: "Frage", text: "Budget?", date: "2027-01-02" }]), "01.03.2027", "offene Frage");
-  assert.equal(reason({ dueDate: "2027-03-01" }, [{ kind: "Frage", text: "Budget?", date: "2026-12-01", answer: "Zurückgestellt", answeredBy: "Erik", answeredAt: "2026-12-27", updatedAt: AT("2026-12-27") }]), "Neues: Passt der nächste Schritt noch?");
+  assert.equal(reason({ dueDate: "2027-03-01" }, [{ kind: "Frage", text: "Budget?", date: "2026-12-01", answer: "Zurückgestellt", answeredBy: "Erik", answeredAt: "2026-12-27", updatedAt: AT("2026-12-27") }]), "Was ist als Nächstes zu tun?");
   assert.equal(due(TODAY_SEED({ stage: "Beendet" })).items.length, 0);
   // Zeilen aus älteren Versionen: Die letzte Änderung zählt.
   assert.equal(reason({ stepAt: null, updatedAt: AT("2027-01-03") }), "05.01.2027");
@@ -287,7 +288,7 @@ test("Heute dran: Reihenfolge, Zähler, Startseite; Lesen bekommt keine Knöpfe"
   const { r, items, next } = due(seed); assert.deepEqual(items.map((i) => i.id), ["1", "2"], "wartende Kunden zuerst"); assert.deepEqual([r.counts.today, r.metrics[1].value, r.metrics[1].open.page, next.map((x) => x.id)], [2, "2", "today", ["3"]]);
   assert.equal(p.menu.pages[0].key, "today"); assert.ok(p.menu.pages.length <= 6);
   assert.ok(due(seed, "reader").items.every((i) => !i.mail && !i.field && !i.actions.length));
-  for (const action of ["today-mail", "today-later", "today-rest", "today-step", "today-note", "today-sent", "today-paid"]) assert.equal(db(seed).page("reader", { action, page: "today", rowId: "1", values: { text: "x", choice: "1" } }).status, 403);
+  for (const action of ["today-mail", "today-later", "today-rest", "today-step", "today-done", "today-sent", "today-paid"]) assert.equal(db(seed).page("reader", { action, page: "today", rowId: "1", values: { text: "x", choice: "1" } }).status, 403);
   assert.equal(section(due(TODAY_SEED({ dueDate: "2027-02-01" })).r, "today").text, "Für heute ist alles erledigt.");
 });
 
@@ -299,7 +300,10 @@ test("Heute dran: jeder Knopf setzt die nächste Wiedervorlage", () => {
   x = act("today-step", { text: "Auf Rückruf warten" }); assert.deepEqual([x.row.nextStep, x.row.dueDate, x.items.length], ["Auf Rückruf warten", "2027-01-11", 0]);
   x = act("today-step", { text: "Einladung annehmen" }); assert.deepEqual([x.row.dueDate, x.items[0].reason], [TODAY, "Heute"]);
   x = act("today-step", { text: "Bei Erika nachfragen" }, TODAY_SEED({}, [{ date: "2027-01-02" }])); assert.equal(x.items[0].reason, "Heute", "unverändert übernommen heißt bestätigt");
-  x = act("today-note", { text: "Gutes Gespräch." }); assert.deepEqual([x.d.t.Entries.at(-1).text, x.d.t.Entries.at(-1).author, x.row.dueDate], ["Gutes Gespräch.", "Erik", ""]); assert.ok(x.row.stepAt < AT(TODAY));
+  x = act("today-step", { nextStep: "Call mit Erika", dueDate: "2027-01-20" }); assert.deepEqual([x.row.nextStep, x.row.dueDate, x.items.length], ["Call mit Erika", "2027-01-20", 0]);
+  x = act("today-step", { nextStep: "Call mit Erika" }, TODAY_SEED({ nextStep: "Call mit Erika", dueDate: "2027-01-20" }, [{ date: "2027-01-02" }])); assert.equal(x.row.dueDate, "2027-01-20", "ein vereinbarter Termin bleibt"); assert.equal(act("today-step", { nextStep: "x", dueDate: "bald" }).r.status, 400);
+  x = act("today-done", { text: "Gutes Gespräch." }); assert.deepEqual([x.d.t.Entries.at(-1).text, x.d.t.Entries.at(-1).author, x.row.nextStep, x.row.dueDate, x.items[0].form.submit.action], ["Erledigt: Bei Erika nachfragen\nGutes Gespräch.", "Erik", "", "", "today-step"], "ohne Modell fragt die Seite nach dem nächsten Schritt"); assert.ok(x.row.stepAt < AT(TODAY));
+  assert.equal(act("today-done").d.t.Entries.at(-1).text, "Erledigt: Bei Erika nachfragen", "ein Klick genügt");
   assert.equal(act("today-later", { choice: "1" }, TODAY_SEED({ stage: "Beendet" })).r.status, 409); assert.equal(act("today-quatsch").r.status, 400);
 });
 
@@ -313,41 +317,70 @@ test("Heute dran: E-Mail senden; der Abgleich prüft, ob sie hinausging", () => 
   d = db(TODAY_SEED({ dueDate: "2027-01-10", mailedAt: "2027-01-03" }, [], MAILBOX)); d.page("editor", { action: "today-sent", page: "today", rowId: "1" }); assert.deepEqual([d.t.Deals[0].mailedAt, d.t.Deals[0].dueDate], ["", "2027-01-10"]);
 });
 
-/** Lauf der Entwürfe mit nachgebildetem Modell; gibt die Tabellen danach zurück. */
-const draft = (seed, answer, { set = { drafts: "on" }, used = 0, dealId } = {}) => {
-  const nodes = { Configuration: [{ dailyCalls: 40, maxCalls: 20, ...(dealId ? { dealId } : {}) }], "Read Contacts": seed.Contacts, "Read Deals": seed.Deals, "Read Entries": seed.Entries, "Read Mailboxes": [], "Read Settings": [{ id: 1, ...set }], "Read Usage": [{ id: 2, day: TODAY, calls: used }] };
-  const step = (name, extra = {}) => { const all = { ...nodes, ...extra }, $ = (n) => ({ first: () => items(all[n])[0], all: () => items(all[n]) }); return new Function("$input", "$", "$now", wf("Drafts").nodes.find((n) => n.name === name).parameters.jsCode)(null, $, $now)[0].json; };
-  const plan = step("Plan Drafts"), result = answer && plan.calls.length ? step("Apply Drafts", { "Plan Drafts": [plan], "Write Drafts": plan.calls.map((c) => ({ ref: c.request.ref, data: answer(JSON.parse(c.request.input)), usage: { inputTokens: 900, outputTokens: 200 }, costUsd: 0.0002 })) }) : null;
-  const after = structuredClone(seed); for (const s of result?.saves ?? []) Object.assign(after.Deals.find((d) => d.id === s.id), s.row); after.MailRuns = [{ id: 1, kind: "settings", ...set }];
-  return { calls: plan.calls, saves: result?.saves ?? [], usage: result?.usage, after };
+/** Lauf von „Heute dran“ mit nachgebildetem Modell: erst nächste Schritte (answer.step), dann Texte (answer); gibt die Tabellen danach zurück. */
+const draft = (seed, answer, { set = { drafts: "on" }, used = 0, dealId, step: choose, ask = {}, meanwhile } = {}) => {
+  const nodes = { Configuration: [{ dailyCalls: 40, maxCalls: 20, ...(dealId ? { dealId } : {}), ...ask }], "Read Contacts": seed.Contacts, "Read Deals": seed.Deals, "Read Entries": seed.Entries, "Read Mailboxes": [], "Read Settings": [{ id: 1, ...set }], "Read Usage": [{ id: 2, day: TODAY, calls: used }] };
+  const run = (name) => nodes[name] = new Function("$input", "$", "$now", wf("Drafts").nodes.find((n) => n.name === name).parameters.jsCode)(null, (n) => ({ first: () => items(nodes[n])[0], all: () => items(nodes[n]) }), $now).map((x) => x.json);
+  const model = (calls, f) => calls.map((c) => ({ ref: c.request.ref, ...(f ? { data: f(JSON.parse(c.request.input)), usage: { inputTokens: 900, outputTokens: 200 }, costUsd: 0.0002 } : {}) }));
+  const [steps] = run("Plan Steps"); nodes["Choose Steps"] = model(steps.calls, choose); run("Apply Steps");
+  const after = structuredClone(seed); meanwhile?.(after); nodes["Read Deals Now"] = structuredClone(after.Deals);
+  for (const x of run("Step Rows")) if (x.write) Object.assign(after.Deals.find((d) => d.id === x.id), x.row); run("Log Rows"); for (const x of nodes["Log Rows"]) if (x.write) after.Entries.push({ id: 900 + after.Entries.length, ...x.row, createdAt: AT(TODAY) });
+  const [plan] = run("Plan Drafts"); nodes["Write Drafts"] = model(plan.calls, answer); const [result] = run("Apply Drafts");
+  for (const x of result.saves) Object.assign(after.Deals.find((d) => d.id === x.id), x.row); after.MailRuns = [{ id: 1, kind: "settings", ...set }];
+  return { steps: steps.calls, calls: plan.calls, saves: result.saves, usage: result.usage, after, deal: after.Deals[0], log: after.Entries.filter((e) => e.kind === "Nächster Schritt") };
 };
 const LETTER = { art: "mail", betreff: "Workshop", text: "Hallo Erika,\n\npasst dir ein Termin im Januar?\n\nLiebe Grüße\n[Name]", hinweis: "" };
 
 test("Entwürfe: nur für Fällige, nur nach einer Änderung, ohne Adressen; Name des Betrachters eingesetzt", () => {
   const seed = TODAY_SEED({}, [{ kind: "E-Mail", text: "Bitte an erika@example.org, Tel. +49 30 1234567.", date: "2026-12-18" }]), r = draft(seed, () => LETTER);
   assert.equal(r.calls.length, 1); assert.doesNotMatch(r.calls[0].request.input, /@example|1234567/); assert.deepEqual([r.usage.calls, r.usage.cost], [1, 0.0002]);
-  const item = due(r.after).items[0]; assert.deepEqual([item.mail.to, item.mail.subject, item.mail.action, item.field], ["erika@example.org", "Workshop", "today-mail", undefined]); assert.match(item.mail.body, /Liebe Grüße\nErik$/);
+  const item = due(r.after).items[0]; assert.deepEqual([item.mail.to, item.mail.subject, item.mail.action, item.form, item.actions.map((a) => a.label)], ["erika@example.org", "Workshop", "today-mail", undefined, ["Erledigt", "Später", "Ruht"]]); assert.match(item.mail.body, /Liebe Grüße\nErik$/);
   assert.equal(draft(r.after, null).calls.length, 0, "unverändert: kein Aufruf"); assert.equal(draft(r.after, null, { set: { drafts: "on", style: "Per Sie." } }).calls.length, 1, "neuer Stil");
   const changed = structuredClone(r.after); changed.Deals[0].nextStep = "Etwas anderes"; assert.equal(due(changed).items[0].mail, undefined, "veralteter Entwurf wird nicht gezeigt");
-  assert.equal(draft(TODAY_SEED({ dueDate: "2027-02-01" }), null).calls.length, 0); assert.equal(draft(TODAY_SEED({ dueDate: "2027-02-01" }), null, { dealId: 1 }).calls.length, 1, "nach einer Aktion auf der Seite");
+  assert.equal(draft(TODAY_SEED({ dueDate: "2027-02-01" }), null).calls.length, 0); assert.equal(draft(TODAY_SEED({ dueDate: "2027-02-01" }), null, { dealId: 1 }).calls.length, 0, "erst am Tag selbst");
   assert.equal(draft(seed, null, { set: { drafts: "off" } }).calls.length, 0); assert.equal(draft(seed, null, { set: {} }).calls.length, 0, "ohne Postfach und Einstellung aus"); assert.equal(draft(seed, null, { used: 40 }).calls.length, 0, "Tageslimit");
   assert.equal(draft(TODAY_SEED({ stage: "Abgerechnet", nextStep: "" }, [{ date: "2026-10-01" }]), null).calls.length, 0, "keine Mahnungen");
 });
 
 test("Entwürfe: erfundene Zahlen und Links fallen weg; Termin und Aufgabe bekommen ein Feld statt einer E-Mail", () => {
   const show = (answer, deal = {}, entries = []) => due(draft(TODAY_SEED(deal, entries), () => answer).after).items[0];
-  let i = show({ ...LETTER, text: "Der Workshop kostet 1800 Euro." }); assert.equal(i.mail, undefined); assert.equal(i.field.submit.action, "today-note");
+  let i = show({ ...LETTER, text: "Der Workshop kostet 1800 Euro." }); assert.equal(i.mail, undefined); assert.equal(i.form.submit.action, "today-done");
   i = show({ ...LETTER, text: LETTER.text + " https://boese.example/x fremd@boese.example" }); assert.doesNotMatch(i.mail.body, /boese/);
-  i = show({ art: "termin", betreff: "", text: "", hinweis: "" }, { dueDate: TODAY, nextStep: "Call mit Erika" }); assert.deepEqual([i.reason, i.field.label], ["Termin heute", "Was kam heraus?"]);
-  const news = [{ text: "Thema pausiert.", date: "2027-01-02" }];
-  i = show({ schritt: "", ruht: true, hinweis: "Das Thema pausiert." }, {}, news); assert.match(i.hint, /^Vorschlag: ruhen lassen\. Das Thema pausiert\.$/); assert.equal(i.actions.find((a) => a.action === "today-rest").primary, true); assert.match(i.text, /Neu am 02\.01\.2027: Thema pausiert\.\nNächster Schritt bisher: Bei Erika nachfragen/);
-  i = show({ schritt: "Einladung annehmen", ruht: false, hinweis: "" }, {}, news); assert.deepEqual([i.field.default, i.field.submit.action, i.mail], ["Einladung annehmen", "today-step", undefined]);
+  i = show({ art: "termin", betreff: "", text: "", hinweis: "" }, { dueDate: TODAY, nextStep: "Call mit Erika" }); assert.deepEqual([i.reason, i.form.fields[0].label, i.form.fields[0].required], ["Termin heute", "Was kam heraus?", undefined]);
   assert.equal(show("kaputt").mail, undefined);
+});
+
+const STEP = (o = {}) => ({ passt: false, ruht: false, schritt: "", wann: "jetzt", datum: "", grund: "", ...o });
+const INVITE = { kind: "E-Mail", text: "Erika lädt für den 12.01.2027 ein.", date: "2027-01-02", author: SYNC, source: "E-Mail vom 02.01.2027 von Erika: „Termin“", createdAt: AT("2027-01-03") };
+
+test("Nächster Schritt: Neues führt ihn nach, ohne zu fragen; der alte steht im Verlauf", () => {
+  const go = (step, deal = {}, entries = [INVITE], more = {}) => draft(TODAY_SEED(deal, entries), () => ({ art: "aufgabe", betreff: "", text: "", hinweis: "" }), { step: () => step, ...more });
+  let r = go(STEP({ schritt: "Einladung von Erika annehmen", grund: "Erika hat eingeladen." })); assert.equal(r.steps.length, 1); assert.doesNotMatch(r.steps[0].request.input, /@example|1234567/);
+  assert.deepEqual([r.deal.nextStep, r.deal.dueDate, r.log.map((e) => [e.text, e.author])], ["Einladung von Erika annehmen", TODAY, [["Einladung von Erika annehmen\nVorher: Bei Erika nachfragen\nGrund: Erika hat eingeladen.", "CRM"]]]); assert.deepEqual([r.calls.length, r.usage.calls, r.usage.cost], [1, 2, 0.0004]);
+  let i = due(r.after).items[0]; assert.match(i.text, /^Zu tun: Einladung von Erika annehmen\nZuletzt am 02\.01\.2027: Erika lädt/); assert.deepEqual([i.reason, i.form.submit], ["Wartet seit 2 Tagen auf Antwort", { label: "Erledigt", action: "today-done" }]);
+  const again = draft(r.after, null); assert.deepEqual([again.steps.length, again.calls.length], [0, 0], "der eigene Vermerk ist keine Neuigkeit");
+  // Ein vereinbarter Termin bleibt und taucht bis dahin nicht auf; ein überfälliger bleibt fällig.
+  const call = { nextStep: "Call mit Erika", dueDate: "2027-01-05" }; r = go(STEP({ passt: true }), call); assert.deepEqual([r.deal.nextStep, r.deal.dueDate, r.log.length, r.calls.length, due(r.after).items.length], ["Call mit Erika", "2027-01-05", 0, 0, 0]);
+  r = go(STEP({ schritt: "call mit Erika." }), call); assert.deepEqual([r.deal.dueDate, r.log.length], ["2027-01-05", 0], "nur anders geschrieben"); assert.equal(go(STEP({ passt: true }), { nextStep: "Angebot schicken", dueDate: "2027-01-02" }).deal.dueDate, "2027-01-02");
+  // Tag nur, wenn er im Verlauf steht; sonst eine Woche.
+  const when = (o) => { const x = go(STEP({ schritt: "Call mit Erika", ...o })); return [x.deal.dueDate, due(x.after).items.length]; };
+  assert.deepEqual(when({ wann: "termin", datum: "2027-01-12" }), ["2027-01-12", 0]); assert.deepEqual(when({ wann: "termin", datum: "2027-01-19" }), ["2027-01-11", 0], "erfundener Tag"); assert.deepEqual(when({ wann: "termin", datum: "2026-01-12" }), ["2027-01-11", 0], "vergangener Tag"); assert.deepEqual(when({ wann: "warten", schritt: "Auf Antwort von Erika warten" }), ["2027-01-11", 0]);
+  r = go(STEP({ ruht: true, grund: "Das Thema pausiert." })); assert.deepEqual([r.deal.nextStep, r.deal.dueDate, r.log[0].text], ["Bei Erika nachfragen", "2027-04-04", "Ruht bis 04.04.2027\nGrund: Das Thema pausiert."]);
+  // Nichts abzuleiten, eine erfundene Zahl oder kein Modell: Dann fragt die Seite, und das Modell erst nach der nächsten Änderung wieder.
+  for (const x of [STEP(), STEP({ schritt: "1800 Euro einfordern" })]) { r = go(x); assert.deepEqual([r.deal.nextStep, r.log.length], ["Bei Erika nachfragen", 0]); i = due(r.after).items[0]; assert.deepEqual([i.form.submit.action, i.form.fields.map((f) => f.name), i.mail], ["today-step", ["nextStep", "dueDate"], undefined]); assert.equal(draft(r.after, null).steps.length, 0); }
+  assert.equal(draft(TODAY_SEED({}, [INVITE]), null).deal.draftKey, undefined, "Modell nicht erreichbar: nächste Nacht erneut");
+  // Zwischendurch von Hand geändert: Das gilt.
+  r = go(STEP({ schritt: "Einladung von Erika annehmen" }), {}, [INVITE], { meanwhile: (t) => Object.assign(t.Deals[0], { nextStep: "Von Hand", stepAt: AT(TODAY) }) }); assert.deepEqual([r.deal.nextStep, r.log.length], ["Von Hand", 0]);
+  assert.equal(go(STEP(), {}, [INVITE], { used: 40 }).steps.length, 0, "Tageslimit"); assert.equal(go(STEP(), {}, [INVITE], { set: { drafts: "off" } }).steps.length, 0); r = go(STEP({ schritt: "x" }), {}, [INVITE], { used: 39 }); assert.deepEqual([r.steps.length, r.calls.length], [1, 0], "Schritt und Entwurf teilen sich das Limit");
+  // Rechnung gestellt, nur die Zahlung ist offen: keine Rückfrage. Notizen zu Wunschkontakten ändern deren Ablauf nicht.
+  r = go(STEP(), { stage: "Abgerechnet", nextStep: "" }); assert.equal(due(r.after).items.length, 0); assert.equal(due(TODAY_SEED({ stage: "Wunschkontakt", nextStep: "Bei LinkedIn kommentieren", dueDate: "2027-02-01" }, [{ date: "2027-01-02" }])).items.length, 0);
+  // Fehlt der Schritt nach „Erledigt“, wählt der Lauf den nächsten.
+  const d = db(TODAY_SEED()); d.page("editor", { action: "today-done", page: "today", rowId: "1" }); d.t.Entries.at(-1).createdAt = AT(TODAY); r = draft({ ...d.t }, null, { step: (x) => { assert.equal(x.verlauf[0].text, "Erledigt: Bei Erika nachfragen"); return STEP({ schritt: "Auf Antwort von Erika warten", wann: "warten" }); }, dealId: 1 }); assert.deepEqual([r.deal.nextStep, r.deal.dueDate, r.log[0].text], ["Auf Antwort von Erika warten", "2027-01-11", "Auf Antwort von Erika warten (11.01.2027)"]);
 });
 
 test("Heute dran: gemeinsame Regeln wortgleich, Entwürfe ohne Läufe und ohne Versand; Anrede je Kontakt", () => {
   const rules = readFileSync(new URL("../plugins/crm/src/agenda.js", import.meta.url), "utf8").trim();
-  for (const [k, n] of [["Drafts", "Plan Drafts"], ["Page", "Plan Request"], ["Page", "Describe"]]) assert.ok(wf(k).nodes.find((x) => x.name === n).parameters.jsCode.includes(rules), k + " " + n);
+  for (const [k, n] of [["Drafts", "Plan Steps"], ["Drafts", "Apply Steps"], ["Drafts", "Plan Drafts"], ["Page", "Plan Request"], ["Page", "Describe"]]) assert.ok(wf(k).nodes.find((x) => x.name === n).parameters.jsCode.includes(rules), k + " " + n);
   assert.deepEqual([wf("Drafts").settings.saveDataSuccessExecution, wf("Drafts").settings.saveDataErrorExecution], ["none", "none"]);
   const d = db(SEED); d.page("editor", { action: "contact-edit", page: "contacts", item: "1", values: { name: "Erika Muster", company: "Beispiel GmbH", salutation: "Du" } }); assert.equal(d.t.Contacts[0].salutation, "Du"); d.page("editor", { action: "contact-edit", page: "contacts", item: "1", values: { name: "Erika Muster", salutation: "Ihr" } }); assert.equal(d.t.Contacts[0].salutation, "");
 });
@@ -375,8 +408,7 @@ test("LinkedIn: selbst kommentieren mit eingefügtem Beitrag; Nachricht ohne Wor
   let i = due(LI_SEED()).items[0]; assert.deepEqual([i.reason, i.links[0].url, i.form.submit.action, i.form.fields.map((f) => f.name)], ["Zeit für einen Kommentar bei LinkedIn", "https://www.linkedin.com/in/erika-m/recent-activity/all/", "today-draft", ["post", "thought"]]);
   assert.match(due(LI_SEED({}, [], { linkedin: "" })).items[0].links[0].url, /^https:\/\/www\.linkedin\.com\/search\/results\/people\/\?keywords=Erika%20Muster%20Beispiel%20GmbH$/);
   assert.equal(draft(LI_SEED(), null).calls.length, 0, "nachts kein Aufruf ohne Beitrag");
-  const paste = (answer, seed = LI_SEED()) => { const nodes = { post: "Drei Tools eingeführt, eines genutzt. Kontakt: x@example.org", thought: "Erst Zuständigkeit klären" }; const step = (name, extra = {}) => { const all = { Configuration: [{ dailyCalls: 40, maxCalls: 20, dealId: 1, ...nodes }], "Read Contacts": seed.Contacts, "Read Deals": seed.Deals, "Read Entries": seed.Entries, "Read Mailboxes": [], "Read Settings": [{ id: 1, drafts: "on" }], "Read Usage": [], ...extra }, $ = (n) => ({ first: () => items(all[n])[0], all: () => items(all[n]) }); return new Function("$input", "$", "$now", wf("Drafts").nodes.find((n) => n.name === name).parameters.jsCode)(null, $, $now)[0].json; };
-    const plan = step("Plan Drafts"), out = step("Apply Drafts", { "Plan Drafts": [plan], "Write Drafts": plan.calls.map((c) => ({ ref: c.request.ref, data: answer })) }), after = structuredClone(seed); for (const s of out.saves) Object.assign(after.Deals[0], s.row); return { input: JSON.parse(plan.calls[0].request.input), after }; };
+  const paste = (answer, seed = LI_SEED()) => { const r = draft(seed, () => answer, { dealId: 1, ask: { post: "Drei Tools eingeführt, eines genutzt. Kontakt: x@example.org", thought: "Erst Zuständigkeit klären" } }); return { input: JSON.parse(r.calls[0].request.input), after: r.after }; };
   const p1 = paste({ text: "Zuständigkeit zuerst. Wie habt ihr entschieden?", hinweis: "" }); assert.deepEqual([p1.input.form, p1.input.gedanke], ["kommentar", "Erst Zuständigkeit klären"]); assert.match(p1.input.beitrag, /^Drei Tools/);
   i = due(p1.after).items[0]; assert.deepEqual([i.copy.label, i.copy.body, i.form], ["Dein Kommentar", "Zuständigkeit zuerst. Wie habt ihr entschieden?", undefined]);
   assert.equal(paste({ text: "Neuer Text.", hinweis: "" }, p1.after).after.Deals[0].draft.includes("Neuer Text."), true, "mit neuem Beitrag erneut"); assert.equal(due(paste({ text: "Bei uns waren es 47 Prozent.", hinweis: "" }).after).items[0].copy, undefined, "erfundene Zahl");

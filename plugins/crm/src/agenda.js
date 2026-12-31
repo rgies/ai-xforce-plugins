@@ -13,15 +13,16 @@ const linkedinMode = step => waits(step) ? 'kommentar' : /anfrage|vernetz/i.test
 const LINKEDIN_REASON = { antwort: 'Hat deinen LinkedIn-Beitrag kommentiert', post: 'Hat dir bei LinkedIn geschrieben', kommentar: 'Zeit für einen Kommentar bei LinkedIn', anfrage: 'Zeit für eine Kontaktanfrage bei LinkedIn', nachricht: 'Zeit für eine Nachricht bei LinkedIn' };
 /** `checkedDay`: Tag des letzten Abgleichs, '' ohne verbundenes Postfach. Kleinerer `rank` steht weiter oben. */
 const agendaOf = (state, d, checkedDay = '') => {
-  const told = state.entriesOf(d.id).filter(e => e.kind !== STAGE_CHANGE && !isOpenQuestion(e) && e.date && e.date <= today), last = told[0], step = stepOf(d), stepDay = step.slice(0, 10) || last?.date || today, limit = Date.parse(step) + 600000;
+  const told = state.entriesOf(d.id).filter(e => !isLog(e) && !isOpenQuestion(e) && e.date && e.date <= today), last = told[0], step = stepOf(d), stepDay = step.slice(0, 10) || last?.date || today, limit = Date.parse(step) + 600000;
   // Neu ist, was nach dem letzten Schritt dazukam; zehn Minuten Spielraum, weil Vorgang und Eintrag nacheinander gespeichert werden.
+  // Die eigene E-Mail zählt mit, solange ihr nicht schon auf Antwort wartet: Wer außerhalb des CRM geantwortet hat, muss hier nichts abhaken. Notizen zu Wunschkontakten ändern deren Ablauf nicht.
   // Eine LinkedIn-Benachrichtigung schreibt nur der Abgleich, auch Tage später: Hier zählt allein, wann sie eingetragen wurde.
-  const news = told.find(e => { if (noticeOf(e)) { const at = Date.parse(e.createdAt), from = Date.parse(step); return Number.isFinite(at) && Number.isFinite(from) ? at > from : e.date > stepDay; } const on = e.kind === 'Frage' ? e.answeredAt : e.date, at = Date.parse(e.kind === 'Frage' ? e.updatedAt : e.createdAt); return mailWay(e) !== 'an' && !(e.kind === 'Frage' && e.answeredBy === SYNC_AUTHOR) && !!on && on >= stepDay && (Number.isFinite(at) && Number.isFinite(limit) ? at > limit : on > stepDay); });
+  const news = told.find(e => { if (noticeOf(e)) { const at = Date.parse(e.createdAt), from = Date.parse(step); return Number.isFinite(at) && Number.isFinite(from) ? at > from : e.date > stepDay; } const on = e.kind === 'Frage' ? e.answeredAt : e.date, at = Date.parse(e.kind === 'Frage' ? e.updatedAt : e.createdAt); return (mailWay(e) !== 'an' || !waits(d.nextStep)) && !(isWish(d) && mailWay(e) !== 'von') && !(e.kind === 'Frage' && e.answeredBy === SYNC_AUTHOR) && !!on && on >= stepDay && (Number.isFinite(at) && Number.isFinite(limit) ? at > limit : on > stepDay); });
   if (noticeOf(news)) { const n = noticeOf(news); return { kind: 'linkedin', ...n, rank: 1, due: today, reason: LINKEDIN_REASON[n.mode], tone: 'warn', news }; }
-  if (news) return { kind: 'news', rank: 2, due: today, reason: 'Neues: Passt der nächste Schritt noch?', tone: 'warn', news };
+  if (news) return { kind: 'news', rank: 2, due: today, reason: 'Was ist als Nächstes zu tun?', news };
   if (d.mailedAt && checkedDay > d.mailedAt && !told.some(e => mailWay(e) === 'an' && e.date >= d.mailedAt)) return { kind: 'sent', rank: 1, due: today, reason: 'Gesendet? Im Postfach nicht gefunden', tone: 'warn' };
   if (d.stage === 'Abgerechnet' && !d.nextStep) { const since = (state.entriesOf(d.id).find(e => e.kind === STAGE_CHANGE && /→ Abgerechnet$/.test(e.text)) ?? last)?.date || stepDay; return { kind: 'pay', rank: 4, due: d.dueDate || addDays(since, PAY_DAYS), reason: 'Zahlung offen ' + ago(since) }; }
-  if (!d.nextStep) return { kind: 'none', rank: 3, due: d.dueDate || stepDay, reason: 'Kein nächster Schritt' };
+  if (!d.nextStep) return { kind: 'none', rank: 3, due: d.dueDate || stepDay, reason: 'Was ist als Nächstes zu tun?' };
   const waiting = waits(d.nextStep), touch = [stepDay, last?.date ?? ''].sort().at(-1), due = d.dueDate || (waiting ? addDays(touch, FOLLOW_UP_DAYS) : addDays(stepDay, OWN_DAYS));
   if (!waiting && mailWay(last) === 'von') return { kind: 'todo', rank: 0, due, reason: daysSince(last.date) ? 'Wartet ' + ago(last.date) + ' auf Antwort' : 'Wartet auf deine Antwort', tone: 'warn' };
   if (LINKEDIN.test(d.nextStep)) {
@@ -36,16 +37,18 @@ const agendaOf = (state, d, checkedDay = '') => {
 const agenda = (state, checkedDay) => state.deals.filter(d => !isClosed(d)).map(d => ({ d, ...agendaOf(state, d, checkedDay) })).sort((a, b) => a.rank - b.rank || a.due.localeCompare(b.due) || Number(a.d.id) - Number(b.d.id));
 
 // Entwürfe: was das Modell sieht und woran Seite und Lauf erkennen, ob ein Entwurf noch passt.
-const DRAFT_VERSION = 1, STYLE = 'Freundlich, klar und persönlich. Kurze Sätze. Gruß „Viele Grüße“.';
+const DRAFT_VERSION = 2, STYLE = 'Freundlich, klar und persönlich. Kurze Sätze. Gruß „Viele Grüße“.';
 const draftsOn = (set, boxes) => set?.drafts ? set.drafts === 'on' : briefOn(set, boxes);
 const styleOf = set => block(set?.style, 600) || STYLE;
 const DRAFT_KINDS = ['todo', 'news', 'none', 'linkedin'];
 const LINKEDIN_FORM = { antwort: 'antwort auf kommentar', post: 'antwort auf nachricht', kommentar: 'kommentar', nachricht: 'nachricht' };
 /** Fremde Beiträge und Nachrichten sieht das CRM nicht: Dafür fügt der Benutzer den Text ein. */
 const needsPaste = x => x.kind === 'linkedin' && (['kommentar', 'post'].includes(x.mode) || (x.mode === 'antwort' && !/„/.test(x.news?.text ?? '')));
+/** Diese Fälle klärt der Lauf selbst: Er setzt den nächsten Schritt, statt danach zu fragen. */
+const SETTLE_KINDS = ['news', 'none'];
 /** Eingabe ohne Adressen und Telefonnummern; ohne Vorgang mit Kontakt keine. */
 const draftInput = (state, d, kind, x) => {
-  const c = state.contactById.get(Number(d.contactId)), all = state.entriesOf(d.id).filter(e => e.kind !== STAGE_CHANGE);
+  const c = state.contactById.get(Number(d.contactId)), all = state.entriesOf(d.id).filter(e => !isLog(e));
   if (kind === 'linkedin') return { aufgabe: 'linkedin', form: LINKEDIN_FORM[x.mode] ?? '', person: [c?.name, c?.role, c?.company].filter(Boolean).join(', '), anrede: c?.salutation || '', kommentar: x.mode === 'antwort' ? hide(x.news?.text, 1500) : '', verlauf: all.filter(e => !isOpenQuestion(e) && e !== x.news).slice(0, 5).map(e => ({ datum: german(e.date), art: e.kind, text: hide(e.text, 300) })) };
   return { aufgabe: kind === 'todo' ? 'entwurf' : 'schritt', empfaenger: [c?.name, c?.role, c?.company].filter(Boolean).join(', '), anrede: c?.salutation || '', vorgang: { titel: d.title, stufe: d.stage, naechsterSchritt: hide(d.nextStep, 300), termin: german(d.dueDate) },
     verlauf: all.filter(e => !isOpenQuestion(e)).slice(0, 8).map(e => ({ datum: german(e.date), art: e.kind, text: hide(e.text, 400), ...(e.answer ? { antwort: hide(e.answer, 300), beantwortetAm: german(e.answeredAt) } : {}) })), offeneFragen: all.filter(isOpenQuestion).slice(0, 5).map(e => hide(e.text, 300)) };

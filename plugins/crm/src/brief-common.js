@@ -9,7 +9,7 @@ const unitsOf = state => [...companiesOf(state), ...state.contacts.filter(c => !
 const hide = (v, n) => line(String(v ?? '').replace(/[^\s<>()"',;:]+@[^\s<>()"',;:]+\.[a-z]{2,}/gi, '[E-Mail-Adresse]').replace(/(?:\+\d{2}|\b0\d{2,4})[\d\s\/()-]{5,}\d/g, '[Telefonnummer]'), n);
 /** Eingabe ohne E-Mail-Adressen, Telefonnummern und Quellen. Ohne laufenden Vorgang erst ab zwei Einträgen: Aus einem einzelnen Kauf wird keine Lage. */
 const briefInput = (state, g) => {
-  const title = new Map(g.deals.map(d => [Number(d.id), d.title])), all = g.deals.flatMap(d => state.entriesOf(d.id)).filter(e => e.kind !== STAGE_CHANGE).sort((a, b) => String(b.date).localeCompare(String(a.date)) || Number(b.id) - Number(a.id)), told = all.filter(e => !isOpenQuestion(e));
+  const title = new Map(g.deals.map(d => [Number(d.id), d.title])), all = g.deals.flatMap(d => state.entriesOf(d.id)).filter(e => !isLog(e)).sort((a, b) => String(b.date).localeCompare(String(a.date)) || Number(b.id) - Number(a.id)), told = all.filter(e => !isOpenQuestion(e));
   // Wunschkontakte sind noch kein Geschäft: Ihr Stand steht in „Heute dran“.
   if ((!g.live.length && told.length < 2) || (g.deals.length && g.deals.every(isWish))) return null;
   return { kunde: g.name, personen: g.people.slice(0, 20).map(c => [c.name, c.role].filter(Boolean).join(', ')).filter(Boolean), ...(g.head?.note ? { notiz: hide(g.head.note, 400) } : {}),

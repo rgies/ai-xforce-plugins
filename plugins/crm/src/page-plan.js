@@ -59,9 +59,17 @@ const plan = () => {
       return save({ ...step({ ...note, dueDate: addDays(today, n) }), message: (n === 90 ? 'Ruht bis ' : 'Wieder dran am ') + on(addDays(today, n)) + '.' });
     }
     if (b.action === 'today-paid') return save({ ...step({ stage: 'Bezahlt', nextStep: '', dueDate: '' }), message: 'Als bezahlt abgeschlossen.' });
-    if (b.action === 'today-step') { const text = line(v.text, 300) || no(400, 'Nächster Schritt fehlt.'), wait = waits(text); return save({ ...step({ nextStep: text, dueDate: wait ? addDays(today, FOLLOW_UP_DAYS) : today }), draft: !wait, message: wait ? 'Gespeichert. Wieder dran am ' + on(addDays(today, FOLLOW_UP_DAYS)) + '.' : 'Nächster Schritt gespeichert.' }); }
-    // Nach dem Ergebnis steht der nächste Schritt neu zur Wahl: Der alte gilt als vor dem Eintrag gesetzt.
-    if (b.action === 'today-note') return save({ ...step({ dueDate: '' }, { stepAt: new Date(Date.parse(nowIso()) - 3600000).toISOString() }), entries: [entryRow({ kind: v.kind === 'Termin' || parseDraft(old)?.art === 'termin' ? 'Termin' : 'Notiz', text: v.text }, author, '')], draft: true, message: 'Eingetragen.' });
+    if (b.action === 'today-step') {
+      const text = line(v.nextStep ?? v.text, 300) || no(400, 'Nächster Schritt fehlt.'), given = day(v.dueDate) ?? no(400, 'Datum ungültig.');
+      // Ein vereinbarter Termin bleibt, solange der Schritt derselbe ist.
+      const dueDate = given || (norm(text) === norm(old.nextStep) && old.dueDate > today ? old.dueDate : waits(text) ? addDays(today, FOLLOW_UP_DAYS) : today);
+      return save({ ...step({ nextStep: text, dueDate }), draft: dueDate <= today, message: dueDate > today ? 'Gespeichert. Wieder dran am ' + on(dueDate) + '.' : 'Gespeichert.' });
+    }
+    // Erledigt: Der Schritt steht im Verlauf, das CRM wählt gleich den nächsten. Er gilt als vor dem Eintrag gesetzt, sonst fiele der Eintrag nicht als neu auf.
+    if (b.action === 'today-done') {
+      const told = block(v.text, 3500), text = [old.nextStep ? 'Erledigt: ' + old.nextStep : told ? '' : 'Erledigt.', told].filter(Boolean).join('\n');
+      return save({ ...step({ nextStep: '', dueDate: '' }, { stepAt: new Date(Date.parse(nowIso()) - 3600000).toISOString() }), entries: [entryRow({ kind: parseDraft(old)?.art === 'termin' ? 'Termin' : 'Notiz', text }, author, 'Heute dran')], draft: true, message: 'Erledigt.' });
+    }
     no(400, 'Ungültige Aktion.');
   }
   if (b.action === 'wish-new') {
@@ -95,7 +103,7 @@ const plan = () => {
   if (b.action === 'entry-new') {
     may(2);
     const d = deal(b.item), kind = kindOf(v.kind) ?? no(400, 'Art unbekannt.');
-    return save({ deal: { id: Number(d.id), row: null }, entries: [entryRow({ kind, text: v.text, date: v.date }, author, '')], message: kind === 'Frage' ? 'Frage gestellt.' : 'Eintrag gespeichert.' });
+    return save({ deal: { id: Number(d.id), row: null }, entries: [entryRow({ kind, text: v.text, date: v.date }, author, '')], draft: kind !== 'Frage', message: kind === 'Frage' ? 'Frage gestellt.' : 'Eintrag gespeichert.' });
   }
   if (b.action === 'answer' || answered) {
     may(2);
@@ -105,7 +113,7 @@ const plan = () => {
     // Das Formular in der Akte zeigt nächsten Schritt und Termin vorbelegt: geleert heißt leeren. Das Antwortfeld der Listen kennt nur den Text.
     const d = answered ? dealRow(old, all('nextStep', 'dueDate'), author, '') : null;
     // Wer den nächsten Schritt dabei vor sich sieht, bestätigt ihn mit.
-    return save({ deal: { id: Number(old.id), row: d ? { ...d.row, stepAt: nowIso() } : null }, entries: [answerRow(e, v.text, author)], message: 'Antwort gespeichert.' });
+    return save({ deal: { id: Number(old.id), row: d ? { ...d.row, stepAt: nowIso() } : null }, entries: [answerRow(e, v.text, author)], draft: !answered, message: 'Antwort gespeichert.' });
   }
   if (b.action === 'contact-new') { may(2); const row = newContact(state, all('name', 'company', 'role', 'email', 'phone', 'note', 'salutation', 'linkedin')); return save({ contact: { id: -1, row }, message: 'Kontakt angelegt.', open: 'contact' }); }
   if (b.action === 'contact-edit') { may(2); const c = contact(b.item); return save({ contact: { id: Number(c.id), row: contactRow(c, all('name', 'company', 'role', 'email', 'phone', 'note', 'salutation', 'linkedin')) }, message: 'Gespeichert.' }); }

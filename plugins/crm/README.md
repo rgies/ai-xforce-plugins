@@ -70,9 +70,11 @@ Oben in der Akte steht in höchstens drei Sätzen, worum es geht, was offen ist 
 - *Grenzen:* Eine Lage mit einer Zahl, die nicht im CRM steht, wird verworfen. Trotzdem kann eine Zusammenfassung danebenliegen: Verbindlich sind Vorgänge und Verlauf. Kam nach der letzten Lage etwas dazu, steht „seitdem gab es Neues“ dabei. Unternehmen, bei denen nichts läuft und nur ein Eintrag steht, bekommen keine.
 
 ## Heute dran
-Die Startseite zeigt nur die Vorgänge, bei denen du jetzt am Zug bist. Ein Eintrag nach dem anderen: lesen, E-Mail senden oder entscheiden, der nächste öffnet sich.
+Die Startseite beantwortet eine Frage: Bei welchen Kunden musst du heute selbst etwas tun? Ein Eintrag nach dem anderen: E-Mail senden oder erledigen, der nächste öffnet sich.
 
-**Wann ein Vorgang dran ist** (feste Regeln, kein Sprachmodell):
+**Den nächsten Schritt hält das CRM selbst aktuell** (ab 1.9). Kommt etwas Neues, etwa eine E-Mail, eine Notiz oder die Antwort auf eine offene Frage, setzt es Schritt und Termin neu. Im Verlauf steht jede Änderung mit dem alten Schritt und dem Grund (Autor *CRM*). Ein vereinbarter Termin bleibt, solange er noch gilt. Ruht das Thema laut Verlauf, legt es den Vorgang in 90 Tagen wieder vor. Stimmt ein Schritt nicht, änderst du ihn in der Akte unter *Bearbeiten*.
+
+**Wann ein Vorgang dran ist** (feste Regeln):
 
 | Anlass | Wann |
 |---|---|
@@ -80,21 +82,19 @@ Die Startseite zeigt nur die Vorgänge, bei denen du jetzt am Zug bist. Ein Eint
 | Kunde hat geschrieben, wir sind am Zug | sofort nach dem E-Mail-Abgleich |
 | Wir warten auf den Kunden | nach 7 Tagen ohne Antwort |
 | Eigener Schritt ohne Termin | nach 2 Tagen |
-| Neues seit dem letzten Schritt, etwa eine E-Mail oder die Antwort auf eine offene Frage | sofort, mit der Frage, ob der Schritt noch passt |
-| Kein nächster Schritt | sofort |
+| Das CRM konnte keinen nächsten Schritt ableiten | sofort, mit der Frage, was zu tun ist |
 | *Abgerechnet* ohne nächsten Schritt | nach 30 Tagen, mit dem Knopf *Bezahlt* |
 
 **Was du tun kannst**
 - **E-Mail senden:** Der Entwurf lässt sich direkt ändern. Der Knopf öffnet dein Mailprogramm mit dem fertigen Text, verschickt wird erst dort. Ohne Antwort ist der Kunde nach 7 Tagen wieder dran. Mit verbundenem Postfach trägt der Abgleich die gesendete E-Mail ein; findet er am nächsten Tag keine, fragt das CRM nach.
+- **Erledigt:** Der Schritt steht im Verlauf, auf Wunsch mit deiner Notiz. Das CRM setzt gleich den nächsten und sagt, wann der Kunde wieder dran ist. Das gilt auch, wenn du außerhalb des CRM geantwortet hast; mit verbundenem Postfach merkt es das beim nächsten Abgleich selbst.
 - **Später:** morgen, in 1 Woche oder in 1 Monat. **Ruht:** in 90 Tagen; meldet sich der Kunde vorher, ist er sofort wieder dran.
-- **Was kam heraus?** (bei Terminen und Aufgaben): Der Text steht im Verlauf, danach schlägt das CRM den nächsten Schritt vor.
-- **Übernehmen:** bestätigt oder ändert den nächsten Schritt.
 
-**Entwürfe** schreibt das Systemmodell *Schnell*, nachts um 2:20 Uhr, nach einem Abgleich mit neuen Einträgen und nach einer Aktion auf der Seite.
+**Nächste Schritte und Entwürfe** macht das Systemmodell *Schnell*, nachts um 2:20 Uhr, nach einem Abgleich mit neuen Einträgen und nach einer Aktion im CRM. Ist es ausgeschaltet, fragt die Seite nach dem nächsten Schritt.
 - *Einschalten und Ton:* *Einstellungen → Plugins → CRM → KI-Auswertung → Einstellen*. Unter **So schreiben wir** stehen Ton, Du oder Sie und Gruß, am besten mit zwei, drei typischen Sätzen. Du oder Sie lässt sich je Kontakt festlegen (*Anrede*); der Abgleich ergänzt es aus E-Mails. Den Namen unter dem Gruß setzt das CRM ein: der Vorname dessen, der die Seite öffnet.
-- *Kosten:* ein Modellaufruf je fälligem Vorgang, erneut nur nach einer Änderung, im Tageslimit enthalten. In der Erprobung rund 0,0002 $ je Entwurf.
+- *Kosten:* ein Modellaufruf je Vorgang mit Neuigkeiten und einer je fälligem Entwurf, im Tageslimit enthalten. In der Erprobung rund 0,0002 $ je Aufruf.
 - *Was das Modell sieht:* Vorgang, die neuesten 8 Einträge, offene Fragen, Name und Funktion. Keine E-Mail-Adressen, keine Telefonnummern.
-- *Grenzen:* Ein Entwurf mit einer Zahl, die nicht im CRM steht, wird verworfen. Lücken in eckigen Klammern füllst du aus. Vor dem Senden lesen: Der Entwurf kennt nur, was im CRM steht. Mahnungen schreibt das CRM nicht.
+- *Grenzen:* Ein Entwurf oder Schritt mit einer Zahl, die nicht im CRM steht, wird verworfen. Lücken in eckigen Klammern füllst du aus. Vor dem Senden lesen: Der Entwurf kennt nur, was im CRM steht. Mahnungen schreibt das CRM nicht.
 
 ## LinkedIn: Menschen kennenlernen
 Für Personen, mit denen du ins Gespräch kommen willst, führt *Heute dran* dich in kleinen Schritten: kommentieren, vernetzen, schreiben. Gesendet wird immer von dir selbst bei LinkedIn.
