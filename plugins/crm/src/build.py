@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.9.0'
+VERSION = '1.10.0'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
 CORE = src('core.js')
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
@@ -12,7 +12,7 @@ PORTAL = {'httpHeaderAuth': {'id': '{{CREDENTIAL:Portal Header Auth}}', 'name': 
 CONTACTS = [('name', 'string'), ('company', 'string'), ('role', 'string'), ('email', 'string'), ('phone', 'string'), ('note', 'string'), ('salutation', 'string'), ('linkedin', 'string')]
 # Lage je Unternehmen, in der Zeile mit der kleinsten Nummer; schreibt nur der nächtliche Lauf.
 BRIEF = [('brief', 'string'), ('briefKey', 'string'), ('briefAt', 'string')]
-DEALS = [('title', 'string'), ('contactId', 'number'), ('stage', 'string'), ('nextStep', 'string'), ('dueDate', 'string'), ('owner', 'string'), ('stepAt', 'string'), ('mailedAt', 'string')]
+DEALS = [('title', 'string'), ('contactId', 'number'), ('stage', 'string'), ('nextStep', 'string'), ('dueDate', 'string'), ('owner', 'string'), ('stepAt', 'string'), ('mailedAt', 'string'), ('task', 'string')]
 # Entwurf für „Heute dran“ (JSON) und die Kennung des Stands, zu dem er gehört; schreibt nur der Workflow Drafts.
 DRAFT = [('draft', 'string'), ('draftKey', 'string')]
 ENTRIES = [('dealId', 'number'), ('kind', 'string'), ('text', 'string'), ('date', 'string'), ('author', 'string'), ('source', 'string'), ('answer', 'string'), ('answeredBy', 'string'), ('answeredAt', 'string')]
@@ -129,7 +129,7 @@ DESCRIPTION = """Führt Kontakte, Vorgänge, Verlauf und offene Fragen im CRM.
 
 Vorgang = ein Thema mit einem Kontakt, mit Stufe, nächstem Schritt und Termin.
 action:
-- search: Vorgänge suchen; ohne query alle laufenden, ohne Wunschkontakte (stage=Wunschkontakt zeigt sie). Immer zuerst, um deal zu kennen.
+- search: Vorgänge suchen; ohne query alle laufenden, ohne Wunschkontakte (stage=Wunschkontakt zeigt sie). Immer zuerst, um deal zu kennen. handedTo = dieser Schritt ist schon als Aufgabe vergeben, nicht noch einmal einplanen.
 - read: ein Vorgang mit Kontakt und Verlauf (deal).
 - questions: offene Fragen an Menschen.
 - create: neuer Vorgang (title, contact und/oder company). Vorhandene Kontakte werden erkannt. Mit stage=Wunschkontakt jemand, den ein Mensch bei LinkedIn kennenlernen will: contact, company, linkedin; Termin und ersten Schritt setzt das CRM.
@@ -264,7 +264,7 @@ return [{ json: { write: !$input.all().map(x => x.json).some(r => r.id !== undef
         code('Prepare Contacts', "const l = $('Apply Reviews').first().json.contacts;\nreturn l.length ? l.map(c => ({ json: { write: true, ...c } })) : [{ json: { write: false } }];", [3960, 0]), iff('Write Contacts?', '={{ $json.write === true }}', [4180, 0]), upsert('Save Contacts', 'Contacts', CONTACTS, [4400, -120]),
         code('Prepare Deals', """// Neue Kontakte und Vorgänge bekommen ihre Nummer erst beim Speichern; die Reihenfolge bleibt gleich.
 const p = $('Apply Reviews').first().json, ids = $('Save Contacts').isExecuted ? $('Save Contacts').all().map(x => Number(x.json.id)) : [], idOf = key => { const i = p.contacts.findIndex(c => c.key === key); return i >= 0 ? ids[i] : Number(key); };
-return p.deals.length ? p.deals.map(d => ({ json: { write: true, id: d.id, row: { ...d.row, contactId: d.contactKey ? idOf(d.contactKey) : d.row.contactId } } })) : [{ json: { write: false } }];""", [4620, 0]), iff('Write Deals?', '={{ $json.write === true }}', [4840, 0]), upsert('Save Deals', 'Deals', DEALS, [5060, -120]),
+return p.deals.length ? p.deals.map(d => ({ json: { write: true, id: d.id, row: { ...d.row, contactId: d.contactKey ? idOf(d.contactKey) : d.row.contactId } } })) : [{ json: { write: false } }];""", [4620, 0]), iff('Write Deals?', '={{ $json.write === true }}', [4840, 0]), upsert('Save Deals', 'Deals', [d for d in DEALS if d[0] != 'task'], [5060, -120]),
         code('Prepare Entries', """const p = $('Apply Reviews').first().json, ids = $('Save Deals').isExecuted ? $('Save Deals').all().map(x => Number(x.json.id)) : [];
 return p.entries.length ? p.entries.map(e => ({ json: { write: true, id: -1, row: { ...e.row, dealId: e.dealId || ids[p.deals.findIndex(d => d.key === e.dealKey)] } } })) : [{ json: { write: false } }];""", [5280, 0]), iff('Write Entries?', '={{ $json.write === true }}', [5500, 0]), upsert('Save Entries', 'Entries', MAIL_ENTRIES, [5720, -120]),
         code('Prepare Mails', "const l = $('Apply Reviews').first().json.mails;\nreturn l.length ? l.map(({ id, ...row }) => ({ json: { write: true, id, row } })) : [{ json: { write: false } }];", [5940, 0]), iff('Write Mails?', '={{ $json.write === true }}', [6160, 0]), upsert('Close Mails', 'Mails', MAIL_DONE, [6380, -120]),
@@ -425,7 +425,7 @@ pn.append(note("""## 📇 CRM - Seite
 page_wf = {'name': '📇 CRM - Seite', 'description': 'Seiten des Plugins crm im Hauptmenü des Portals: Unternehmen, Vorgänge, offene Fragen und Kontakte ansehen und pflegen (Plugin-API).', 'nodes': pn, 'connections': pc, 'settings': {**SETTINGS, 'callerPolicy': 'none'}}
 
 bundle = {'format': 1, 'id': 'crm', 'name': 'CRM', 'version': VERSION, 'pluginApi': 8,
-  'description': 'Einfaches CRM im Hauptmenü: Heute dran mit fertigen Entwürfen für E-Mail und LinkedIn, Unternehmen mit Personen, Vorgängen, nächstem Schritt, gemeinsamem Verlauf und offenen Fragen zum Beantworten. Hält sich auf Wunsch aus E-Mail-Postfächern aktuell: sofort, stündlich oder nachts. Rechte je Benutzer; KI-Mitarbeiter arbeiten über das Werkzeug Crm mit.',
+  'description': 'Einfaches CRM im Hauptmenü: Heute dran mit fertigen Entwürfen für E-Mail und LinkedIn, Unternehmen mit Personen, Vorgängen, nächstem Schritt, gemeinsamem Verlauf und offenen Fragen zum Beantworten. Schritte lassen sich an KI-Mitarbeiter und Teams abgeben. Hält sich auf Wunsch aus E-Mail-Postfächern aktuell: sofort, stündlich oder nachts. Rechte je Benutzer; KI-Mitarbeiter arbeiten über das Werkzeug Crm mit.',
   'requires': ['WORKFLOW:Autonomy Gate', 'WORKFLOW:Model Text', 'TABLE:Personnel', 'CREDENTIAL:Portal Header Auth', 'CREDENTIAL:n8n API', 'CONFIG:n8n API Base URL'],
   'access': {'internet': ['IMAP-Server der verbundenen Postfächer (nur lesend)'], 'coreData': ['Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)', 'Name und Recht des angemeldeten Benutzers (vom Portal)', 'n8n-API: Zugang und Lese-Workflow je Postfach anlegen', 'E-Mail-Adressen der KI-Mitarbeiter (gelten beim Abgleich als intern)'],
              'notes': ['Speichert Kontaktdaten und Kundenverlauf in eigenen Tabellen dieser Installation.', 'E-Mail-Abgleich nur mit verbundenem Postfach: Text möglicher Kunden-E-Mails geht an das Systemmodell Schnell (Kosten je Aufruf, Tageslimit einstellbar); danach wird er hier gelöscht.', 'Lage je Unternehmen (mit verbundenem Postfach an, sonst aus, umschaltbar): Vorgänge und Verlauf gehen nachts an das Systemmodell Schnell, ohne E-Mail-Adressen und Telefonnummern.', '„Heute dran“ (Voreinstellung wie die Lage, umschaltbar): Mit denselben Angaben setzt das Modell nach Neuigkeiten den nächsten Schritt und schreibt E-Mails vor; das Plugin verschickt nie etwas.', 'LinkedIn: kein Zugriff auf LinkedIn. Aus dem Postfach werden nur Benachrichtigungen zu Personen aus dem CRM eingetragen; eingefügte Beiträge gehen für den Entwurf an das Systemmodell Schnell.', 'Läufe werden nicht gespeichert.']},
