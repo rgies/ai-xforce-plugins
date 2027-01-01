@@ -105,14 +105,10 @@ Die Startseite beantwortet eine Frage: Bei welchen Kunden musst du heute selbst 
 - *Was das Modell sieht:* Vorgang, die neuesten 8 Einträge, offene Fragen, Name und Funktion. Keine E-Mail-Adressen, keine Telefonnummern.
 - *Grenzen:* Ein Entwurf oder Schritt mit einer Zahl, die nicht im CRM steht, wird verworfen. Lücken in eckigen Klammern füllst du aus. Vor dem Senden lesen: Der Entwurf kennt nur, was im CRM steht. Mahnungen schreibt das CRM nicht.
 
-## LinkedIn: Menschen kennenlernen
-Für Personen, mit denen du ins Gespräch kommen willst, führt *Heute dran* dich in kleinen Schritten: kommentieren, vernetzen, schreiben. Gesendet wird immer von dir selbst bei LinkedIn.
+## LinkedIn: wenn ein Kunde sich dort meldet
+Das CRM begleitet Geschäfte. Neue Menschen finden und ansprechen ist Sache des Plugins *LinkedIn* (Seite *Kontakte*); wird daraus ein mögliches Geschäft, legst du die Person hier wie jeden anderen Kontakt an. Die beiden Plugins sind unabhängig voneinander.
 
-1. **Neuer Wunschkontakt** auf der Seite *Heute dran*: Name genau wie bei LinkedIn, Firma, Profil. Das CRM verteilt sie auf höchstens 5 je Werktag. KI-Mitarbeiter können sie mit der Stufe *Wunschkontakt* anlegen.
-2. **Kommentieren:** Öffne die Beiträge der Person, füge einen Beitrag ein und nenne deinen Gedanken in Stichworten. Daraus entsteht ein Entwurf. **Kopieren und LinkedIn öffnen** kopiert ihn, trägt ihn in den Verlauf ein und öffnet die Seite.
-3. **Vernetzen und schreiben:** nach einer Antwort oder dem zweiten Kommentar die Kontaktanfrage, eine Woche später eine Nachricht. Bleibt sie unbeantwortet, geht es mit einem Kommentar weiter, nicht mit Nachhaken.
-
-**Wer dir antwortet, ist sofort dran.** Mit verbundenem Postfach liest der E-Mail-Abgleich die Benachrichtigungen von LinkedIn, ohne Sprachmodell:
+**Wer sich meldet, ist sofort dran.** Mit verbundenem Postfach liest der E-Mail-Abgleich die Benachrichtigungen von LinkedIn, ohne Sprachmodell:
 
 | Benachrichtigung | Im CRM |
 |---|---|
@@ -121,21 +117,20 @@ Für Personen, mit denen du ins Gespräch kommen willst, führt *Heute dran* dic
 | Reaktionen, angenommene Anfragen und alles andere | wird nicht ausgewertet |
 
 - *Voraussetzung:* Das Postfach, an das LinkedIn schreibt, ist verbunden, und bei LinkedIn sind unter *Einstellungen → Benachrichtigungen* E-Mails für Kommentare und Nachrichten eingeschaltet, einzeln statt als Zusammenfassung.
-- *Zuordnung:* über den Namen, bei Nachrichten auch über das Profil. Gibt es den Namen mehrmals, stellt der Abgleich eine offene Frage. Namen, die nicht im CRM stehen, werden nicht gespeichert.
-- *Laufendes Geschäft:* Eine Antwort bei LinkedIn lässt nächsten Schritt und Termin stehen.
-- *Eigener Schritt:* Bei jedem Vorgang führt ein nächster Schritt mit dem Wort „LinkedIn“ (etwa „Bei LinkedIn kommentieren“) zu dieser Ansicht.
+- *Zuordnung:* über den Namen, bei Nachrichten auch über das Profil. Gibt es den Namen mehrmals, stellt der Abgleich eine offene Frage. Ohne laufenden Vorgang mit dieser Person wird nichts eingetragen.
+- *Antworten:* **Kopieren und LinkedIn öffnen** kopiert den Entwurf, trägt ihn in den Verlauf ein und öffnet die Seite. Gesendet wird von dir. Nächster Schritt und Termin bleiben stehen; ohne nächsten Schritt wartet das CRM 7 Tage auf die Antwort.
 - *Kosten:* ein Aufruf des Systemmodells *Schnell* je Entwurf, Größenordnung wie bei E-Mails.
-- *Regeln:* Das Plugin greift nie auf LinkedIn zu, denn automatisches Kommentieren, Senden und Auslesen verbietet LinkedIn. Es ist unabhängig vom Plugin *LinkedIn* und nutzt dessen Daten nicht. Werbung per Direktnachricht braucht in Deutschland eine ausdrückliche Einwilligung (§ 7 UWG); die Entwürfe enthalten deshalb keine Angebote. Das ist keine Rechtsberatung.
+- *Regeln:* Das Plugin greift nie auf LinkedIn zu und nutzt keine Daten des Plugins *LinkedIn*. Die Entwürfe enthalten keine Angebote.
 - *Grenze:* Ob du wirklich gesendet hast, sieht das CRM nicht. Ändert LinkedIn seine Betreffzeilen, braucht das Plugin ein Update.
 
 ## So arbeitest du damit
-- **Unternehmen:** ein Eintrag je Firma. Zuerst laufende Themen nach Termin, dann Wunschkontakte, dann frühere (die jüngsten oben), dann reine Kontakte. Die Suche findet auch Personen; wer zu keiner Firma gehört, steht für sich.
+- **Unternehmen:** ein Eintrag je Firma. Zuerst laufende Themen nach Termin, dann frühere (die jüngsten oben), dann reine Kontakte. Die Suche findet auch Personen; wer zu keiner Firma gehört, steht für sich.
 - **Akte eines Unternehmens** (Klick darauf): Personen, Vorgänge, offene Fragen und ein gemeinsamer Verlauf über alle Vorgänge, rechts der nächste Schritt. Neue Vorgänge und Personen legst du direkt dort an.
 - **Vorgänge:** ein Thema mit einem Kontakt, einer Stufe, einem nächsten Schritt und einem Termin. Oben stehen die Kennzahlen, der Balken zeigt die Stufe. Überfällige Termine sind markiert, beendete Vorgänge stehen am Ende; suchen und nach Stufe filtern geht über der Liste.
 - **Akte** (Klick auf einen Vorgang): oben die Stufenleiste, darunter offene Fragen und Verlauf, rechts nächster Schritt und Kontakt. Beim Antworten lassen sich nächster Schritt und Termin gleich mit ändern. *Eintrag hinzufügen* hält Telefonate, E-Mails, Termine, Notizen und neue Fragen fest.
 - **Offene Fragen:** alle unbeantworteten Fragen an einem Ort, die Zahl steht am Reiter. Eine Antwort landet mit Name und Datum im Verlauf des Vorgangs.
 - **Kontakte:** alle Personen alphabetisch nach Name, mit *Anrede* für die Entwürfe und *LinkedIn-Profil*.
-- **Stufen:** Wunschkontakt (noch kein Geschäft, zählt nicht als laufend), Kontakt, Interesse, Angebot, Beauftragt, Geleistet, Abgerechnet, Bezahlt, Beendet. Jeder Wechsel steht im Verlauf. *Bezahlt* und *Beendet* gelten als abgeschlossen.
+- **Stufen:** Kontakt, Interesse, Angebot, Beauftragt, Geleistet, Abgerechnet, Bezahlt, Beendet. Jeder Wechsel steht im Verlauf. *Bezahlt* und *Beendet* gelten als abgeschlossen.
 
 ### Woher die Unternehmen kommen
 Es gibt nichts anzulegen oder zu verknüpfen: Alle Kontakte mit derselben Firma bilden ein Unternehmen. Bei neuen Kontakten erkennt das CRM die Firma auch ohne Rechtsform („Beispiel“ statt „Beispiel GmbH“) und, wenn sie fehlt, an der Domain der E-Mail-Adresse. Das gilt für dich, KI-Mitarbeiter und den E-Mail-Abgleich, aber nur bei einem eindeutigen Treffer und nie bei Adressen wie `gmail.com`.
@@ -146,7 +141,7 @@ Steht ein Unternehmen doppelt in der Liste, öffne eines davon, wähle **Bearbei
 `Crm`: `search`, `read`, `questions` (Wirkung Lesen); `create`, `update`, `log`, `answer` (Wirkung Intern). Löschen können KI-Mitarbeiter nicht.
 
 - Vorhandene Kontakte werden an E-Mail oder Name erkannt, ein laufender Vorgang mit gleichem Titel wird nicht doppelt angelegt.
-- `search` ohne Suchwort zeigt laufende Vorgänge ohne Wunschkontakte; die zeigt `stage=Wunschkontakt`.
+- `search` ohne Suchwort zeigt laufende Vorgänge, `stage` auch abgeschlossene einer Stufe.
 - Dieselbe Frage wird zu einem Vorgang nur einmal gestellt; ist sie beantwortet, bekommt der KI-Mitarbeiter die Antwort zurück.
 - In Läufen von außen, etwa durch eine fremde E-Mail, ist das CRM gesperrt.
 - Das Werkzeug braucht kein Sprachmodell und kostet nichts extra.

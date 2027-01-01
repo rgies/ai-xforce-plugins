@@ -16,8 +16,8 @@ const plan = () => {
   if (action === 'search') {
     const words = norm(i.query).split(' ').filter(Boolean), stage = line(i.stage, 40) ? stageOf(i.stage) ?? no(400, 'Stufe unbekannt. Möglich: ' + STAGES.join(', ') + '.') : null;
     const hit = t => words.every(w => norm(t).includes(w));
-    // Ohne Suchwort und Stufe nur laufende Vorgänge ohne Wunschkontakte; mit Suchwort auch beendete.
-    const deals = state.deals.filter(d => (stage ? d.stage === stage : words.length || (!isClosed(d) && !isWish(d))) && hit([d.title, who(state.contactById.get(Number(d.contactId))), d.nextStep, d.owner].join(' '))).sort(dealOrder);
+    // Ohne Suchwort und Stufe nur laufende Vorgänge; mit Suchwort auch beendete.
+    const deals = state.deals.filter(d => (stage ? d.stage === stage : words.length || !isClosed(d)) && hit([d.title, who(state.contactById.get(Number(d.contactId))), d.nextStep, d.owner].join(' '))).sort(dealOrder);
     const contacts = words.length ? state.contacts.filter(c => hit(who(c) + ' ' + (c.email ?? '')) && !deals.some(d => Number(d.contactId) === Number(c.id))) : [];
     return done({ total: deals.length, deals: deals.slice(0, 40).map(brief), ...(contacts.length ? { contactsWithoutDeal: contacts.slice(0, 10).map(card) } : {}) });
   }
@@ -35,11 +35,11 @@ const plan = () => {
     const wanted = newContact(state, c), byId = /^\d{1,15}$/.test(line(i.contact, 120)) ? state.contactById.get(Number(i.contact)) ?? no(404, 'Kontakt ' + Number(i.contact) + ' gibt es nicht.') : null, hits = byId ? [byId] : findContacts(state, wanted);
     if (hits.length > 1) no(409, 'Mehrere Kontakte passen. contact = contactId des richtigen Kontakts angeben.', { contacts: hits.slice(0, 10).map(card) });
     const found = hits.length && (byId || wanted.name || !hits[0].name) ? hits[0] : null;
-    const twin = found && state.deals.find(d => Number(d.contactId) === Number(found.id) && !isClosed(d) && (norm(d.title) === norm(i.title) || stageOf(i.stage) === WISH));
+    const twin = found && state.deals.find(d => Number(d.contactId) === Number(found.id) && !isClosed(d) && norm(d.title) === norm(i.title));
     if (twin) return done({ existed: true, note: 'Dieser Vorgang läuft schon; nichts angelegt.', ...brief(twin) });
     // Bei einem vorhandenen Kontakt nur leere Felder ergänzen, nie überschreiben.
     const fill = found ? Object.fromEntries(['company', 'role', 'email', 'phone', 'linkedin'].filter(k => !found[k] && wanted[k]).map(k => [k, wanted[k]])) : {};
-    const d = dealRow(null, { title: '', ...wishValues(state, given(DEAL)), contactId: found ? Number(found.id) : 0 }, author, source);
+    const d = dealRow(null, { title: '', ...given(DEAL), contactId: found ? Number(found.id) : 0 }, author, source);
     return save({ contact: found ? (Object.keys(fill).length ? { id: Number(found.id), row: contactRow(found, fill) } : null) : { id: -1, row: wanted }, deal: { id: -1, row: d.row }, entries: line(i.text, 10) ? [entryRow({ kind: kindOf(i.kind) ?? 'Notiz', text: i.text, date: i.date }, author, source)] : [], message: 'Vorgang angelegt.' });
   }
   if (action === 'update') {

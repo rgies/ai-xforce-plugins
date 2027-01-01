@@ -39,7 +39,7 @@ Ist bekannteKontakte leer, ist der Absender neu: Nur wenn er bei uns etwas anfra
 
 question: höchstens eine Frage an die Kollegen, wenn ohne die Antwort der Vorgang nicht weitergeht und sie weder in E-Mails noch Verlauf steht. mail und deal wie oben. Sonst mail 0, deal 0, text leer.`;
 const str = { type: 'string' }, int = { type: 'integer' }, obj = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
-const SCHEMA = obj({ entries: { type: 'array', items: obj({ mail: int, deal: int, newDeal: str, text: str, stage: { type: 'string', enum: ['', ...STAGES.filter(s => s !== WISH)] }, nextStep: str, dueDate: str }) },
+const SCHEMA = obj({ entries: { type: 'array', items: obj({ mail: int, deal: int, newDeal: str, text: str, stage: { type: 'string', enum: ['', ...STAGES] }, nextStep: str, dueDate: str }) },
   contacts: { type: 'array', items: obj({ contact: int, name: str, company: str, role: str, email: str, phone: str, salutation: { type: 'string', enum: ['', 'Du', 'Sie'] } }) }, question: obj({ mail: int, deal: int, text: str }) });
 // Bekannte Kunden zuerst; was nicht mehr in diesen Lauf oder das Tageslimit passt, bleibt vorgemerkt.
 const ordered = [...groups.values()].sort((a, b) => Number(b.contacts.size > 0) - Number(a.contacts.size > 0)), calls = ordered.slice(0, Math.min(cfg.maxCalls, $('Gate').first().json.left)).map((g, i) => {

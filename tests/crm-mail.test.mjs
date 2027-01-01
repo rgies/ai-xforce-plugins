@@ -355,15 +355,15 @@ test("LinkedIn: erkennt Kommentar und Nachricht, nur von Personen aus dem CRM, o
   assert.deepEqual([html.text, JSON.parse(html.participants)[0].url], ["Kurz & gut", "https://www.linkedin.com/feed/update/urn:li:activity:7000000000000000001/"]);
 });
 
-test("LinkedIn: Eintrag ohne Sprachmodell beim laufenden Vorgang, sonst neuer Wunschkontakt; gleiche Namen werden gefragt", () => {
+test("LinkedIn: Eintrag ohne Sprachmodell beim laufenden Vorgang, sonst keiner; gleiche Namen werden gefragt", () => {
   const read = (m, id = 1, contacts) => ({ ...intake([m], { contacts })[0], id });
   let { plan, out } = sync([read(LI_COMMENT())]); assert.deepEqual([plan.calls.length, plan.waiting, out.stats.logged, out.stats.failed], [0, 0, 1, 0]);
   assert.deepEqual(out.entries.map((e) => [e.dealId, e.row.kind, e.row.text, e.row.author]), [[10, "LinkedIn", 'Kommentar zu deinem Beitrag: „Bei uns scheitert es an "Zuständigkeiten".“', "E-Mail-Abgleich"]]); assert.match(out.entries[0].row.source, /^LinkedIn Kommentar: https:\/\/www\.linkedin\.com\/feed\/update\/\S+%29$/);
   assert.deepEqual([out.deals, out.mails.map((m) => [m.status, m.text, m.senderName, m.participants])], [[], [["done", "", "", "[]"]]], "nächster Schritt bleibt, Inhalt gelöscht");
   ({ out } = sync([read(LI_MESSAGE())])); assert.deepEqual([out.contacts.map((c) => [c.id, c.row.linkedin, c.row.email]), out.entries[0].row.text], [[[1, "https://www.linkedin.com/in/erika-m", "erika@beispiel.de"]], "Nachricht an dich."], "Profil ergänzt");
-  // Kein laufender Vorgang: genau ein Wunschkontakt, auch bei zwei Benachrichtigungen.
+  // Kein laufender Vorgang: nichts eintragen, Inhalt löschen. Kennenlernen ist Sache des Plugins LinkedIn.
   ({ out } = sync([read(LI_COMMENT()), { ...read(LI_MESSAGE(), 2) }], null, { deals: DEALS.filter((d) => d.id === 11) }));
-  assert.deepEqual([out.deals.map((d) => [d.id, d.row.stage, d.row.contactId, d.row.nextStep]), out.entries.map((e) => [e.dealKey, e.dealId])], [[[-1, "Wunschkontakt", 1, ""]], [["linkedin-1", 0], ["linkedin-1", 0]]]); assert.ok(out.deals[0].row.stepAt < TODAY + "T08");
+  assert.deepEqual([out.deals, out.entries, out.contacts, out.mails.map((m) => [m.status, m.result, m.text, m.participants])], [[], [], [], [["ignored", "LinkedIn: kein laufender Vorgang", "", "[]"], ["ignored", "LinkedIn: kein laufender Vorgang", "", "[]"]]]);
   // Zusammen mit einer normalen E-Mail: beide werden verarbeitet.
   ({ plan, out } = sync([read(LI_COMMENT(), 1), row(2)], () => ({ entries: [E({ deal: 10 })] }))); assert.deepEqual([plan.calls.length, out.entries.map((e) => e.row.kind).sort(), out.mails.length], [1, ["E-Mail", "LinkedIn"], 2]);
   const twins = [...CONTACTS, { id: 9, name: "Erika Muster", company: "Andere AG", email: "", linkedin: "" }], nodes = (contacts, m) => { const N = { Gate: [{ left: 40 }], Configuration: [CFG], "Read Mailboxes": [BOX], "Read Mails": [read(m, 1, contacts)], "Read Contacts": contacts, "Read Deals": DEALS, "Read Entries": [] }, pl = run("Mail Sync", "Plan Reviews", N)[0]; return run("Mail Sync", "Apply Reviews", { ...N, "Plan Reviews": [pl] })[0]; };
