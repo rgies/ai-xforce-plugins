@@ -2,10 +2,12 @@
 
 Beiträge auf dem eigenen Profil und der Unternehmensseite veröffentlichen, sofort oder zum Termin, und sehen, wie sie wirken. KI-Mitarbeiter legen Beiträge vor und lesen die Kennzahlen; veröffentlicht wird nur, was ein Mensch freigegeben hat.
 
+Dazu **Kontakte**: fünf neue Menschen, die zu euch passen, wer euch neu folgt und wer eure Beiträge mag oder kommentiert, jeweils mit Einschätzung und einem Textvorschlag.
+
 **Aufwand:** etwa 10 Minuten. Für Unternehmensseite und Kennzahlen kommt die Prüfung durch LinkedIn dazu, die dauern kann.
 
 ## Voraussetzungen
-- AI-XForce mit Plugin-Vertrag 7, Rolle Administrator.
+- AI-XForce mit Plugin-Vertrag 11, Rolle Administrator.
 - n8n ist über eine öffentliche https-Adresse erreichbar (für die Anmeldung bei LinkedIn).
 - Eine LinkedIn-Unternehmensseite, die ihr verwaltet. LinkedIn verlangt sie für jede App, auch wenn nur auf dem Profil veröffentlicht wird.
 
@@ -28,9 +30,9 @@ Tipp: Mit der zweiten Variante anfangen und nach der Freigabe in Schritt 1 wechs
 | Recht | Erlaubt |
 |---|---|
 | Keine | Der Menüpunkt fehlt. |
-| Lesen | Beiträge, Entwürfe und Kennzahlen ansehen |
-| Bearbeiten | zusätzlich Entwürfe schreiben und ändern, vorhandene Beiträge verfolgen |
-| Verwalten | zusätzlich veröffentlichen, planen und löschen, **im Namen des verbundenen Kontos** |
+| Lesen | Beiträge, Entwürfe, Kennzahlen und Kontakte ansehen |
+| Bearbeiten | zusätzlich Entwürfe schreiben und ändern, vorhandene Beiträge verfolgen, Kontakte bearbeiten und aktualisieren |
+| Verwalten | zusätzlich veröffentlichen, planen und löschen, **im Namen des verbundenen Kontos**, und die Kontaktsuche einstellen |
 
 5. **KI-Mitarbeiter (freiwillig):** in der Personalakte unter *Fähigkeiten* **LinkedIn_Post_Publish** (Beiträge vorlegen) und **LinkedIn_Stats_Read** (Kennzahlen lesen) freigeben.
 
@@ -51,11 +53,30 @@ Jede Nacht um 5:40 Uhr: Aufrufe, erreichte Personen, Reaktionen, Kommentare, Rep
 - **Selbst geschriebene Beiträge:** *Vorhandenen Beitrag verfolgen* mit dem Link zum Beitrag.
 - **Takt:** Neue Apps dürfen je Konto 100 Abrufe am Tag, ein Profilbeitrag braucht neun. Deshalb jede Nacht höchstens acht Profilbeiträge: neue täglich, nach 14 Tagen alle 3 Tage, nach 90 Tagen alle 14 Tage, nach einem Jahr nicht mehr. Nach der Freigabe des *Standard Tier* durch LinkedIn lässt sich `maxPosts` im Workflow *plugin linkedin · Stats* erhöhen.
 
+## Kontakte
+Der Reiter *Kontakte* funktioniert auch ohne LinkedIn-App und Anmeldung. Gesendet wird immer auf LinkedIn und von euch: *Kopieren und LinkedIn öffnen* legt den Text in die Zwischenablage und öffnet das Profil oder den Kommentar.
+
+| Liste | Woher | Einrichten |
+|---|---|---|
+| **Neue Vorschläge** | Websuche nach öffentlichen LinkedIn-Profilen, die KI wählt aus und begründet | *Suche einstellen* |
+| **Likes und Kommentare** | LinkedIn-Mails im verbundenen Postfach, oder das Lesezeichen | Einrichtungsseite |
+| **Neue Follower** | das Lesezeichen (LinkedIn verschickt dazu in der Regel keine E-Mail) | Einrichtungsseite |
+
+- **Suche einstellen:** Funktionen, Region, Branche, Themen, Ausschlüsse, Aktivität, Anzahl, Schreibstil. Jede Suche nimmt reihum andere Funktionen und Themen.
+- **Takt:** täglich, alle drei Tage, wöchentlich, alle zwei Wochen (morgens um 6:20 Uhr) oder aus. *Jetzt aktualisieren* geht immer. Aufgefüllt wird bis zur eingestellten Zahl: Liegen noch alle Vorschläge offen, wird nicht gesucht.
+- **Passt nicht:** Die Person wird ein Jahr lang nicht wieder vorgeschlagen.
+- **Lesezeichen:** auf der Einrichtungsseite kopieren und am Computer als Adresse eines neuen Lesezeichens einfügen. Auf LinkedIn die Follower, die Mitteilungen oder die Liste der Reaktionen an einem Beitrag öffnen, anklicken, unter *Von LinkedIn übernehmen* einfügen. Es kopiert nur, was ihr gerade seht (höchstens 25 Personen), und verschickt nichts. In der LinkedIn-App auf dem Handy gibt es keine Lesezeichen.
+- **Postfach:** IMAP-Zugang des Postfachs, in dem die LinkedIn-Mails ankommen. Abgerufen werden nur E-Mails von linkedin.com im Posteingang, nichts wird verändert. Auf LinkedIn unter *Einstellungen → Benachrichtigungen* für Kommentare und Reaktionen die E-Mail einschalten.
+
+**Grenzen:** Die Websuche kennt nur öffentliche Angaben und ist nicht immer aktuell; die Firmengröße steht selten dabei. Vor dem Schreiben das Profil ansehen.
+
 ## Datenschutz, Regeln und Kosten
-- Gespeichert werden eigene Beitragstexte und Summen, nie Personen, die reagiert haben. LinkedIn verbietet, solche Daten für Kundenlisten, CRM oder Leads zu nutzen.
+- **LinkedIn-Schnittstelle:** Daraus speichert das Plugin eigene Beitragstexte und Summen, nie Personen. LinkedIn verbietet, diese Daten für Kundenlisten, CRM oder Leads zu nutzen.
+- **Kontakte:** kommen nicht aus der Schnittstelle. Gespeichert werden Name, Funktion, Firma, Ort, Profiladresse, bei Kommentaren der Text. Nach *Erledigt* oder *Passt nicht* bleiben nur Name und Profil. Gelöscht wird nach 90 Tagen, entschiedene Vorschläge nach einem Jahr. Wer Daten fremder Personen speichert, muss sie nach Art. 14 DSGVO in der Regel informieren; bitte mit eurem Datenschutz klären.
+- **Was an die KI geht:** Suchparameter und bekannte Profilkennungen an die Websuche, Suchergebnisse, Namen und Kommentare an das Systemmodell *Schnell*. Läufe der Websuche speichert n8n nach seinen üblichen Fristen, die des Plugins nicht.
 - Bilder und PDF gehen schon beim Vorlegen zu LinkedIn; sichtbar werden sie erst mit dem Beitrag.
 - **Kennzahlen und KI:** *LinkedIn_Stats_Read* gibt eigene Summen an das Sprachmodell des KI-Mitarbeiters. Die [KI-Regeln für LinkedIn-Daten](https://learn.microsoft.com/en-us/linkedin/marketing/developer-ai-policy) schränken KI-Eingaben ein und nennen Statistiken nicht ausdrücklich. Wer das vermeiden will, gibt das Werkzeug nicht frei; die Seiten im Portal brauchen es nicht.
-- Kein Sprachmodell im Plugin, keine Modellkosten. Kosten entstehen nur im Lauf eines KI-Mitarbeiters.
+- **Kosten:** Beiträge und Kennzahlen kosten nichts. Kontakte: rund 3,5 US-Cent je Suche (höchstens zwei je Aktualisierung) und unter 1 US-Cent je Auswertung. Den Monat zeigt die Seite; die Suche ist dort ein Richtwert.
 
 ## Fehler beheben
 | Meldung | Lösung |
@@ -63,6 +84,8 @@ Jede Nacht um 5:40 Uhr: Aufrufe, erreichte Personen, Reaktionen, Kommentare, Rep
 | Anmeldung fehlt oder ist abgelaufen | Schritt 2 und 3 wiederholen. |
 | LinkedIn erlaubt das mit dieser App oder Rolle nicht | Produkt der App prüfen; für die Unternehmensseite muss das Konto dort Administrator sein. |
 | Tageslimit erreicht | Bis morgen warten. |
+| Keine neuen passenden Personen gefunden | Region weiter fassen, mehr Funktionen oder Themen eintragen, Ausschlüsse lockern. |
+| Kontakte: Nicht geklappt | *Jetzt aktualisieren*. Bleibt es dabei, unter *System Setup* den OpenAI-Schlüssel prüfen. |
 | LinkedIn-Schnittstelle abgelaufen | Plugin aktualisieren (LinkedIn schaltet jede Version nach etwa einem Jahr ab). |
 
 ## Entfernen

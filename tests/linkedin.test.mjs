@@ -20,7 +20,7 @@ const X = { version: 1, agentName: "Rudi", external: false }, ok = { ...X, appro
 const plan = (args, x = ok, posts = [], s = S) => run("Publish Tool", "Plan", [], { Start: [{ ...args, xforce: x, mcpContextHeader: "h" }], "Read Settings": [s], "Read Posts": posts.length ? posts : [{}] })[0].json;
 
 test("Paket: Prüfliste, Rechte, keine gespeicherten Läufe, Zugang nur an LinkedIn", () => {
-  assert.deepEqual(validate(p, "linkedin"), []); assert.equal(p.pluginApi, 7);
+  assert.deepEqual(validate(p, "linkedin"), []); assert.equal(p.pluginApi, 11);
   assert.deepEqual(p.tools.map((t) => [t.name, t.effect]), [["LinkedIn_Post_Publish", "external"], ["LinkedIn_Stats_Read", "read"]]);
   for (const w of p.workflows) { assert.equal(w.workflow.settings.saveDataSuccessExecution, "none", w.key); assert.ok(w.workflow.description && w.workflow.nodes.some((n) => n.type.endsWith("stickyNote")), w.key + " ohne Dokumentation"); }
   for (const n of p.workflows.flatMap((w) => w.workflow.nodes).filter((x) => x.credentials?.oAuth2Api)) { assert.equal(n.parameters.options.redirect.redirect.followRedirects, false, n.name); assert.ok(/^https:\/\/api\.linkedin\.com\//.test(n.parameters.url) || /^=\{\{ \$json\.(url|login|uploadUrl) \}\}$/.test(n.parameters.url), n.name); }
@@ -118,7 +118,7 @@ test("Kennzahlen lesen: Summen, Zuwachs, keine internen Kennungen, nichts nach a
   assert.ok(!JSON.stringify(r).includes("Geheimer")); assert.equal(read({ channel: "unternehmensseite" }).posts, 1); assert.equal(read({}, { ...X, external: true }).ok, false);
 });
 
-const act = (body, posts = [], level = "manager", s = S) => run("Page", "Plan Request", [], { Webhook: [{ body: body.page ? { viewer: { name: "Rita", level }, ...body } : body }], "Read Settings": [s], "Read Posts": posts.length ? posts : [{}] })[0].json;
+const act = (body, posts = [], level = "manager", s = S, people = [{}]) => run("Page", "Plan Request", [], { Webhook: [{ body: body.page ? { viewer: { name: "Rita", level }, ...body } : body }], "Read Settings": [s], "Read Posts": posts.length ? posts : [{}], "Read People": people, "Read Mailbox": [{}] })[0].json;
 test("Seite: Rechte bei jeder Aktion, Freigabe nur mit Verwalten", () => {
   const q = { page: "queue", item: "1" }, d = [P({ id: 1 })];
   assert.equal(act({ ...q, action: "post-edit", values: { text: "neu" } }, d, "reader").status, 403); assert.equal(act({ ...q, action: "post-release", values: { when: "now" } }, d, "editor").status, 403); assert.equal(act({ page: "queue", rowId: "1", action: "post-remove" }, d, "editor").status, 403);
@@ -136,10 +136,80 @@ test("Seite: verfolgen, klären, App-Daten nur in den Zugang", () => {
 });
 
 test("Seite: jede Stufe sieht nur ihre Aktionen", () => {
-  const show = (body, level = "manager", posts = [online({}), P({ id: 2 })], s = S) => run("Page", "Describe", [], { Webhook: [{ body: body.page ? { viewer: { name: "Rita", level }, ...body } : body }], "Read Settings": [s], "Read Posts": posts, "Read Metrics": [{}] })[0].json;
+  const show = (body, level = "manager", posts = [online({}), P({ id: 2 })], s = S) => run("Page", "Describe", [], { Webhook: [{ body: body.page ? { viewer: { name: "Rita", level }, ...body } : body }], "Read Settings": [s], "Read Posts": posts, "Read Metrics": [{}], "Read People": [{}], "Read Mailbox": [{}] })[0].json;
   const actions = (b) => b.sections.flatMap((x) => [...(x.actions ?? []).map((a) => a.action), ...(x.submit ? [x.submit.action] : [])]);
   assert.deepEqual(actions(show({ page: "posts" }, "reader").body), []); assert.deepEqual(actions(show({ page: "posts" }, "editor").body), ["post-new", "post-track", "post-stats"]); assert.ok(actions(show({ page: "posts" }).body).includes("post-remove"));
   assert.deepEqual(actions(show({ page: "queue", item: "2" }, "editor").body), ["post-edit"]); assert.deepEqual(actions(show({ page: "queue", item: "2" }).body), ["post-release", "post-edit"]); assert.equal(show({ page: "queue", item: "99" }).status, 404); assert.equal(show({ page: "nix" }).status, 404);
   const when = show({ page: "posts" }, "editor").body.sections.find((x) => x.id === "new").fields.find((f) => f.name === "when"); assert.deepEqual(when.options.map((o) => o.value), ["draft"]);
   assert.equal(show({}, "manager", [{}], {}).body.status.label, "Nicht verbunden"); assert.equal(show({}, "manager", [{}], { ...S, connectedAt: iso(55) }).body.status.label, "Anmeldung endet bald"); assert.equal(show({}, "manager", [{}], { ...S, connectedAt: iso(70) }).body.status.label, "Anmeldung abgelaufen");
+});
+
+// ---------- Kontakte ----------
+const C = { ...S, roles: "Geschäftsführer, Personalleitung, Leitung Organisationsentwicklung", region: "München", topics: "KI im Team, OKR", exclude: "Berater", active: "recent", amount: 5, every: "week", style: "Du, kurz" };
+const H = (o) => ({ id: 1, key: "k", kind: "suggest", slug: "erika-muster", name: "Erika Muster", role: "", company: "", place: "", text: "", post: "", link: "", eventAt: iso(0), status: "open", fit: "high", reason: "", draft: "", decidedAt: "", ...o });
+const go = (q, people = [], s = C) => run("Contacts", "Plan", [], { "Start Or Schedule": [{ manual: false, live: false, paste: null, ...q }], "Read Settings": [s], "Read People": people.length ? people : [{}] })[0].json;
+test("Kontakte: Takt, aus, von Hand, und keine Suche, solange genug offen ist", () => {
+  const first = go({}); assert.equal(first.searches.length, 2); assert.match(first.searches[0].query, /Geschäftsführer oder Personalleitung; Region München.*KI im Team.*Nicht: Berater/); assert.equal(first.searches[0].include_domains, "linkedin.com"); assert.notEqual(first.searches[0].query, first.searches[1].query); assert.ok(first.searches.every((x) => x.query.length <= 2000));
+  const ran = (d, o = {}) => ({ ...C, contactsRun: JSON.stringify({ autoAt: iso(d), startedAt: iso(d), finishedAt: iso(d), turn: 2 }), ...o });
+  assert.equal(go({}, [], ran(2)).reason, "not due"); assert.equal(go({}, [], ran(7)).write, true); assert.equal(go({}, [], ran(1.01, { every: "day" })).write, true); assert.equal(go({}, [], ran(30, { every: "off" })).reason, "off"); assert.equal(go({ live: true }, [H({ status: "new", kind: "like" })], ran(1, { every: "off" })).reason, "off");
+  assert.equal(go({ manual: true }, [], ran(0, { every: "off" })).write, true, "von Hand geht immer");
+  const open = Array.from({ length: 5 }, (_, i) => H({ id: i + 1, slug: "p-" + i })); assert.equal(go({ manual: true }, open).reason, "full"); assert.equal(go({ manual: true }, open.slice(0, 3)).searches.length, 1); assert.match(go({ manual: true }, open.slice(0, 3)).searches[0].query, /Schon bekannt.*p-0/);
+  const live = go({ live: true }, [H({ id: 9, kind: "comment", status: "new" })]); assert.deepEqual([live.searches.length, live.fresh], [0, [9]], "eine neue Mail löst nie eine Suche aus"); assert.equal(JSON.parse(live.row.contactsRun).autoAt, undefined);
+  assert.equal(go({ manual: true }, [], { ...C, contactsRun: JSON.stringify({ startedAt: iso(0) }) }).reason, "busy"); assert.equal(go({ manual: true }, [], S).reason, "nothing", "ohne Parameter keine Suche");
+});
+
+const rate = (plan, web, people = []) => run("Contacts", "Plan Rating", [], { Plan: [plan], "Read Settings": [C], "Read People": people.length ? people : [{}], "Web Search": web ?? [] })[0].json;
+const apply = (plan, rated, answers, web = [], people = []) => run("Contacts", "Evaluate", [], { Plan: [plan], "Plan Rating": [rated], "Rate People": answers, "Read Settings": [C], "Read People": people.length ? people : [{}], "Web Search": web })[0].json;
+const WEB = [{ status: "ok", content: "Lena Hartwig | Personalleiterin | Hartwig AG | München | Beitrag vom 03.12.2026 zu KI im Team\nTimo Reiss | Berater", citations: [{ url: "https://de.linkedin.com/in/lena-hartwig?trk=x" }], sources: [{ url: "https://de.linkedin.com/in/timo-rei%C3%9F" }, { url: "https://de.linkedin.com/company/x" }, { url: "https://de.linkedin.com/posts/y_z" }] }];
+const PICK = (o) => ({ adresse: "https://www.linkedin.com/in/lena-hartwig/", name: "Lena Hartwig", funktion: "Personalleiterin", firma: "Hartwig AG", ort: "München", passt: "hoch", warum: "Schrieb am 03.12.2026 über KI im Team.", text: "Wer entscheidet bei euch, welche Aufgaben die KI übernimmt?", ...o });
+test("Kontakte: übernommen wird nur, was die Suche belegt", () => {
+  const plan = go({ manual: true }), rated = rate(plan, WEB); assert.deepEqual(rated.calls[0].urls, ["https://www.linkedin.com/in/lena-hartwig/", "https://www.linkedin.com/in/timo-rei%C3%9F/"], "nur Personenprofile");
+  const got = (l, people) => apply(plan, rated, [{ ref: "suggest", data: { personen: l }, costUsd: 0.002 }], WEB, people), r = got([PICK(), PICK({ adresse: "https://www.linkedin.com/in/erfunden/", name: "Lena Hartwig" }), PICK({ adresse: "https://www.linkedin.com/in/timo-rei%C3%9F/", name: "Timo Reiss", passt: "nein" }), PICK()]);
+  assert.equal(r.items.length, 1); assert.deepEqual([r.items[0].id, r.items[0].row.slug, r.items[0].row.status, r.items[0].row.fit], [-1, "lena-hartwig", "open", "high"]); const st = JSON.parse(r.settings.row.contactsRun); assert.deepEqual([st.searches, st.cost, st.ok], [2, 0.072, true]);
+  assert.equal(got([PICK({ name: "Ganz Anders" })]).items.length, 0, "Name steht nicht im Suchergebnis"); assert.equal(got([PICK({ text: "Ihr habt 250 Leute, oder?" })]).items[0].row.draft, "", "erfundene Zahl: kein Entwurf"); assert.ok(!/https|@/.test(got([PICK({ text: "Siehe https://boese.example und a@b.de" })]).items[0].row.draft));
+  assert.equal(got([PICK()], [H({ slug: "lena-hartwig", status: "no" })]).items.length, 0, "abgelehnt bleibt abgelehnt"); assert.equal(got([PICK()], [H({ slug: "", kind: "comment", name: "Lena Hartwig" })]).items.length, 0, "schon als Kommentar da");
+  const none = apply(plan, { calls: [] }, [], [{ error: "x" }]); assert.deepEqual([none.ok, none.items.length, none.text], [false, 0, "Websuche ohne Ergebnis"]); assert.equal(apply(plan, rated, [{ error: "x" }], WEB).ok, false);
+});
+
+test("Kontakte: Lesezeichen einfügen, nur eigene Reaktionen, nichts doppelt", () => {
+  const data = "/notifications/\r\nlena-hartwig|Lena Hartwig hat auf Ihren Beitrag reagiert: Drei Lehren\r\ntimo-reiss|Timo Reiss hat den Beitrag von Nora Falk kommentiert\r\nnora-falk|Nora Falk folgt Ihnen jetzt", a = act({ page: "contacts", action: "contacts-paste", values: { data } }, [], "editor", C); assert.equal(a.route, "contacts"); assert.equal(a.call.paste.lines.length, 3);
+  assert.equal(act({ page: "contacts", action: "contacts-paste", values: { data: "irgendein Text" } }, [], "editor", C).status, 400); assert.equal(act({ page: "contacts", action: "contacts-paste", values: { data } }, [], "reader", C).status, 403);
+  const plan = go({ paste: a.call.paste }), rated = rate(plan); assert.deepEqual([plan.searches.length, rated.calls.length, rated.calls[0].ref], [0, 1, "react"]);
+  const say = (nr, art, name) => ({ nr, art, name, funktion: "", firma: "", kommentar: "", passt: "mittel", warum: "", text: "Was beschäftigt dich gerade?" }), ans = [{ ref: "react", data: { personen: [say(1, "like", "Lena Hartwig"), say(2, "nein", "Timo Reiss"), say(3, "follower", "Nora Falk")] } }];
+  const r = apply(plan, rated, ans); assert.deepEqual(r.items.map((x) => [x.row.kind, x.row.slug]), [["like", "lena-hartwig"], ["follow", "nora-falk"]]); assert.equal(r.added, 2); assert.deepEqual([r.items[0].row.fit, r.items[0].row.reason], ["", ""], "nur der Name bekannt: keine Einschätzung vortäuschen");
+  assert.equal(apply(plan, rated, ans, [], [H({ kind: "like", slug: "", name: "Lena Hartwig", post: "7", eventAt: iso(3) }), H({ id: 2, kind: "follow", slug: "nora-falk", name: "Nora Falk", eventAt: iso(80), status: "done" })]).added, 0, "schon aus einer Mail oder früher");
+});
+
+const mail = (subject, o = {}) => ({ from: "LinkedIn <notifications-noreply@linkedin.com>", subject, date: iso(0), textPlain: "", metadata: {}, ...o }), box = { id: 1, createdAt: iso(5) };
+const intake = (mails, people = [{}]) => run("Mail Intake", "Sort Mails", [], { Start: mails, "Read Mailbox": [box], "Read People": people }).map((x) => x.json.row);
+test("Kontakte: aus Mails nur, was den eigenen Beitrag betrifft oder neu folgt", () => {
+  const link = "https://www.linkedin.com/comm/feed/update/urn%3Ali%3Aactivity%3A7000000000000000001?commentUrn=urn%3Ali%3Acomment%3A%28activity%3A7000000000000000001%2C7000000000000000002%29&midToken=GEHEIM", r = intake([mail("Lena Hartwig commented on your post.", { textPlain: "Lena Hartwig commented\n\n„Es fehlt an Zuständigkeit.“\n" + link }), mail("Timo Reiss und 3 weitere Personen haben auf Ihren Beitrag reagiert"), mail("Nora Falk reacted to your post"), mail("Erika Muster folgt Ihnen jetzt")]);
+  assert.deepEqual(r.map((x) => [x.kind, x.name, x.status]), [["comment", "Lena Hartwig", "new"], ["like", "Timo Reiss", "new"], ["like", "Nora Falk", "new"], ["follow", "Erika Muster", "new"]]); assert.equal(r[0].text, "Es fehlt an Zuständigkeit."); assert.match(r[0].link, /commentUrn=urn%3Ali%3Acomment/); assert.ok(!JSON.stringify(r).includes("GEHEIM"));
+  for (const s of ["Harald Wild hat auf diesen Beitrag reagiert: Wie würden wir", "Du hast über 10 neue Einladungen", "Nora Falk hat den Beitrag von Timo Reiss kommentiert", "Nora Falk hat Ihren Beitrag geteilt"]) assert.equal(intake([mail(s)]).length, 0, s);
+  assert.equal(intake([mail("Nora Falk folgt Ihnen jetzt", { from: "LinkedIn <x@linkedin.com.boese.example>" })]).length, 0); assert.equal(intake([mail("Nora Falk folgt Ihnen jetzt", { metadata: { "authentication-results": "mx; dmarc=fail" } })]).length, 0); assert.equal(intake([mail("Nora Falk folgt Ihnen jetzt", { date: iso(20) })]).length, 0, "vor der Verbindung");
+  assert.equal(intake([mail("Lena Hartwig commented on your post.", { textPlain: link })], [H({ kind: "comment", name: "Lena Hartwig", slug: "", post: "7000000000000000002", status: "done" })]).length, 0);
+});
+
+test("Kontakte: Seite je Stufe, Entscheidung löscht Inhalte, Fristen", () => {
+  const people = [H({ id: 1, role: "HR", reason: "Passt", draft: "Hallo?" }), H({ id: 2, kind: "comment", slug: "", name: "Nora Falk", text: "Stimmt.", link: "https://www.linkedin.com/feed/update/urn:li:share:7/", draft: "Danke dir." }), H({ id: 3, kind: "follow", slug: "timo", name: "Timo Reiss", status: "done" })];
+  const show = (level, s = C, l = people) => run("Page", "Describe", [], { Webhook: [{ body: { page: "contacts", viewer: { name: "Rita", level } } }], "Read Settings": [s], "Read Posts": [{}], "Read Metrics": [{}], "Read People": l, "Read Mailbox": [{}] })[0].json.body, ids = (b) => b.sections.map((x) => x.id);
+  const m = show("manager"), sec = (b, id) => b.sections.find((x) => x.id === id); assert.deepEqual(ids(m), ["suggest", "react", "follow", "update", "paste", "search"]); assert.equal(m.counts.contacts, 2); assert.deepEqual([sec(m, "suggest").items.length, sec(m, "react").items.length, sec(m, "follow").items.length], [1, 1, 0]);
+  assert.equal(sec(m, "suggest").items[0].copy.url, "https://www.linkedin.com/in/erika-muster/"); assert.match(sec(m, "react").items[0].copy.url, /feed\/update/); assert.deepEqual(ids(show("editor")), ["suggest", "react", "follow", "update", "paste"]);
+  const r = show("reader"); assert.ok(!JSON.stringify(r.sections).includes('"action"') && !sec(r, "suggest").items[0].copy); assert.match(sec(show("manager", S, [{}]), "suggest").text, /Suche einstellen/); assert.equal(sec(show("manager", S, [{}]), "search").collapsed, false);
+  const no = act({ page: "contacts", action: "contact-no", rowId: "1" }, [], "editor", C, people); assert.deepEqual([no.route, no.row.status, no.row.slug, no.row.name, no.row.role, no.row.reason, no.row.draft], ["person", "no", "erika-muster", "Erika Muster", "", "", ""]); assert.equal(act({ page: "contacts", action: "contact-no", rowId: "1" }, [], "reader", C, people).status, 403); assert.equal(act({ page: "contacts", action: "contact-done", rowId: "3" }, [], "editor", C, people).status, 404);
+  const v = { roles: "HR", region: "Bayern", active: "recent", amount: "5", every: "off" }; assert.equal(act({ page: "contacts", action: "contacts-settings", values: v }, [], "editor").status, 403); const set = act({ page: "contacts", action: "contacts-settings", values: v }, []); assert.deepEqual([set.route, set.row.every, set.row.amount, set.start], ["search", "off", 5, false]); assert.equal(act({ page: "contacts", action: "contacts-settings", values: { ...v, every: "week" } }, []).start, true); assert.equal(act({ page: "contacts", action: "contacts-settings", values: { ...v, roles: "" } }, []).status, 400);
+  assert.equal(act({ page: "contacts", action: "contacts-refresh" }, [], "editor", C).route, "contacts"); assert.equal(act({ page: "contacts", action: "contacts-refresh" }, [], "editor", S).status, 409); assert.equal(act({ page: "contacts", action: "mailbox-save", values: {} }, [], "manager", C).status, 400, "Postfach nur auf der Einrichtungsseite"); assert.equal(act({ action: "mailbox-save", values: {} }).route, "mailbox");
+  const old = run("Contacts", "Old Rows", [], { "Read Old": [H({ id: 1, eventAt: iso(91) }), H({ id: 2, status: "no", eventAt: iso(100), decidedAt: iso(99) }), H({ id: 3, status: "no", eventAt: iso(400), decidedAt: iso(366) }), H({ id: 4, kind: "like", status: "done", eventAt: iso(95), decidedAt: iso(91) }), H({ id: 5 })] }); assert.deepEqual(old.map((x) => x.json.id), [1, 3, 4]);
+});
+
+test("Kontakte: Postfach liest nur LinkedIn, Passwort nie an einen anderen Server", () => {
+  const plan = (values, b) => run("Mailbox", "Plan", [], { Start: [{ action: "save", values }], Configuration: [{ n8nApiBaseUrl: "https://n8n.example.org/api/v1" }], "Read Mailbox": [b ?? {}] })[0].json, v = { address: "a@b.de", host: "imap.b.de", port: "993", password: "geheim" };
+  const n = plan(v); assert.deepEqual([n.route, n.method, n.created], ["save", "POST", true]); assert.ok(!JSON.stringify(n.box).includes("geheim")); const have = { id: 1, ...v, password: undefined, port: 993, login: "a@b.de", credentialId: "C1", workflowId: "W1" };
+  assert.equal(plan({ ...v, password: "" }, have).method, "PATCH"); assert.equal(plan({ ...v, password: "", host: "imap.boese.example" }, have).status, 400); assert.equal(plan({ ...v, password: "" }).status, 400); assert.match(node("Mailbox", "Plan Reader").parameters.jsCode, /"FROM", "linkedin\.com"/);
+  assert.deepEqual(p.managed, { table: "Mailbox", workflow: "workflowId", credential: "credentialId" });
+});
+
+test("Lesezeichen: gültiges JavaScript, passt in das Feld des Portals, sendet nichts", () => {
+  const code = run("Page", "Describe", [], { Webhook: [{ body: {} }], "Read Settings": [S], "Read Posts": [{}], "Read Metrics": [{}], "Read People": [{}], "Read Mailbox": [{}] })[0].json.body.sections.find((x) => x.id === "bookmark").items[0].copy.body;
+  assert.ok(code.startsWith("javascript:") && code.length < 4000 && !/%|fetch|XMLHttp|cookie|\n/.test(code)); new Function(code.slice(11));
 });
