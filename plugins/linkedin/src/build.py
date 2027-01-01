@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.1.0'
+VERSION = '1.1.1'
 # Version der LinkedIn-Schnittstelle (JJJJMM). LinkedIn schaltet jede nach etwa zwölf Monaten ab: rechtzeitig mit einem Update anheben.
 LINKEDIN_VERSION = '202609'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
@@ -17,7 +17,7 @@ OAUTH = {'grantType': 'authorizationCode', 'authUrl': 'https://www.linkedin.com/
 SETTINGS_ROW = [('mode', 'string'), ('status', 'string'), ('statusText', 'string'), ('checkedAt', 'string'), ('connectedAt', 'string'), ('personUrn', 'string'), ('personName', 'string'), ('orgUrn', 'string'), ('orgName', 'string'), ('pages', 'string'), ('stats', 'string'),
                 ('syncAt', 'string'), ('syncText', 'string'), ('profile', 'string')]
 # Kontakte: Parameter der Suche als eigene Spalten (auch in n8n pflegbar), contactsRun hält den letzten Lauf und den Verbrauch des Monats.
-SEARCH = [(k, 'string') for k in ('roles', 'region', 'branch', 'topics', 'exclude', 'active')] + [('amount', 'number'), ('every', 'string'), ('style', 'string')]
+SEARCH = [(k, 'string') for k in ('roles', 'region', 'branch', 'topics', 'exclude', 'active')] + [('amount', 'number'), ('every', 'string'), ('style', 'string'), ('about', 'string')]
 PERSON = [(k, 'string') for k in ('key', 'kind', 'slug', 'name', 'role', 'company', 'place', 'text', 'post', 'link', 'eventAt', 'status', 'fit', 'reason', 'draft', 'decidedAt')]
 MAILBOX = [('address', 'string'), ('host', 'string'), ('port', 'number'), ('login', 'string'), ('credentialId', 'string'), ('workflowId', 'string'), ('status', 'string'), ('statusText', 'string'), ('lastMailAt', 'string')]
 NUMBERS = [(k, 'number') for k in ('impressions', 'reached', 'reactions', 'comments', 'reshares', 'saves', 'clicks', 'profileViews', 'followers')]
@@ -209,9 +209,9 @@ def kin(name, file, p): return code(name, CORE + COMMON + src(file), p)
 def reads(names, x=220, y=0): return [read(n, [x + 220 * i, y], 'Read ' + n) for i, n in enumerate(names)]
 kn, kc = [], {}
 kn += [cron('Every Morning', '20 6 * * *', [0, -100]), passthrough('Start', [0, 100]),
-       code('Start Or Schedule', """// Von der Seite mit manual oder paste, nach einer neuen LinkedIn-Mail mit live, morgens ohne Eingabe.
+       code('Start Or Schedule', """// Von der Seite mit manual, paste oder rewrite, nach einer neuen LinkedIn-Mail mit live, morgens ohne Eingabe.
 const j = $input.first().json, l = Array.isArray(j.paste?.lines) ? j.paste.lines : [];
-return [{ json: { manual: j.manual === true, live: j.live === true, paste: l.length ? { path: String(j.paste.path ?? ''), lines: l } : null } }];""", [220, 0]),
+return [{ json: { manual: j.manual === true, live: j.live === true, rewrite: j.rewrite === true, paste: l.length ? { path: String(j.paste.path ?? ''), lines: l } : null } }];""", [220, 0]),
        *reads(['Settings', 'People'], 440), kin('Plan', 'contacts-plan.js', [880, 0]), iff('Anything To Do?', '={{ $json.write === true }}', [1100, 0]), write('Mark Start', 'Settings', [('contactsRun', 'string')], [1320, -100]),
        code('Searches', "const l = $('Plan').first().json.searches;\nreturn l.length ? l.map(x => ({ json: { write: true, ...x } })) : [{ json: { write: false } }];", [1540, -100]), iff('Any Search?', '={{ $json.write === true }}', [1760, -100]),
        call('Web Search', 'WORKFLOW:Web Search', [1980, -200], onError='continueRegularOutput'), {**kin('Plan Rating', 'contacts-rate.js', [2200, -100])},
@@ -231,6 +231,8 @@ kn.append(note("""## 👥 LinkedIn - Kontakte
 **Vorschläge:** *Web Search* (Kern) sucht öffentliche Profile auf linkedin.com nach den Parametern in *Settings*, je Suche mit anderen Funktionen und Themen. *Rate People* (*Model Text*, Systemmodell *Schnell*) wählt aus, begründet und entwirft eine erste Nachricht. *Evaluate* übernimmt nur Profile, deren Adresse die Suche geliefert hat. Aufgefüllt wird bis zur eingestellten Zahl: Liegen alle noch offen, wird nicht gesucht.
 
 **Likes, Kommentare, Follower:** ein Aufruf für alle neuen zusammen.
+
+**Texte:** Anrede mit Bezug zur Person, ein Satz aus *Worum es mir geht*, eine Frage. Wer diese Angabe oder den Stil ändert, löst einen Aufruf aus, der alle offenen Texte neu schreibt.
 
 **Kosten:** je Suche rund 3,5 US-Cent, je Auswertung unter 1 US-Cent. Takt „aus“: kein Aufruf ohne Klick.
 
@@ -292,7 +294,7 @@ wn, wc = [], {}
 wn += [{'name': 'Webhook', 'type': 'n8n-nodes-base.webhook', 'typeVersion': 2.1, 'position': [-880, 0], 'credentials': PORTAL, 'parameters': {'httpMethod': 'POST', 'path': 'ai-xforce/plugin/linkedin', 'authentication': 'headerAuth', 'responseMode': 'responseNode', 'options': {}}},
        *reads(['Settings', 'Posts', 'People', 'Mailbox'], -660), mine('Plan Request', 'page-plan.js', [660, 0], COMMON + 'const SCOPES = ' + json.dumps(SCOPES) + ', OAUTH = ' + json.dumps(OAUTH) + ';\n'), switch('Route', ['describe', 'save', 'client', 'check', 'settings', 'stats', 'remove', 'person', 'search', 'contacts', 'mailbox', 'respond'], [880, 0]),
        read('Metrics', [1100, -600], where=[('postId', 'eq', "={{ Number($('Webhook').first().json.body.item ?? -1) || -1 }}")]), mine('Describe', 'page-describe.js', [1320, -600], COMMON + src('page-contacts.js')),
-       write('Save Person', 'People', PERSON, [1100, 900], 'update'), write('Save Search', 'Settings', SEARCH, [1100, 1100]), code('Search Saved', "return [{ json: { write: $('Plan Request').first().json.start === true, manual: true } }];", [1320, 1100]), iff('Search Now?', '={{ $json.write === true }}', [1540, 1100]), call('Start Search', 'PLUGIN_WORKFLOW:Contacts', [1760, 1060], 'once', wait=False, onError='continueRegularOutput'),
+       write('Save Person', 'People', PERSON, [1100, 900], 'update'), write('Save Search', 'Settings', SEARCH, [1100, 1100]), code('Search Saved', "const c = $('Plan Request').first().json.call;\nreturn [{ json: { write: !!c, ...c } }];", [1320, 1100]), iff('Search Now?', '={{ $json.write === true }}', [1540, 1100]), call('Start Search', 'PLUGIN_WORKFLOW:Contacts', [1760, 1060], 'once', wait=False, onError='continueRegularOutput'),
        code('Contacts Call', "return [{ json: $('Plan Request').first().json.call }];", [1100, 1300]), iff('Wait?', '={{ !!$json.paste }}', [1320, 1300]), call('Read Pasted', 'PLUGIN_WORKFLOW:Contacts', [1540, 1260], 'once', onError='continueRegularOutput'), call('Start Contacts', 'PLUGIN_WORKFLOW:Contacts', [1540, 1400], 'once', wait=False, onError='continueRegularOutput'),
        code('Mailbox Call', "return [{ json: $('Plan Request').first().json.call }];", [1100, 1600]), call('Manage Mailbox', 'PLUGIN_WORKFLOW:Mailbox', [1320, 1600], 'once', onError='continueRegularOutput'),
        write('Save Post', 'Posts', POST, [1100, -400]), code('After Save', "const p = $('Plan Request').first().json, id = Number($('Save Post').first().json.id);\nreturn [{ json: { route: p.publish ? 'publish' : p.stats ? 'stats' : 'done', postId: id, manual: true } }];", [1320, -400]), switch('Next', ['publish', 'stats', 'done'], [1540, -400]),

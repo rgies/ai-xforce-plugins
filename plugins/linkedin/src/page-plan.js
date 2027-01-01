@@ -63,10 +63,10 @@ if (b.page === 'contacts') {
   }
   if (b.action === 'contacts-settings') {
     if (level < 3) return deny();
-    const c = searchOf(Object.fromEntries(['roles', 'region', 'branch', 'topics', 'exclude', 'active', 'amount', 'every', 'style'].map(k => [k, val(k)])));
+    const c = searchOf(Object.fromEntries(['roles', 'region', 'branch', 'topics', 'exclude', 'active', 'amount', 'every', 'style', 'about'].map(k => [k, val(k)]))), old = searchOf(s);
     if (!ready4search(c)) return err(400, 'Bitte mindestens eine Funktion und eine Region angeben.');
-    const first = !runOf(s).startedAt && c.every !== 'off';
-    return [{ json: { route: 'search', id: s.id, row: c, start: first, message: first ? 'Gespeichert. Die erste Suche läuft, in etwa einer Minute sind die Vorschläge da.' : c.every === 'off' ? 'Gespeichert. Automatische Suche ist aus.' : 'Gespeichert.' } }];
+    const first = !runOf(s).startedAt && c.every !== 'off', redo = !first && !busy(runOf(s)) && (old.about !== c.about || old.style !== c.style) && openOf(people).some(x => x.status === 'open');
+    return [{ json: { route: 'search', id: s.id, row: c, call: first ? { manual: true } : redo ? { rewrite: true } : null, message: redo ? 'Gespeichert. Die offenen Textvorschläge werden neu geschrieben, das dauert etwa eine halbe Minute.' : first ? 'Gespeichert. Die erste Suche läuft, in etwa einer Minute sind die Vorschläge da.' : c.every === 'off' ? 'Gespeichert. Automatische Suche ist aus.' : 'Gespeichert.' } }];
   }
   return err(400, 'Ungültige Aktion.');
 }
