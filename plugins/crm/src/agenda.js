@@ -4,20 +4,18 @@ const daysSince = d => Math.max(0, Math.round((Date.parse(today) - Date.parse(d)
 const ago = d => { const n = daysSince(d); return n === 1 ? 'seit gestern' : 'seit ' + n + ' Tagen'; };
 /** Richtung einer vom Abgleich eingetragenen E-Mail; alles andere hat keine. */
 const mailWay = e => e?.author === SYNC_AUTHOR ? (String(e.source).match(/^E-Mail vom \S+ (von|an) /) ?? [])[1] ?? '' : '';
-// LinkedIn: Das CRM greift nie auf LinkedIn zu. Es kennt nur die Benachrichtigungen im Postfach und den nächsten Schritt, in dem „LinkedIn“ steht.
-const LINKEDIN = /linkedin/i, REPLY_STEP = /^Auf (?:Kommentar|Nachricht) bei LinkedIn antworten/;
+// LinkedIn: Das CRM kennt nur die Benachrichtigungen im Postfach. Menschen kennenlernen ist Sache des Plugins LinkedIn.
+const REPLY_STEP = /^Auf (?:Kommentar|Nachricht) bei LinkedIn antworten/;
 /** Benachrichtigung aus dem Postfach: Kommentar oder Nachricht, mit Adresse. */
 const noticeOf = e => { const m = e?.kind === 'LinkedIn' && e.author === SYNC_AUTHOR ? String(e.source).match(/^LinkedIn (Kommentar|Nachricht): ?(https:\/\/www\.linkedin\.com\/\S+)?/) : null; return m ? { mode: m[1] === 'Kommentar' ? 'antwort' : 'post', url: m[2] ?? '' } : null; };
-/** Was zu tun ist: kommentar, anfrage oder nachricht. Bleibt eine Antwort aus, wird nicht nachgehakt, sondern wieder kommentiert. */
-const linkedinMode = step => waits(step) ? 'kommentar' : /anfrage|vernetz/i.test(step) ? 'anfrage' : /nachricht|schreib/i.test(step) ? 'nachricht' : 'kommentar';
-const LINKEDIN_REASON = { antwort: 'Hat deinen LinkedIn-Beitrag kommentiert', post: 'Hat dir bei LinkedIn geschrieben', kommentar: 'Zeit für einen Kommentar bei LinkedIn', anfrage: 'Zeit für eine Kontaktanfrage bei LinkedIn', nachricht: 'Zeit für eine Nachricht bei LinkedIn' };
+const LINKEDIN_REASON = { antwort: 'Hat deinen LinkedIn-Beitrag kommentiert', post: 'Hat dir bei LinkedIn geschrieben' };
 /** `checkedDay`: Tag des letzten Abgleichs, '' ohne verbundenes Postfach. Kleinerer `rank` steht weiter oben. */
 const agendaOf = (state, d, checkedDay = '') => {
   const told = state.entriesOf(d.id).filter(e => !isLog(e) && !isOpenQuestion(e) && e.date && e.date <= today), last = told[0], step = stepOf(d), stepDay = step.slice(0, 10) || last?.date || today, limit = Date.parse(step) + 600000;
   // Neu ist, was nach dem letzten Schritt dazukam; zehn Minuten Spielraum, weil Vorgang und Eintrag nacheinander gespeichert werden.
-  // Die eigene E-Mail zählt mit, solange ihr nicht schon auf Antwort wartet: Wer außerhalb des CRM geantwortet hat, muss hier nichts abhaken. Notizen zu Wunschkontakten ändern deren Ablauf nicht.
+  // Die eigene E-Mail zählt mit, solange ihr nicht schon auf Antwort wartet: Wer außerhalb des CRM geantwortet hat, muss hier nichts abhaken.
   // Eine LinkedIn-Benachrichtigung schreibt nur der Abgleich, auch Tage später: Hier zählt allein, wann sie eingetragen wurde.
-  const news = told.find(e => { if (noticeOf(e)) { const at = Date.parse(e.createdAt), from = Date.parse(step); return Number.isFinite(at) && Number.isFinite(from) ? at > from : e.date > stepDay; } const on = e.kind === 'Frage' ? e.answeredAt : e.date, at = Date.parse(e.kind === 'Frage' ? e.updatedAt : e.createdAt); return (mailWay(e) !== 'an' || !waits(d.nextStep)) && !(isWish(d) && mailWay(e) !== 'von') && !(e.kind === 'Frage' && e.answeredBy === SYNC_AUTHOR) && !!on && on >= stepDay && (Number.isFinite(at) && Number.isFinite(limit) ? at > limit : on > stepDay); });
+  const news = told.find(e => { if (noticeOf(e)) { const at = Date.parse(e.createdAt), from = Date.parse(step); return Number.isFinite(at) && Number.isFinite(from) ? at > from : e.date > stepDay; } const on = e.kind === 'Frage' ? e.answeredAt : e.date, at = Date.parse(e.kind === 'Frage' ? e.updatedAt : e.createdAt); return (mailWay(e) !== 'an' || !waits(d.nextStep)) && !(e.kind === 'Frage' && e.answeredBy === SYNC_AUTHOR) && !!on && on >= stepDay && (Number.isFinite(at) && Number.isFinite(limit) ? at > limit : on > stepDay); });
   if (noticeOf(news)) { const n = noticeOf(news); return { kind: 'linkedin', ...n, rank: 1, due: today, reason: LINKEDIN_REASON[n.mode], tone: 'warn', news }; }
   if (news) return { kind: 'news', rank: 2, due: today, reason: 'Was ist als Nächstes zu tun?', news };
   // Abgegeben: nichts zu tun, bis das Ergebnis da ist.
@@ -27,10 +25,9 @@ const agendaOf = (state, d, checkedDay = '') => {
   if (!d.nextStep) return { kind: 'none', rank: 3, due: d.dueDate || stepDay, reason: 'Was ist als Nächstes zu tun?' };
   const waiting = waits(d.nextStep), touch = [stepDay, last?.date ?? ''].sort().at(-1), due = d.dueDate || (waiting ? addDays(touch, FOLLOW_UP_DAYS) : addDays(stepDay, OWN_DAYS));
   if (!waiting && mailWay(last) === 'von') return { kind: 'todo', rank: 0, due, reason: daysSince(last.date) ? 'Wartet ' + ago(last.date) + ' auf Antwort' : 'Wartet auf deine Antwort', tone: 'warn' };
-  if (LINKEDIN.test(d.nextStep)) {
-    const late = REPLY_STEP.test(d.nextStep) ? told.find(noticeOf) : null, n = late ? noticeOf(late) : { mode: linkedinMode(d.nextStep), url: '' };
-    return { kind: 'linkedin', ...n, rank: isWish(d) ? 5 : 3, due, reason: waiting ? 'Keine Antwort bei LinkedIn' : LINKEDIN_REASON[n.mode], ...(late ? { news: late } : {}) };
-  }
+  // Eine vertagte Benachrichtigung kommt als solche wieder.
+  const late = REPLY_STEP.test(d.nextStep) ? told.find(noticeOf) : null;
+  if (late) { const n = noticeOf(late); return { kind: 'linkedin', ...n, rank: 3, due, reason: LINKEDIN_REASON[n.mode], news: late }; }
   if (waiting) return { kind: 'todo', rank: 3, due, reason: 'Keine Antwort ' + ago(last?.date || stepDay) };
   if (d.dueDate) return { kind: 'todo', rank: 1, due, reason: d.dueDate < today ? 'Fällig ' + ago(d.dueDate) : 'Heute', ...(d.dueDate < today ? { tone: 'warn' } : {}) };
   return { kind: 'todo', rank: 3, due, reason: daysSince(stepDay) ? 'Offen ' + ago(stepDay) : 'Offen' };
@@ -43,9 +40,9 @@ const DRAFT_VERSION = 2, STYLE = 'Freundlich, klar und persönlich. Kurze Sätze
 const draftsOn = (set, boxes) => set?.drafts ? set.drafts === 'on' : briefOn(set, boxes);
 const styleOf = set => block(set?.style, 600) || STYLE;
 const DRAFT_KINDS = ['todo', 'news', 'none', 'linkedin'];
-const LINKEDIN_FORM = { antwort: 'antwort auf kommentar', post: 'antwort auf nachricht', kommentar: 'kommentar', nachricht: 'nachricht' };
-/** Fremde Beiträge und Nachrichten sieht das CRM nicht: Dafür fügt der Benutzer den Text ein. */
-const needsPaste = x => x.kind === 'linkedin' && (['kommentar', 'post'].includes(x.mode) || (x.mode === 'antwort' && !/„/.test(x.news?.text ?? '')));
+const LINKEDIN_FORM = { antwort: 'antwort auf kommentar', post: 'antwort auf nachricht' };
+/** Den Wortlaut einer Nachricht schickt LinkedIn nicht mit: Dafür fügt der Benutzer den Text ein. */
+const needsPaste = x => x.kind === 'linkedin' && (x.mode === 'post' || !/„/.test(x.news?.text ?? ''));
 /** Diese Fälle klärt der Lauf selbst: Er setzt den nächsten Schritt, statt danach zu fragen. */
 const SETTLE_KINDS = ['news', 'none'];
 /** Eingabe ohne Adressen und Telefonnummern; ohne Vorgang mit Kontakt keine. */

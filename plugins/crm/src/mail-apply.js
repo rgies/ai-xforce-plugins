@@ -60,14 +60,12 @@ plan.calls.forEach((call, i) => {
   if (qx && !isClosed(qx.row)) ask(qx, qm, q.text);
   for (const m of call.mails) { const n = seen.get(m.id).size; mails.push({ id: m.id, status: 'done', result: n ? 'eingetragen' : 'nichts Kundenrelevantes', attempts: m.attempts }); }
 });
-// LinkedIn-Benachrichtigungen: Eintrag beim laufenden Vorgang der Person, sonst bei einem neuen Wunschkontakt. Bei gleichen Namen fragt der Abgleich.
-const wishes = new Map();
+// LinkedIn-Benachrichtigungen: Eintrag beim laufenden Vorgang der Person, ohne laufenden Vorgang keiner. Bei gleichen Namen fragt der Abgleich.
 for (const n of plan.linkedin ?? []) {
   const hits = noticeContacts(state.contacts, n), done = result => mails.push({ id: n.id, status: result === 'eingetragen' ? 'done' : 'ignored', result, attempts: n.attempts }); if (!hits.length) { done('LinkedIn: niemand aus dem CRM'); continue; }
   const live = c => state.deals.filter(d => Number(d.contactId) === Number(c.id) && !isClosed(d)).sort(dealOrder)[0], c = hits.find(live) ?? hits[0], d = live(c), cid = Number(c.id);
-  // Der Schritt gilt als vor der Benachrichtigung gesetzt, sonst fiele sie in „Heute dran“ nicht auf.
-  if (!d && !wishes.has(cid)) { const x = { key: 'linkedin-' + cid, id: -1, row: { ...dealRow(null, { title: WISH, stage: WISH, contactId: cid }, AUTHOR, '').row, stepAt: new Date(Date.parse(nowIso()) - 3600000).toISOString() }, contactKey: null, changed: true }; deals.set(x.key, x); wishes.set(cid, x); stats.created++; }
-  const x = d ? dealOf(d.id) : wishes.get(cid), quote = n.text ? '„' + n.text.replace(/[„“”]/g, '"') + '“' : '';
+  if (!d) { done('LinkedIn: kein laufender Vorgang'); continue; }
+  const x = dealOf(d.id), quote = n.text ? '„' + n.text.replace(/[„“”]/g, '"') + '“' : '';
   const row = (kind, text, date) => entries.push({ dealKey: x.key, row: { ...entryRow({ kind, text, date }, AUTHOR, 'LinkedIn ' + n.type + ': ' + n.url).row, mailId: n.messageId } });
   if (hits.length > 1) row('Frage', n.name + (n.type === 'Kommentar' ? ' hat deinen LinkedIn-Beitrag kommentiert' + (quote ? ': ' + quote : '.') : ' hat dir bei LinkedIn geschrieben.') + ' Diesen Namen gibt es im CRM mehrmals (' + hits.slice(0, 5).map(who).join('; ') + '). Wer war es?', today);
   else { row('LinkedIn', n.type === 'Kommentar' ? 'Kommentar zu deinem Beitrag' + (quote ? ': ' + quote : '.') : 'Nachricht an dich.', n.day); const k = contactOf(String(cid)); if (n.profile && k && !k.row.linkedin) contacts.set(k.key, { ...k, row: contactRow(k.row, { linkedin: n.profile }), changed: true }); }

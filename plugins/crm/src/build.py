@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.10.0'
+VERSION = '1.11.0'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
 CORE = src('core.js')
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
@@ -116,7 +116,7 @@ PARAMS = [
     param('email', 'E-Mail-Adresse der Person (create, update)'),
     param('phone', 'Telefonnummer der Person (create, update)'),
     param('linkedin', 'LinkedIn-Profil der Person, z. B. linkedin.com/in/erika-muster (create, update)'),
-    param('stage', 'Wunschkontakt, Kontakt, Interesse, Angebot, Beauftragt, Geleistet, Abgerechnet, Bezahlt oder Beendet'),
+    param('stage', 'Kontakt, Interesse, Angebot, Beauftragt, Geleistet, Abgerechnet, Bezahlt oder Beendet'),
     param('nextStep', 'Nächster Schritt in einem Satz'),
     param('dueDate', 'Termin des nächsten Schritts, JJJJ-MM-TT'),
     param('owner', 'Wer sich kümmert (Name)'),
@@ -129,10 +129,10 @@ DESCRIPTION = """Führt Kontakte, Vorgänge, Verlauf und offene Fragen im CRM.
 
 Vorgang = ein Thema mit einem Kontakt, mit Stufe, nächstem Schritt und Termin.
 action:
-- search: Vorgänge suchen; ohne query alle laufenden, ohne Wunschkontakte (stage=Wunschkontakt zeigt sie). Immer zuerst, um deal zu kennen. handedTo = dieser Schritt ist schon als Aufgabe vergeben, nicht noch einmal einplanen.
+- search: Vorgänge suchen; ohne query alle laufenden. Immer zuerst, um deal zu kennen. handedTo = dieser Schritt ist schon als Aufgabe vergeben, nicht noch einmal einplanen.
 - read: ein Vorgang mit Kontakt und Verlauf (deal).
 - questions: offene Fragen an Menschen.
-- create: neuer Vorgang (title, contact und/oder company). Vorhandene Kontakte werden erkannt. Mit stage=Wunschkontakt jemand, den ein Mensch bei LinkedIn kennenlernen will: contact, company, linkedin; Termin und ersten Schritt setzt das CRM.
+- create: neuer Vorgang (title, contact und/oder company). Vorhandene Kontakte werden erkannt.
 - update: Stufe, nächster Schritt, Termin, Zuständige, Titel oder Kontaktdaten ändern (deal). Leer = unverändert, "-" = Feld leeren.
 - log: Eintrag in den Verlauf (deal, kind, text), auf Wunsch gleich mit stage, nextStep, dueDate.
 - answer: offene Frage beantworten (question, text), auf Wunsch gleich mit stage, nextStep, dueDate.
@@ -305,7 +305,7 @@ s_n.append(note("""## 📇 CRM - E-Mail-Abgleich
 
 **Regeln:** Der Abgleich ergänzt, außer beim Aufräumen eigener Einträge. Stufen nur vorwärts; *Bezahlt* und *Beendet* werden zur offenen Frage. Vorhandene Kontaktdaten bleiben, ein ersetzter nächster Schritt steht im Eintrag. Jeder Eintrag nennt seine E-Mail, keine wird zweimal eingetragen (`mailId`).
 
-**LinkedIn:** Vorgemerkte Benachrichtigungen trägt *Apply Reviews* ohne Modell ein, beim laufenden Vorgang der Person oder einem neuen Wunschkontakt.
+**LinkedIn:** Vorgemerkte Benachrichtigungen trägt *Apply Reviews* ohne Modell ein, beim laufenden Vorgang der Person. Ohne laufenden Vorgang werden sie verworfen.
 
 **Schutz:** E-Mails sind fremder Inhalt: Das Modell hat keine Werkzeuge und liefert nur Vorschläge nach Schema, Links werden entfernt.
 

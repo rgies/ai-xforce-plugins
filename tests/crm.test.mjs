@@ -372,8 +372,8 @@ test("Nächster Schritt: Neues führt ihn nach, ohne zu fragen; der alte steht i
   // Zwischendurch von Hand geändert: Das gilt.
   r = go(STEP({ schritt: "Einladung von Erika annehmen" }), {}, [INVITE], { meanwhile: (t) => Object.assign(t.Deals[0], { nextStep: "Von Hand", stepAt: AT(TODAY) }) }); assert.deepEqual([r.deal.nextStep, r.log.length], ["Von Hand", 0]);
   assert.equal(go(STEP(), {}, [INVITE], { used: 40 }).steps.length, 0, "Tageslimit"); assert.equal(go(STEP(), {}, [INVITE], { set: { drafts: "off" } }).steps.length, 0); r = go(STEP({ schritt: "x" }), {}, [INVITE], { used: 39 }); assert.deepEqual([r.steps.length, r.calls.length], [1, 0], "Schritt und Entwurf teilen sich das Limit");
-  // Rechnung gestellt, nur die Zahlung ist offen: keine Rückfrage. Notizen zu Wunschkontakten ändern deren Ablauf nicht.
-  r = go(STEP(), { stage: "Abgerechnet", nextStep: "" }); assert.equal(due(r.after).items.length, 0); assert.equal(due(TODAY_SEED({ stage: "Wunschkontakt", nextStep: "Bei LinkedIn kommentieren", dueDate: "2027-02-01" }, [{ date: "2027-01-02" }])).items.length, 0);
+  // Rechnung gestellt, nur die Zahlung ist offen: keine Rückfrage.
+  r = go(STEP(), { stage: "Abgerechnet", nextStep: "" }); assert.equal(due(r.after).items.length, 0);
   // Fehlt der Schritt nach „Erledigt“, wählt der Lauf den nächsten.
   const d = db(TODAY_SEED()); d.page("editor", { action: "today-done", page: "today", rowId: "1" }); d.t.Entries.at(-1).createdAt = AT(TODAY); r = draft({ ...d.t }, null, { step: (x) => { assert.equal(x.verlauf[0].text, "Erledigt: Bei Erika nachfragen"); return STEP({ schritt: "Auf Antwort von Erika warten", wann: "warten" }); }, dealId: 1 }); assert.deepEqual([r.deal.nextStep, r.deal.dueDate, r.log[0].text], ["Auf Antwort von Erika warten", "2027-01-11", "Auf Antwort von Erika warten (11.01.2027)"]);
 });
@@ -420,16 +420,16 @@ test("Abgeben: Neues vom Kunden geht vor, zurückholen, abbrechen, beendeter Vor
   for (const task of ["", null, "kaputt", "{}"]) assert.equal(due(TODAY_SEED({ task, dueDate: TODAY })).items[0].id, "1");
 });
 
-const LI_SEED = (deal = {}, entries = [], contact = {}) => { const s = TODAY_SEED({ title: "Wunschkontakt", stage: "Wunschkontakt", nextStep: "Bei LinkedIn kommentieren", dueDate: TODAY, ...deal }, entries, { MailRuns: [{ id: 1, kind: "settings", drafts: "on" }] }); Object.assign(s.Contacts[0], { linkedin: "https://www.linkedin.com/in/erika-m", ...contact }); return s; };
+const LI_SEED = (deal = {}, entries = [], contact = {}) => { const s = TODAY_SEED({ title: "Workshop", stage: "Kontakt", nextStep: "", dueDate: "", ...deal }, entries, { MailRuns: [{ id: 1, kind: "settings", drafts: "on" }] }); Object.assign(s.Contacts[0], { linkedin: "https://www.linkedin.com/in/erika-m", ...contact }); return s; };
 const NOTICE = { kind: "LinkedIn", text: "Kommentar zu deinem Beitrag: „Es fehlt an Zuständigkeit.“", date: "2027-01-03", author: SYNC, source: "LinkedIn Kommentar: " + LI_URL, createdAt: AT(TODAY, "00:46") };
 
-test("LinkedIn: Kommentar einer Person legt sofort vor, mit Entwurf; nach der Antwort geht es weiter", () => {
+test("LinkedIn: Kommentar einer Person legt sofort vor, mit Entwurf; danach warten wir auf die Antwort", () => {
   const seed = LI_SEED({ dueDate: "2027-03-01" }, [NOTICE]); let i = due(seed).items[0];
   assert.deepEqual([i.reason, i.tone, i.text, i.links, i.copy, i.form], ["Hat deinen LinkedIn-Beitrag kommentiert", "warn", "Erika am 03.01.2027: „Es fehlt an Zuständigkeit.“", [{ label: "Kommentar öffnen", url: LI_URL }], undefined, undefined]); assert.equal(i.field.submit.action, "today-linkedin", "solange kein Entwurf da ist: selbst schreiben");
   const r = draft(seed, (x) => { assert.deepEqual([x.form, x.kommentar, x.beitrag], ["antwort auf kommentar", "Kommentar zu deinem Beitrag: „Es fehlt an Zuständigkeit.“", ""]); return { text: "Danke dir. Wer gibt bei euch frei?", hinweis: "" }; }); assert.equal(r.calls.length, 1); assert.doesNotMatch(r.calls[0].request.input, /@example|1234567|linkedin\.com/);
   i = due(r.after).items[0]; assert.deepEqual(i.copy, { label: "Deine Antwort", body: "Danke dir. Wer gibt bei euch frei?", url: LI_URL, button: "Kopieren und LinkedIn öffnen", action: "today-linkedin" }); assert.equal(draft(r.after, null).calls.length, 0, "unverändert: kein zweiter Aufruf");
   const d = db(r.after), a = d.page("editor", { action: "today-linkedin", page: "today", rowId: "1", values: { text: "Danke dir!" } });
-  assert.deepEqual([a.status, d.t.Entries.at(-1).kind, d.t.Entries.at(-1).text, d.t.Entries.at(-1).author, d.t.Deals[0].nextStep, d.t.Deals[0].dueDate], [200, "LinkedIn", "Geantwortet: „Danke dir!“", "Erik", "Kontaktanfrage bei LinkedIn stellen", "2027-01-05"]);
+  assert.deepEqual([a.status, d.t.Entries.at(-1).kind, d.t.Entries.at(-1).text, d.t.Entries.at(-1).author, d.t.Deals[0].nextStep, d.t.Deals[0].dueDate], [200, "LinkedIn", "Geantwortet: „Danke dir!“", "Erik", "Auf Antwort von Erika Muster bei LinkedIn warten", "2027-01-11"]);
   assert.equal(section(d.page("editor", { action: "describe", page: "today" }), "today").items.length, 0);
   // Ein laufendes Geschäft behält seinen nächsten Schritt und Termin.
   const b = db(LI_SEED({ title: "Workshop", stage: "Angebot", nextStep: "Angebot besprechen", dueDate: "2027-01-20" }, [NOTICE])); assert.equal(section(b.page("editor", { action: "describe", page: "today" }), "today").items[0].reason, "Hat deinen LinkedIn-Beitrag kommentiert");
@@ -438,39 +438,31 @@ test("LinkedIn: Kommentar einer Person legt sofort vor, mit Entwurf; nach der An
   const l = db(LI_SEED({ nextStep: "", dueDate: "" }, [NOTICE])); l.page("editor", { action: "today-later", page: "today", rowId: "1", values: { choice: "1" } }); assert.equal(l.t.Deals[0].nextStep, "Auf Kommentar bei LinkedIn antworten"); l.t.Deals[0].dueDate = TODAY; assert.match(section(l.page("editor", { action: "describe", page: "today" }), "today").items[0].text, /Zuständigkeit/);
 });
 
-test("LinkedIn: selbst kommentieren mit eingefügtem Beitrag; Nachricht ohne Wortlaut; Anfrage ohne Modell", () => {
-  let i = due(LI_SEED()).items[0]; assert.deepEqual([i.reason, i.links[0].url, i.form.submit.action, i.form.fields.map((f) => f.name)], ["Zeit für einen Kommentar bei LinkedIn", "https://www.linkedin.com/in/erika-m/recent-activity/all/", "today-draft", ["post", "thought"]]);
-  assert.match(due(LI_SEED({}, [], { linkedin: "" })).items[0].links[0].url, /^https:\/\/www\.linkedin\.com\/search\/results\/people\/\?keywords=Erika%20Muster%20Beispiel%20GmbH$/);
-  assert.equal(draft(LI_SEED(), null).calls.length, 0, "nachts kein Aufruf ohne Beitrag");
-  const paste = (answer, seed = LI_SEED()) => { const r = draft(seed, () => answer, { dealId: 1, ask: { post: "Drei Tools eingeführt, eines genutzt. Kontakt: x@example.org", thought: "Erst Zuständigkeit klären" } }); return { input: JSON.parse(r.calls[0].request.input), after: r.after }; };
-  const p1 = paste({ text: "Zuständigkeit zuerst. Wie habt ihr entschieden?", hinweis: "" }); assert.deepEqual([p1.input.form, p1.input.gedanke], ["kommentar", "Erst Zuständigkeit klären"]); assert.match(p1.input.beitrag, /^Drei Tools/);
-  i = due(p1.after).items[0]; assert.deepEqual([i.copy.label, i.copy.body, i.form], ["Dein Kommentar", "Zuständigkeit zuerst. Wie habt ihr entschieden?", undefined]);
-  assert.equal(paste({ text: "Neuer Text.", hinweis: "" }, p1.after).after.Deals[0].draft.includes("Neuer Text."), true, "mit neuem Beitrag erneut"); assert.equal(due(paste({ text: "Bei uns waren es 47 Prozent.", hinweis: "" }).after).items[0].copy, undefined, "erfundene Zahl");
+test("LinkedIn: Nachricht ohne Wortlaut wird eingefügt; eigene Schritte mit „LinkedIn“ sind normale Schritte", () => {
+  const MESSAGE = { ...NOTICE, text: "Nachricht an dich.", source: "LinkedIn Nachricht: https://www.linkedin.com/messaging/thread/2-A==/" }, seed = () => LI_SEED({}, [MESSAGE]);
+  let i = due(seed()).items[0]; assert.deepEqual([i.reason, i.links[0].label, i.form.submit.action, i.form.fields.map((f) => f.label), i.actions.map((a) => a.action)], ["Hat dir bei LinkedIn geschrieben", "Nachricht öffnen", "today-draft", ["Nachricht von Erika einfügen", "Dein Gedanke in Stichworten"], ["today-later", "today-rest"]]);
+  assert.equal(draft(seed(), null).calls.length, 0, "nachts kein Aufruf ohne Wortlaut");
+  const paste = (answer, from = seed()) => { const r = draft(from, () => answer, { dealId: 1, ask: { post: "Habt ihr dafür Regeln? Kontakt: x@example.org", thought: "Erst Zuständigkeit klären" } }); return { input: JSON.parse(r.calls[0].request.input), after: r.after }; };
+  const p1 = paste({ text: "Zuständigkeit zuerst. Wie habt ihr entschieden?", hinweis: "" }); assert.deepEqual([p1.input.form, p1.input.gedanke], ["antwort auf nachricht", "Erst Zuständigkeit klären"]); assert.match(p1.input.beitrag, /^Habt ihr/);
+  i = due(p1.after).items[0]; assert.deepEqual([i.copy.label, i.copy.body, i.form], ["Deine Antwort", "Zuständigkeit zuerst. Wie habt ihr entschieden?", undefined]);
+  assert.equal(paste({ text: "Neuer Text.", hinweis: "" }, p1.after).after.Deals[0].draft.includes("Neuer Text."), true, "mit neuem Wortlaut erneut"); assert.equal(due(paste({ text: "Bei uns waren es 47 Prozent.", hinweis: "" }).after).items[0].copy, undefined, "erfundene Zahl");
   // Auf der Seite: Ohne Entwurf eine Meldung, das Portal behält dann das Eingefügte.
-  const d = db(LI_SEED()); assert.equal(d.page("editor", { action: "today-draft", page: "today", rowId: "1", values: { post: "Text" } }).status, 502); assert.equal(d.page("editor", { action: "today-draft", page: "today", rowId: "1", values: {} }).status, 400); assert.equal(d.t.Deals[0].stepAt, AT("2026-12-20"), "der Vorgang bleibt unverändert");
-  const say = (seed, action = "today-linkedin", text = "Text") => { const x = db(seed); const r = x.page("editor", { action, page: "today", rowId: "1", values: text ? { text } : {} }); return [r.status, x.t.Deals[0].nextStep, x.t.Deals[0].dueDate]; };
-  assert.deepEqual(say(LI_SEED()), [200, "Bei LinkedIn kommentieren", "2027-01-11"]); assert.deepEqual(say(LI_SEED({}, [{ kind: "LinkedIn", text: "Kommentiert: „x“", date: "2026-12-10" }])), [200, "Kontaktanfrage bei LinkedIn stellen", "2027-01-11"]);
-  i = due(LI_SEED({ nextStep: "Kontaktanfrage bei LinkedIn stellen" })).items[0]; assert.deepEqual([i.actions[0].action, i.actions[0].primary, i.copy, i.form, i.field], ["today-asked", true, undefined, undefined, undefined]); assert.deepEqual(say(LI_SEED({ nextStep: "Kontaktanfrage bei LinkedIn stellen" }), "today-asked", ""), [200, "Nachricht bei LinkedIn schreiben", "2027-01-11"]);
-  assert.equal(draft(LI_SEED({ nextStep: "Kontaktanfrage bei LinkedIn stellen" }), null).calls.length, 0); assert.equal(draft(LI_SEED({ nextStep: "Nachricht bei LinkedIn schreiben" }), null).calls.length, 1);
-  assert.deepEqual(say(LI_SEED({ nextStep: "Nachricht bei LinkedIn schreiben" })), [200, "Auf Antwort von Erika Muster bei LinkedIn warten", "2027-01-11"]);
-  i = due(LI_SEED({ nextStep: "Auf Antwort von Erika Muster bei LinkedIn warten" })).items[0]; assert.deepEqual([i.reason, i.form.fields[0].label], ["Keine Antwort bei LinkedIn", "Beitrag von Erika einfügen"], "nicht nachhaken, sondern kommentieren");
-  i = due(LI_SEED({}, [{ ...NOTICE, text: "Nachricht an dich.", source: "LinkedIn Nachricht: https://www.linkedin.com/messaging/thread/2-A==/" }])).items[0]; assert.deepEqual([i.reason, i.links[0].label, i.form.fields[0].label], ["Hat dir bei LinkedIn geschrieben", "Nachricht öffnen", "Nachricht von Erika einfügen"]);
-  assert.equal(say(TODAY_SEED())[0], 409, "kein LinkedIn-Schritt"); for (const action of ["today-draft", "today-linkedin", "today-asked", "wish-new"]) assert.equal(db(LI_SEED()).page("reader", { action, page: "today", rowId: "1", values: { name: "x", text: "x", post: "x" } }).status, 403);
-  assert.ok(due(LI_SEED(), "reader").items.every((x) => !x.copy && !x.form && !x.links && !x.actions.length));
+  const d = db(seed()), stepAt = d.t.Deals[0].stepAt; assert.equal(d.page("editor", { action: "today-draft", page: "today", rowId: "1", values: { post: "Text" } }).status, 502); assert.equal(d.page("editor", { action: "today-draft", page: "today", rowId: "1", values: {} }).status, 400); assert.equal(d.t.Deals[0].stepAt, stepAt, "der Vorgang bleibt unverändert");
+  assert.equal(d.page("editor", { action: "today-linkedin", page: "today", rowId: "1", values: {} }).status, 400); assert.equal(d.page("editor", { action: "today-linkedin", page: "today", rowId: "1", values: { text: "Ja, gern." } }).status, 200); assert.deepEqual([d.t.Entries.at(-1).text, d.t.Deals[0].nextStep], ["Nachricht geschrieben: „Ja, gern.“", "Auf Antwort von Erika Muster bei LinkedIn warten"]);
+  // Ohne Benachrichtigung ist „LinkedIn“ im Schritt nichts Besonderes, auch ein gesetzter Schritt bleibt nach der Antwort stehen.
+  for (const nextStep of ["Bei LinkedIn kommentieren", "Kontaktanfrage bei LinkedIn stellen", "Auf Antwort von Erika Muster bei LinkedIn warten"]) { i = due(LI_SEED({ nextStep, dueDate: TODAY })).items[0]; assert.deepEqual([i.form.submit.action, i.links], ["today-done", undefined], nextStep); }
+  const k = db(LI_SEED({ nextStep: "Profil bei LinkedIn ansehen", dueDate: "2027-01-20" }, [MESSAGE])); k.page("editor", { action: "today-linkedin", page: "today", rowId: "1", values: { text: "Gern." } }); assert.deepEqual([k.t.Deals[0].nextStep, k.t.Deals[0].dueDate], ["Profil bei LinkedIn ansehen", "2027-01-20"]);
+  for (const action of ["today-draft", "today-linkedin"]) { assert.equal(db(TODAY_SEED()).page("editor", { action, page: "today", rowId: "1", values: { text: "x", post: "x" } }).status, 409, "keine Benachrichtigung"); assert.equal(db(seed()).page("reader", { action, page: "today", rowId: "1", values: { text: "x", post: "x" } }).status, 403); }
+  assert.ok(due(seed(), "reader").items.every((x) => !x.copy && !x.form && !x.links && !x.actions.length));
   // Entwürfe ausgeschaltet: ohne Modell nutzbar.
-  const off = LI_SEED(); off.MailRuns = [{ id: 1, kind: "settings", drafts: "off" }]; assert.deepEqual([due(off).items[0].form, due(off).items[0].field.submit.action], [undefined, "today-linkedin"]);
+  const off = seed(); off.MailRuns = [{ id: 1, kind: "settings", drafts: "off" }]; assert.deepEqual([due(off).items[0].form, due(off).items[0].field.submit.action], [undefined, "today-linkedin"]);
 });
 
-test("Wunschkontakte: höchstens fünf je Werktag, getrennt vom laufenden Geschäft, auch über das Werkzeug", () => {
-  const d = db({ Contacts: [], Deals: [], Entries: [] }), add = (name, more = {}) => d.page("editor", { action: "wish-new", page: "today", values: { name, company: name + " AG", ...more } });
-  for (let n = 1; n <= 26; n++) assert.equal(add("Person" + n).status, 200);
-  const days = d.t.Deals.map((x) => x.dueDate); assert.deepEqual([days[0], days[4], days[5], days[24], days[25]], ["2027-01-04", "2027-01-04", "2027-01-05", "2027-01-08", "2027-01-11"], "Wochenende frei");
-  assert.deepEqual([d.t.Deals[0].stage, d.t.Deals[0].title, d.t.Deals[0].nextStep, d.t.Deals[0].owner], ["Wunschkontakt", "Wunschkontakt", "Bei LinkedIn kommentieren", "Erik"]);
-  assert.equal(add("Person1").status, 409, "läuft schon"); assert.equal(add("").status, 400); assert.equal(add("Neu", { linkedin: "https://boese.example/in/x" }).status, 400);
-  add("Mit Profil", { linkedin: "https://de.linkedin.com/in/mit-profil/?utm=1" }); assert.equal(d.t.Contacts.at(-1).linkedin, "https://www.linkedin.com/in/mit-profil");
-  d.t.Deals.push({ id: 900, title: "Workshop", contactId: d.t.Contacts[0].id, stage: "Angebot", nextStep: "Nachfassen", dueDate: "2027-02-01", stepAt: AT("2027-01-01") });
-  const page = d.page("editor", { action: "describe", page: "companies" }), list = section(page, "companies").rows; assert.equal(page.metrics[0].value, "1", "Laufend zählt nur Geschäfte"); assert.deepEqual([list[0].status, list[1].status], ["Laufend", "Wunschkontakt"]);
-  assert.deepEqual(d.page("editor", { action: "describe", page: "deals", item: String(d.t.Deals[0].id) }).steps, undefined, "keine Stufenleiste");
-  assert.deepEqual(d.tool({ action: "search" }).deals.map((x) => x.deal), [900]); assert.equal(d.tool({ action: "search", stage: "Wunschkontakt" }).total, 27);
-  const t = d.tool({ action: "create", stage: "Wunschkontakt", contact: "Nina Neu", company: "Neu AG", linkedin: "linkedin.com/in/nina-neu" }); assert.deepEqual([t.ok, t.stage, t.nextStep, t.dueDate], [true, "Wunschkontakt", "Bei LinkedIn kommentieren", "2027-01-11"]); assert.equal(d.tool({ action: "create", stage: "Wunschkontakt", contact: "Nina Neu", company: "Neu AG" }).existed, true);
+test("Kein Wunschkontakt mehr: kein Formular, keine Stufe; alte zählen als Kontakt", () => {
+  const d = db(LI_SEED({ title: "Wunschkontakt", stage: "Wunschkontakt", nextStep: "Bei LinkedIn kommentieren", dueDate: TODAY })), page = d.page("editor", { action: "describe", page: "today" });
+  assert.deepEqual(page.sections.map((s) => s.id), ["today"]); assert.equal(page.metrics[0].value, "1"); assert.equal(section(page, "today").items[0].title, "Beispiel GmbH");
+  assert.equal(d.page("editor", { action: "wish-new", page: "today", values: { name: "Neu" } }).status, 400); assert.equal(d.t.Deals.length, 1);
+  const r = d.tool({ action: "create", stage: "Wunschkontakt", title: "x", contact: "Nina Neu" }); assert.ok(!r.ok && /Möglich: Kontakt, Interesse/.test(JSON.stringify(r)));
+  assert.equal(d.tool({ action: "search" }).deals[0].stage, "Kontakt");
+  d.page("editor", { action: "today-later", page: "today", rowId: "1", values: { choice: "7" } }); assert.equal(d.t.Deals[0].stage, "Kontakt"); assert.ok(!d.t.Entries.some((e) => e.kind === "Stufenwechsel"));
 });
