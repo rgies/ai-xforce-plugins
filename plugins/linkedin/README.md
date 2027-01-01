@@ -63,6 +63,7 @@ Der Reiter *Kontakte* funktioniert auch ohne LinkedIn-App und Anmeldung. Gesende
 | **Neue Follower** | das Lesezeichen (LinkedIn verschickt dazu in der Regel keine E-Mail) | Einrichtungsseite |
 
 - **Suche einstellen:** Funktionen, Region, Branche, Themen, Ausschlüsse, Aktivität, Anzahl, Schreibstil. Jede Suche nimmt reihum andere Funktionen und Themen.
+- **Worum es mir geht:** ein bis zwei Sätze über euch. Jeder Textvorschlag besteht aus Anrede mit Bezug zur Person, einem Satz daraus und einer Frage. Ohne diese Angabe fehlt der Person der Grund, warum ihr schreibt. Wird sie oder der Schreibstil geändert, schreibt das Plugin die offenen Texte neu (ein Aufruf, unter 1 US-Cent).
 - **Takt:** täglich, alle drei Tage, wöchentlich, alle zwei Wochen (morgens um 6:20 Uhr) oder aus. *Jetzt aktualisieren* geht immer. Aufgefüllt wird bis zur eingestellten Zahl: Liegen noch alle Vorschläge offen, wird nicht gesucht.
 - **Passt nicht:** Die Person wird ein Jahr lang nicht wieder vorgeschlagen.
 - **Lesezeichen:** auf der Einrichtungsseite kopieren und am Computer als Adresse eines neuen Lesezeichens einfügen. Auf LinkedIn die Follower, die Mitteilungen oder die Liste der Reaktionen an einem Beitrag öffnen, anklicken, unter *Von LinkedIn übernehmen* einfügen. Es kopiert nur, was ihr gerade seht (höchstens 25 Personen), und verschickt nichts. In der LinkedIn-App auf dem Handy gibt es keine Lesezeichen.

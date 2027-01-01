@@ -13,7 +13,7 @@ const norm = v => String(v ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLow
 const samePerson = (a, c) => a.slug && c.slug ? a.slug === c.slug : !!norm(a.name) && norm(a.name) === norm(c.name);
 /** Schon erfasst? Ein Follower nur einmal; Likes und Kommentare je Beitrag, ohne Beitrag einmal in 30 Tagen; Vorschläge nie, wenn die Person schon auftaucht. */
 const knownIn = (list, x) => list.some(r => samePerson(r, x) && (x.kind === 'suggest' ? true : r.kind === x.kind && (x.kind === 'follow' || (r.post && x.post ? r.post === x.post : Math.abs(Date.parse(r.eventAt) - Date.parse(x.eventAt)) < 30 * DAY_MS))));
-const searchOf = s => ({ roles: line(s.roles, 300), region: line(s.region, 120), branch: line(s.branch, 200), topics: line(s.topics, 300), exclude: line(s.exclude, 300), active: s.active === 'any' ? 'any' : 'recent', amount: [3, 5, 10].includes(Number(s.amount)) ? Number(s.amount) : 5, every: INTERVALS[s.every] ? s.every : 'off', style: block(s.style, 600) });
+const searchOf = s => ({ roles: line(s.roles, 300), region: line(s.region, 120), branch: line(s.branch, 200), topics: line(s.topics, 300), exclude: line(s.exclude, 300), active: s.active === 'any' ? 'any' : 'recent', amount: [3, 5, 10].includes(Number(s.amount)) ? Number(s.amount) : 5, every: INTERVALS[s.every] ? s.every : 'off', style: block(s.style, 600), about: block(s.about, 400) });
 const ready4search = c => !!(c.roles && c.region);
 const runOf = s => json(s.contactsRun, {}) || {};
 const busy = r => !!r.startedAt && !r.finishedAt && Date.now() - Date.parse(r.startedAt) < RUN_MINUTES * 60000;
