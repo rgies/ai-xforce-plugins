@@ -18,6 +18,10 @@ if (b.page === undefined) {
     const urn = val('org'), hit = json(s.pages, []).find(x => x.urn === urn); if (!hit && urn !== 'none') return err(400, 'Diese Unternehmensseite ist nicht verfügbar.');
     return [{ json: { route: 'settings', id: s.id, row: { orgUrn: hit?.urn ?? 'none', orgName: hit?.name ?? '' }, message: hit ? 'Beiträge können jetzt auch auf „' + hit.name + '“ erscheinen.' : 'Ohne Unternehmensseite.' } }];
   }
+  if (b.action === 'bookmark-copied') return say(200, { message: 'Kopiert. Jetzt im Browser als Adresse eines neuen Lesezeichens einfügen.' });
+  if (b.action === 'mailbox-save') return [{ json: { route: 'mailbox', call: { action: 'save', values: v } } }];
+  if (b.action === 'mailbox-check') return [{ json: { route: 'mailbox', call: { action: 'check' } } }];
+  if (b.action === 'mailbox-remove') return [{ json: { route: 'mailbox', call: { action: 'remove' } } }];
   return err(400, 'Ungültige Aktion.');
 }
 const level = { reader: 1, editor: 2, manager: 3 }[b.viewer?.level] ?? 0, who = line(b.viewer?.name, 120) || 'Unbekannt', deny = () => err(403, 'Dafür fehlt dir das Recht.');
@@ -39,6 +43,33 @@ const when = () => {
 };
 const checkText = t => !t ? 'Der Text fehlt.' : t.length > TEXT_MAX ? 'Der Text hat ' + t.length + ' Zeichen, LinkedIn erlaubt ' + TEXT_MAX + '.' : '';
 if (level < 2) return deny();
+if (b.page === 'contacts') {
+  const people = rows('Read People'), person = people.find(x => String(x.id) === id);
+  if (b.action === 'contact-done' || b.action === 'contact-no') {
+    if (!person || !['new', 'open'].includes(person.status)) return err(404, 'Diesen Eintrag gibt es nicht mehr.');
+    return [{ json: { route: 'person', id: Number(person.id), row: settled(person, b.action === 'contact-no' ? 'no' : 'done'), message: b.action === 'contact-no' ? 'Ausgeblendet.' : 'Erledigt.' } }];
+  }
+  if (b.action === 'contacts-refresh') {
+    if (busy(runOf(s))) return err(409, 'Die Aktualisierung läuft schon.');
+    const c = searchOf(s), fresh = people.some(x => x.status === 'new'); if (!ready4search(c) && !fresh) return err(409, 'Bitte zuerst unter „Suche einstellen“ Funktionen und Region eintragen.');
+    if (!fresh && openOf(people, 'suggest').length >= c.amount) return err(409, 'Es liegen noch ' + c.amount + ' Vorschläge offen. Entscheide erst einen davon, dann sucht das Plugin weiter.');
+    return [{ json: { route: 'contacts', call: { manual: true }, message: 'Läuft. In etwa einer Minute sind die Ergebnisse da.' } }];
+  }
+  if (b.action === 'contacts-paste') {
+    // Erste Zeile: Pfad der LinkedIn-Seite, danach je Person „Profilkennung|Text“. Alles Weitere prüft die Auswertung.
+    const [head, ...rest] = val('data').split(/\r?\n/).map(x => x.trim()).filter(Boolean), lines = rest.map(x => { const at = x.indexOf('|'); return { slug: at > 0 ? slugOf('https://www.linkedin.com/in/' + x.slice(0, at)) : '', text: line(x.slice(at + 1), 200) }; }).filter(x => x.slug && x.text.length > 2).slice(0, 25);
+    if (!/^(Dialog )?\/[^\s]*$/.test(head ?? '') || !lines.length) return err(400, 'Das sieht nicht nach dem Lesezeichen aus. Auf LinkedIn die Mitteilungen oder die Follower öffnen, das Lesezeichen anklicken und hier einfügen.');
+    return [{ json: { route: 'contacts', call: { paste: { path: line(head, 200), lines } } } }];
+  }
+  if (b.action === 'contacts-settings') {
+    if (level < 3) return deny();
+    const c = searchOf(Object.fromEntries(['roles', 'region', 'branch', 'topics', 'exclude', 'active', 'amount', 'every', 'style'].map(k => [k, val(k)])));
+    if (!ready4search(c)) return err(400, 'Bitte mindestens eine Funktion und eine Region angeben.');
+    const first = !runOf(s).startedAt && c.every !== 'off';
+    return [{ json: { route: 'search', id: s.id, row: c, start: first, message: first ? 'Gespeichert. Die erste Suche läuft, in etwa einer Minute sind die Vorschläge da.' : c.every === 'off' ? 'Gespeichert. Automatische Suche ist aus.' : 'Gespeichert.' } }];
+  }
+  return err(400, 'Ungültige Aktion.');
+}
 if (b.action === 'post-new') {
   const text = cleanText(val('text')), bad = checkText(text); if (bad) return err(400, bad);
   const target = val('target') === 'organization' ? 'organization' : 'person', a = authorOf(s, target); if (!a) return err(400, 'Dieses Ziel ist nicht verbunden.');
