@@ -176,7 +176,7 @@ test("Kontakte: Lesezeichen einfügen, nur eigene Reaktionen, nichts doppelt", (
   assert.equal(act({ page: "contacts", action: "contacts-paste", values: { data: "irgendein Text" } }, [], "editor", C).status, 400); assert.equal(act({ page: "contacts", action: "contacts-paste", values: { data } }, [], "reader", C).status, 403);
   const plan = go({ paste: a.call.paste }), rated = rate(plan); assert.deepEqual([plan.searches.length, rated.calls.length, rated.calls[0].ref], [0, 1, "react"]);
   const say = (nr, art, name) => ({ nr, art, name, funktion: "", firma: "", kommentar: "", passt: "mittel", warum: "", text: "Was beschäftigt dich gerade?" }), ans = [{ ref: "react", data: { personen: [say(1, "like", "Lena Hartwig"), say(2, "nein", "Timo Reiss"), say(3, "follower", "Nora Falk")] } }];
-  const r = apply(plan, rated, ans); assert.deepEqual(r.items.map((x) => [x.row.kind, x.row.slug]), [["like", "lena-hartwig"], ["follow", "nora-falk"]]); assert.equal(r.added, 2);
+  const r = apply(plan, rated, ans); assert.deepEqual(r.items.map((x) => [x.row.kind, x.row.slug]), [["like", "lena-hartwig"], ["follow", "nora-falk"]]); assert.equal(r.added, 2); assert.deepEqual([r.items[0].row.fit, r.items[0].row.reason], ["", ""], "nur der Name bekannt: keine Einschätzung vortäuschen");
   assert.equal(apply(plan, rated, ans, [], [H({ kind: "like", slug: "", name: "Lena Hartwig", post: "7", eventAt: iso(3) }), H({ id: 2, kind: "follow", slug: "nora-falk", name: "Nora Falk", eventAt: iso(80), status: "done" })]).added, 0, "schon aus einer Mail oder früher");
 });
 

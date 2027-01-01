@@ -20,7 +20,8 @@ if (react) {
   const k = call('react'), input = k.request.input, entries = JSON.parse(input).eintraege, KIND = { follower: 'follow', like: 'like', kommentar: 'comment' };
   for (const e of entries) {
     const x = react.find(r => r.nr === e.nr); if (!x) continue;
-    const rated = { fit: FITS[x.passt] ?? 'mid', reason: line(clean(x.warum), 400), draft: draftOf(x.text, input), role: line(clean(x.funktion), 160), company: line(clean(x.firma), 160), status: 'open' };
+    // Ohne Funktion und Firma ist die Begründung nur Füllsatz.
+    const about = line(x.funktion, 160) || line(x.firma, 160), rated = { fit: about ? FITS[x.passt] ?? 'mid' : '', reason: about ? line(clean(x.warum), 400) : '', draft: draftOf(x.text, input), role: line(clean(x.funktion), 160), company: line(clean(x.firma), 160), status: 'open' };
     if (!plan.paste) { const p = people.find(r => Number(r.id) === plan.fresh[e.nr - 1]); if (p) out.push({ id: Number(p.id), row: personRow({ ...rated, role: p.role || rated.role, company: p.company || rated.company }, p) }); continue; }
     const src = plan.paste.lines[e.nr - 1], kind = KIND[x.art], name = line(clean(x.name), 120); if (!kind || !norm(name) || !(' ' + norm(src.text) + ' ').includes(' ' + norm(name).split(' ').at(-1) + ' ')) continue;
     const p = { kind, slug: src.slug, name, post: '', eventAt: now }; if (knownIn([...people, ...out.map(o => o.row)], p)) continue;

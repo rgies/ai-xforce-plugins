@@ -498,7 +498,7 @@
    "tier": "official",
    "pluginApi": 11,
    "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/linkedin-1.1.0.xforce-plugin.json",
-   "sha256": "884df1567db1b2f86af82b3efcdbd2d4db4d6835fcd174baa5bce3390cc6fc49",
+   "sha256": "8f2ccf9dc6d297bbb6746f5fa0e4ba67783d1d2fca64cc75f640c20814092f63",
    "access": {
     "internet": [
      "api.linkedin.com",
