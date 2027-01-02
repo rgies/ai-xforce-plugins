@@ -2,7 +2,7 @@
  "format": 1,
  "id": "linkedin",
  "name": "LinkedIn",
- "version": "1.2.0",
+ "version": "1.2.1",
  "pluginApi": 11,
  "description": "Beiträge auf Profil und Unternehmensseite veröffentlichen: Text, Bild oder Karussell, sofort oder zum Termin, immer mit Freigabe durch einen Menschen. Mit Kennzahlen je Beitrag und für das ganze Profil, für Menschen und KI-Mitarbeiter. Dazu Kontakte: neue Vorschläge mit Begründung und erster Nachricht, wer neu folgt und wer Beiträge mag oder kommentiert.",
  "requires": [
@@ -24,7 +24,7 @@
    "Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern, Freigabe)",
    "Name und Recht des angemeldeten Benutzers (vom Portal)",
    "Bilder und PDF des Auftrags, die ein KI-Mitarbeiter mitgibt (Plugin Files)",
-   "n8n-API: eigenen LinkedIn-Zugang einrichten und sein Änderungsdatum lesen, auf Wunsch Postfach-Zugang und Lese-Workflow anlegen",
+   "n8n-API: LinkedIn-Zugang einrichten, Änderungsdatum lesen, auf Wunsch Postfach-Zugang und Lese-Workflow anlegen",
    "Websuche und Systemmodell „Schnell“ (Web Search, Model Text) für die Kontakte"
   ],
   "notes": [
