@@ -118,6 +118,15 @@ test("Kennzahlen lesen: Summen, Zuwachs, keine internen Kennungen, nichts nach a
   assert.ok(!JSON.stringify(r).includes("Geheimer")); assert.equal(read({ channel: "unternehmensseite" }).posts, 1); assert.equal(read({}, { ...X, external: true }).ok, false);
 });
 
+test("Kennzahlen lesen: Vergleich des letzten Jahres, unabhängig von days, erst ab zehn reifen Beiträgen", () => {
+  const views = [50, 60, 70, 80, 90, 100, 110, 120, 600, 1200], post = (n, o = {}) => online({ id: n + 1, text: "Beitrag " + n + " " + "x".repeat(300), publishedAt: iso(100 + n), impressions: views[n], reactions: n === 5 ? 9 : 0, comments: n === 5 ? 4 : 0, metricsAt: iso(0), ...o });
+  const all = views.map((_, n) => post(n)), read = (posts, args = {}) => run("Stats Tool", "Result", [], { Start: [{ ...args, xforce: X }], "Read Settings": [S], "Read Posts": posts, "Read Metrics": [{}] })[0].json;
+  const r = read([...all, post(0, { id: 90, publishedAt: iso(2), impressions: 9999 }), post(0, { id: 91, publishedAt: iso(400), impressions: 8888 }), P({ id: 92, text: "Geheimer Entwurf", impressions: 7777 })]), y = r.lastYear[0], nums = (l) => l.map((x) => x.impressions);
+  assert.equal(r.lastYear.length, 1); assert.deepEqual([y.target, y.posts, y.usualImpressions], ["Profil", 10, 100], "zu neue und zu alte Beiträge zählen nicht zum Vergleich"); assert.equal(r.posts, 1, "days gilt weiter für die Liste");
+  assert.deepEqual([nums(y.mostViewed), nums(y.mostInteraction), nums(y.leastViewed)], [[1200, 600, 120], [100], [50, 60, 70]]); assert.deepEqual([y.mostViewed[0].timesUsual, y.mostInteraction[0].comments, y.mostViewed[0].text.length], [12, 4, 160]);
+  assert.match(r.note, /kein Beweis/); assert.match(y.mostViewed[0].published, /^\d{4}-\d\d-\d\d$/); assert.ok(!JSON.stringify(r).includes("Geheimer")); assert.equal(read(all.slice(1)).lastYear, undefined); assert.equal(read(all, { channel: "unternehmensseite" }).lastYear, undefined);
+});
+
 const act = (body, posts = [], level = "manager", s = S, people = [{}]) => run("Page", "Plan Request", [], { Webhook: [{ body: body.page ? { viewer: { name: "Rita", level }, ...body } : body }], "Read Settings": [s], "Read Posts": posts.length ? posts : [{}], "Read People": people, "Read Mailbox": [{}] })[0].json;
 test("Seite: Rechte bei jeder Aktion, Freigabe nur mit Verwalten", () => {
   const q = { page: "queue", item: "1" }, d = [P({ id: 1 })];

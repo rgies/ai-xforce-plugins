@@ -50,6 +50,7 @@ Jede Nacht um 5:40 Uhr: Aufrufe, erreichte Personen, Reaktionen, Kommentare, Rep
 
 - **Interaktion:** Reaktionen, Kommentare, Reposts und Gespeichert je Aufruf.
 - **„2,4× üblich“:** Aufrufe im Vergleich zum mittleren Wert der letzten 30 Beiträge auf demselben Ziel; ab fünf Beiträgen, die mindestens sieben Tage online sind.
+- **Für KI-Mitarbeiter:** `LinkedIn_Stats_Read` nennt ab zehn Beiträgen, die mindestens sieben Tage online sind, auch das Übliche und die stärksten, schwächsten und meistdiskutierten Beiträge des letzten Jahres. Das ist eine Anregung für den nächsten Beitrag, kein Beweis: Bei wenigen Beiträgen wirken Zeitpunkt und Zufall stark mit.
 - **Selbst geschriebene Beiträge:** *Vorhandenen Beitrag verfolgen* mit dem Link zum Beitrag.
 - **Takt:** Neue Apps dürfen je Konto 100 Abrufe am Tag, ein Profilbeitrag braucht neun. Deshalb jede Nacht höchstens acht Profilbeiträge: neue täglich, nach 14 Tagen alle 3 Tage, nach 90 Tagen alle 14 Tage, nach einem Jahr nicht mehr. Nach der Freigabe des *Standard Tier* durch LinkedIn lässt sich `maxPosts` im Workflow *plugin linkedin · Stats* erhöhen.
 

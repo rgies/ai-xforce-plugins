@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.1.1'
+VERSION = '1.2.0'
 # Version der LinkedIn-Schnittstelle (JJJJMM). LinkedIn schaltet jede nach etwa zwölf Monaten ab: rechtzeitig mit einem Update anheben.
 LINKEDIN_VERSION = '202609'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
@@ -191,6 +191,8 @@ tool_stats = {'name': 'LinkedIn_Stats_Read', 'workflow': 'Stats Tool', 'effect':
 
 Je Beitrag: Aufrufe, erreichte Personen, Reaktionen, Kommentare, Reposts, Gespeichert, Link-Klicks, Profilaufrufe, neue Follower, Interaktionsrate, dazu der Zuwachs der letzten 7 Tage, Format, Datum, Textanfang und Link. Außerdem Summen und die Zahlen des ganzen Profils der letzten 28 Tage.
 
+lastYear (ab zehn Beiträgen, unabhängig von days): übliche Aufrufe, die Beiträge mit den meisten und wenigsten Aufrufen und mit viel Interaktion, jeweils mit Textanfang. Vor einem neuen Beitrag als Anregung für Thema, Einstieg und Form nutzen, nicht als Beweis und nicht zum Kopieren.
+
 Regeln: Fehlende Werte sind unbekannt, nicht null. Beiträge verschiedenen Alters nicht direkt vergleichen; Aussagen über Muster erst ab etwa zehn Beiträgen und als Vermutung kennzeichnen. asOf ist der Stand der Zahlen, sie kommen einmal am Tag.
 
 Grenzen: nur eigene Beiträge, die hier veröffentlicht oder zum Verfolgen eingetragen wurden. Wer reagiert oder kommentiert hat, ist nicht enthalten."""}
@@ -199,6 +201,8 @@ rn += [start(STATS), read('Settings', [220, 0]), read('Posts', [440, 0]), read('
 chain(rc, 'Start', 'Read Settings', 'Read Posts', 'Read Metrics', 'Result')
 rn.append(note("""## 📈 LinkedIn - Kennzahlen lesen
 **Funktion:** Ziel des Werkzeugs `LinkedIn_Stats_Read` (Plugin linkedin), Aufruf nur über das Autonomy Gate, Wirkung lesen. Liest nur gespeicherte Stände, kein Abruf bei LinkedIn, kein Sprachmodell.
+
+**Vergleich (`lastYear`):** übliche Aufrufe (Median) und je Ziel die stärksten, schwächsten und meistdiskutierten Beiträge des letzten Jahres, berechnet ohne Sprachmodell.
 
 **Daten:** Summen der eigenen Beiträge, keine Personen. Läufe von außen (`xforce.external`) bekommen nichts.""", 180))
 stats_tool = workflow('📈 LinkedIn - Kennzahlen lesen', 'Liefert KI-Mitarbeitern die gespeicherten Kennzahlen der eigenen LinkedIn-Beiträge (Plugin linkedin).', rn, rc, GATED)
