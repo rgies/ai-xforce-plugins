@@ -418,6 +418,10 @@ test("Abgeben mit E-Mail-Entwurf: Entwurf geht mit; nach dem Ergebnis ist die E-
   assert.match(draft(long, () => LETTER).calls[0].request.input, /ENDE/, "ganz, nicht nach 400 Zeichen gekürzt");
   const r = draft(d.t, (x) => { assert.match(x.verlauf[0].text, /^Vorarbeit zu: .*12\. Januar/); return { ...LETTER, text: "Hallo Erika,\n\npasst dir der 12. Januar?\n\nLiebe Grüße\n[Name]" }; }, { step: () => assert.fail("kein neuer Schritt") }); assert.equal(r.calls.length, 1);
   const i = due(r.after).items[0]; assert.match(i.mail.body, /12\. Januar/); assert.match(i.text, /^Zu tun: Bei Erika nachfragen\nBernd hat die E-Mail vorbereitet, das ganze Ergebnis steht in der Akte\.$/); assert.ok(i.handover);
+  // Sie steht ganz oben und sagt, dass sie noch hinaus muss; nach dem Senden nicht mehr.
+  const more = structuredClone(r.after); more.Contacts.push({ ...more.Contacts[0], id: 2, name: "Max", company: "Beispiel GmbH" }); more.Deals.push({ ...more.Deals[0], id: 2, contactId: 2, dueDate: "2026-12-01", nextStep: "Max anrufen", draft: "", draftKey: "" });
+  assert.deepEqual([due(more).items[0].id, due(more).items[0].reason, due(more).items[0].tone], ["1", "Bernd hat die E-Mail vorbereitet, noch nicht verschickt", "warn"]);
+  const sent = db(r.after); sent.page("editor", { action: "today-mail", page: "today", rowId: "1", values: { text: "Workshop" } }); assert.doesNotMatch(JSON.stringify(section(sent.page("editor", { action: "describe", page: "today" }), "today").items), /vorbereitet/);
 });
 
 test("Abgeben: Neues vom Kunden geht vor, zurückholen, abbrechen, beendeter Vorgang", () => {
