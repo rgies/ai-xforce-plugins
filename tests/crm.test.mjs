@@ -466,3 +466,19 @@ test("Kein Wunschkontakt mehr: kein Formular, keine Stufe; alte zählen als Kont
   assert.equal(d.tool({ action: "search" }).deals[0].stage, "Kontakt");
   d.page("editor", { action: "today-later", page: "today", rowId: "1", values: { choice: "7" } }); assert.equal(d.t.Deals[0].stage, "Kontakt"); assert.ok(!d.t.Entries.some((e) => e.kind === "Stufenwechsel"));
 });
+
+test("Original-E-Mail: Knopf nur mit Beleg und Postfach; geholt wird nur, was am Eintrag steht", () => {
+  const entry = (id, over) => ({ id, dealId: 1, kind: "E-Mail", text: "Text " + id, date: "2026-12-20", author: "E-Mail-Abgleich", source: "E-Mail vom 19.12.2026 von Erika: „Workshop“", answer: "", mailId: "m" + id + "@x", ...over });
+  const Entries = [entry(1), entry(2, { date: "2026-12-22", source: "E-Mail vom 22.12.2026 an Erika: „AW“" }), entry(3, { mailId: "" }), entry(4, { mailId: "uid-1-7" }), entry(5, { kind: "LinkedIn", source: "LinkedIn Kommentar: https://www.linkedin.com/x" }), entry(6, { kind: "Stufenwechsel", text: "Kontakt → Angebot" }), entry(7, { date: "2027-02-01" }), entry(8, { dealId: 2, author: "Sam", source: "E-Mail 11489", date: "2026-11-27" })];
+  const Mailboxes = [{ id: 1, address: "info@firma.de", folder: "INBOX", credentialId: "CR1", status: "ok" }], d = db({ ...SEED, Entries, Mailboxes });
+  const views = (x, page = { page: "deals", item: "1" }) => section(x.page("reader", { action: "describe", ...page }), "history").entries.filter((e) => e.view).map((e) => e.id).sort();
+  assert.deepEqual(views(d), ["1", "2", "7"]); assert.deepEqual(views(d, { page: "companies", item: "1" }), ["1", "2", "7", "8"]); assert.deepEqual(views(db({ ...SEED, Entries })), [], "ohne Postfach kein Knopf");
+  const item = section(d.page("reader", { action: "describe", page: "today" }), "today").items.find((x) => x.id === "1"); assert.deepEqual(item.view, { label: "E-Mail anzeigen", action: "deal-mail" });
+  // Der Plan steht im Aufruf des Workflows; hier läuft nur die Planung.
+  const call = (body, seed = { ...SEED, Entries, Mailboxes }) => { const $ = (n) => ({ first: () => ({ json: { body: { page: "deals", viewer: { name: "Rita", level: "reader" }, ...body } } }), all: () => items(seed[n.replace("Read ", "")] ?? []) }); return new Function("$", "$now", wf("Page").nodes.find((n) => n.name === "Plan Request").parameters.jsCode)($, $now)[0].json; };
+  assert.deepEqual(call({ action: "deal-mail", rowId: "1" }), { route: "mail", call: { mailId: "m1@x", day: "2026-12-19", partner: "@example.org" } }, "die E-Mail des Kunden, nicht die eigene neuere");
+  assert.deepEqual(call({ action: "mail-view", rowId: "8", values: { mailId: "fremd@x" } }).call, { mailId: "m8@x", day: "2026-11-27", partner: "@example.org" });
+  assert.equal(call({ action: "mail-view", rowId: "1" }, { ...SEED, Entries, Mailboxes, Contacts: [{ ...SEED.Contacts[0], email: "erika@gmail.com" }] }).call.partner, "erika@gmail.com", "Freemail: nur diese Adresse");
+  assert.deepEqual([["mail-view", "3"], ["mail-view", "5"], ["mail-view", "99"], ["deal-mail", "99"]].map(([action, rowId]) => call({ action, rowId }).status), [404, 404, 404, 404]);
+  assert.equal(call({ action: "mail-view", rowId: "1", viewer: {} }).status, 403); assert.equal(call({ action: "mail-view", rowId: "1" }, { ...SEED, Entries }).status, 409);
+});

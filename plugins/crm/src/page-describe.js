@@ -13,6 +13,8 @@ const running = state.deals.filter(d => !isClosed(d));
 const checkedDay = rows('Read Mailboxes').length ? rows('Read MailRuns').filter(r => r.startedAt && r.finishedAt).map(r => new Date(r.startedAt).toLocaleDateString('sv-SE', { timeZone: $now.zoneName })).sort().at(-1) ?? '' : '';
 const plan = agenda(state, checkedDay), due = plan.filter(x => x.due <= today);
 const counts = { today: due.length, questions: questions.length };
+// Original-E-Mail auf Klick, solange ein Postfach verbunden ist.
+const canRead = rows('Read Mailboxes').length > 0, mailView = e => canRead && mailRef(e) ? { view: { label: 'E-Mail anzeigen', action: 'mail-view' } } : {};
 const openCount = id => state.entriesOf(id).filter(isOpenQuestion).length;
 
 if (b.page === undefined) {
@@ -153,7 +155,7 @@ if (b.page === 'today' && b.item === undefined) {
     // Den nächsten Schritt führt der Lauf nach; gefragt wird nur, wo er nichts ableiten konnte oder ausgeschaltet ist.
     const form = kind === 'news' || kind === 'none' ? { fields: [{ name: 'nextStep', label: 'Nächster Schritt', type: 'text', required: true, default: d.nextStep || undefined, placeholder: 'Einladung annehmen' }, { name: 'dueDate', label: 'Wann?', type: 'date', default: d.dueDate > today ? d.dueDate : undefined, help: 'Leer = heute.' }], submit: { label: 'Nächsten Schritt speichern', action: 'today-step' } }
       : kind === 'todo' && !mail ? { fields: [{ name: 'text', label: meeting ? 'Was kam heraus?' : 'Notiz dazu', type: 'textarea', placeholder: 'Freiwillig. Hilft dem CRM beim nächsten Schritt.' }], submit: { label: 'Erledigt', action: 'today-done' } } : undefined;
-    return { id: String(d.id), title: cut(c?.company || c?.name || d.title, 120), note: cut([c?.company && c?.name, d.title].filter(Boolean).join(' · '), 200) || undefined, avatar: face(c), reason: meeting && d.dueDate === today ? 'Termin heute' : reason, ...(tone ? { tone } : {}), text, ...(hint ? { hint: cut(hint, 400) } : {}), open: { page: 'deals', item: String(d.id) },
+    return { id: String(d.id), title: cut(c?.company || c?.name || d.title, 120), note: cut([c?.company && c?.name, d.title].filter(Boolean).join(' · '), 200) || undefined, avatar: face(c), reason: meeting && d.dueDate === today ? 'Termin heute' : reason, ...(tone ? { tone } : {}), text, ...(hint ? { hint: cut(hint, 400) } : {}), open: { page: 'deals', item: String(d.id) }, ...(canRead && originOf(state, d) ? { view: { label: 'E-Mail anzeigen', action: 'deal-mail' } } : {}),
       ...(edit ? { ...(mail ? { mail: { to: mailTo(c), subject: mail.betreff, body: mail.text.replace(/\[Name\]/g, me), action: 'today-mail' } } : {}), ...(form ? { form } : {}), ...(kind === 'todo' && form && !meeting && !taskOf(d) ? { handover: handover(d) } : {}),
         actions: [...(mail && kind === 'todo' ? [{ label: 'Erledigt', action: 'today-done' }] : []), ...(kind === 'pay' ? [{ label: 'Bezahlt', action: 'today-paid', primary: true }] : kind === 'sent' ? [{ label: 'Ist raus', action: 'today-sent', primary: !mail }] : []), LATER, ...(kind === 'pay' || kind === 'sent' ? [] : [REST])] } : { actions: [] }) };
   };
@@ -203,11 +205,11 @@ if (b.page === 'companies') {
       { name: 'email', label: 'E-Mail (Zentrale)', type: 'email', half: true, default: h?.email || undefined }, { name: 'phone', label: 'Telefon (Zentrale)', type: 'text', half: true, default: h?.phone || undefined }, { name: 'note', label: 'Notiz', type: 'textarea', default: h?.note || undefined }] }] : []),
     ...briefSection(g),
     ...(asked.length ? [{ type: 'timeline', id: 'questions', title: 'Offene Fragen', entries: asked.slice(0, 200).map(e => { const d = state.dealById.get(Number(e.dealId)); return { id: String(e.id), icon: 'question', title: cut(e.text, 300), ...(String(e.text).length > 300 ? { text: e.text } : {}), date: german(e.date) || undefined,
-      note: cut([d.title, e.author && 'gefragt von ' + e.author].filter(Boolean).join(' · '), 300), open: { page: 'deals', item: String(d.id) }, ...(edit ? { reply: REPLY } : {}) }; }) }] : []),
+      note: cut([d.title, e.author && 'gefragt von ' + e.author].filter(Boolean).join(' · '), 300), open: { page: 'deals', item: String(d.id) }, ...(edit ? { reply: REPLY } : {}), ...mailView(e) }; }) }] : []),
     { type: 'rows', id: 'deals', title: 'Vorgänge', text: deals.length ? undefined : 'Noch kein Vorgang.', statusLabel: 'Stufe', columns: DEAL_COLUMNS, rows: dealRows(deals.slice(0, 500), d => ({ page: 'deals', item: String(d.id) })).map(r => ({ ...r, avatar: undefined, note: cut(state.contactById.get(Number(state.dealById.get(Number(r.id)).contactId)).name, 200) || undefined })), actions: [] },
     ...(g.people.length ? [{ type: 'rows', id: 'people', title: 'Personen', columns: [{ key: 'name', label: 'Person' }, { key: 'email', label: 'E-Mail' }, { key: 'phone', label: 'Telefon' }], rows: g.people.slice().sort((a, c) => nameOf(a).localeCompare(nameOf(c), 'de')).slice(0, 500).map(c => ({ id: String(c.id), avatar: cut(nameOf(c), 120), note: cut(c.role, 200) || undefined, open: { page: 'contacts', item: String(c.id) }, cells: { name: nameOf(c), email: c.email || '', phone: c.phone || '' } })), actions: [] }] : []),
     { type: 'timeline', id: 'history', title: 'Verlauf', text: history.length > 100 ? 'Angezeigt werden die neuesten 100 von ' + history.length + ' Einträgen.' : history.length ? undefined : 'Noch kein Eintrag.', entries: history.slice(0, 100).map(({ e, d }) => ({ id: String(e.id), icon: ICON[e.kind] ?? 'note', date: german(e.date) || undefined,
-      title: e.kind === 'Frage' || e.kind === STAGE_CHANGE ? cut(e.text, 300) : e.kind, text: e.kind === 'Frage' ? cut(e.answer, 4000) : e.kind === STAGE_CHANGE ? undefined : cut(e.text, 4000), note: cut([d.title, e.author].filter(Boolean).join(' · '), 300), open: { page: 'deals', item: String(d.id) } })) },
+      title: e.kind === 'Frage' || e.kind === STAGE_CHANGE ? cut(e.text, 300) : e.kind, text: e.kind === 'Frage' ? cut(e.answer, 4000) : e.kind === STAGE_CHANGE ? undefined : cut(e.text, 4000), note: cut([d.title, e.author].filter(Boolean).join(' · '), 300), open: { page: 'deals', item: String(d.id) }, ...mailView(e) })) },
     ...(next ? [{ type: 'status', id: 'glance', title: 'Auf einen Blick', highlight: true, items: [{ label: 'Nächster Schritt', value: nextOf(next) }, ...(next.dueDate ? [{ label: 'Termin', icon: 'calendar', value: german(next.dueDate) + (late ? ' · überfällig' : ''), ...(late ? { tone: 'warn' } : {}) }] : []), { label: 'Vorgang', value: next.title }] }] : []),
     { type: 'status', id: 'company', title: 'Unternehmen', items: [h?.email && { label: 'E-Mail', value: h.email, copy: true, icon: 'mail' }, h?.phone && { label: 'Telefon', value: h.phone, copy: true, icon: 'phone' }, h?.note && { label: 'Notiz', value: cut(h.note, 500) },
       { label: 'Vorgänge', value: [live.length && live.length + ' laufend', deals.length - live.length && deals.length - live.length + ' früher'].filter(Boolean).join(', ') || 'keine' }, last && { label: 'Zuletzt', value: german(last) }, first && first !== last && { label: 'Zuerst', value: german(first) }].filter(Boolean) },
@@ -239,7 +241,7 @@ if (b.page === 'deals') {
     return { id: String(e.id), icon: ICON[e.kind] ?? 'note', title: q || e.kind === STAGE_CHANGE ? cut(e.text, 300) : e.kind, date: german(e.date) || undefined,
       text: q ? cut(long ? e.text + (e.answer ? '\n\nAntwort: ' + e.answer : '') : e.answer, 4000) || undefined : e.kind === STAGE_CHANGE ? undefined : e.text,
       note: cut([e.author, e.source && 'Quelle: ' + e.source, e.answeredBy && 'beantwortet von ' + e.answeredBy + (german(e.answeredAt) ? ' am ' + german(e.answeredAt) : '')].filter(Boolean).join(' · '), 300) || undefined,
-      ...(q ? { status: open ? 'Offen' : 'Beantwortet', tone: open ? 'warn' : 'ok' } : {}), ...(open && edit ? { reply: REPLY } : {}) };
+      ...(q ? { status: open ? 'Offen' : 'Beantwortet', tone: open ? 'warn' : 'ok' } : {}), ...(open && edit ? { reply: REPLY } : {}), ...mailView(e) };
   };
   return page({ title: cut(d.title, 80), counts, subtitle: cut(who(c), 200) || undefined, avatar: face(c), ...(pathOf(d) >= 0 ? { steps: { labels: PATH, current: pathOf(d) } } : {}), status: { label: d.stage, tone: isOverdue(d) ? 'warn' : isClosed(d) ? 'neutral' : 'ok' }, sections: [
     ...top.map(q => {
@@ -264,7 +266,7 @@ if (b.page === 'questions' && b.item === undefined) return page({ title: 'Offene
   { type: 'timeline', id: 'questions', title: 'Offene Fragen', text: questions.length > 200 ? 'Angezeigt werden 200 von ' + questions.length + ' Fragen.' : questions.length ? undefined : 'Keine offene Frage.', entries: questions.slice(0, 200).map(e => {
     const d = state.dealById.get(Number(e.dealId)), long = String(e.text).length > 300;
     return { id: String(e.id), icon: 'question', title: cut(e.text, 300), ...(long ? { text: e.text } : {}), date: german(e.date) || undefined, note: cut([d.title, who(state.contactById.get(Number(d.contactId))), e.author && 'gefragt von ' + e.author].filter(Boolean).join(' · '), 300),
-      open: { page: 'deals', item: String(d.id) }, ...(edit ? { reply: REPLY } : {}) };
+      open: { page: 'deals', item: String(d.id) }, ...(edit ? { reply: REPLY } : {}), ...mailView(e) };
   }) }] });
 
 if (b.page === 'contacts' && b.item === undefined) {

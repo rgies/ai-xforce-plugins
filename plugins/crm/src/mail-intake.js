@@ -2,11 +2,6 @@
 const rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);
 const boxes = rows('Read Mailboxes'), contacts = rows('Read Contacts'), known = new Set(rows('Read Mails').map(m => m.messageId)), isOwn = ownership(boxes, rows('Read Personnel'));
 const people = new Set(contacts.map(c => String(c.email ?? '').toLowerCase()).filter(Boolean));
-const entity = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', auml: 'ä', ouml: 'ö', uuml: 'ü', Auml: 'Ä', Ouml: 'Ö', Uuml: 'Ü', szlig: 'ß', euro: '€' };
-const code = n => { try { return String.fromCodePoint(n); } catch { return ' '; } };
-const fromHtml = h => String(h ?? '').slice(0, 200000).replace(/<(style|script|head|title)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<(br|\/p|\/div|\/tr|\/li|\/h\d)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ')
-  .replace(/&#(\d+);/g, (m, n) => code(Number(n))).replace(/&#x([0-9a-f]+);/gi, (m, n) => code(parseInt(n, 16))).replace(/&(\w+);/g, (m, n) => entity[n] ?? ' ');
-const tidy = t => t.slice(0, 200000).replace(/[ \t\u00a0]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 /** Nur das Neue: Zitierte Vorgänger stehen schon in ihren eigenen E-Mails. Weiterleitungen bleiben ganz. */
 const fresh = (text, subject) => {
   if (/^\s*(wg|fwd?|weitergeleitet)\s*:/i.test(subject)) return text;
