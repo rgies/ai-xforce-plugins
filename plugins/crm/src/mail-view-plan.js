@@ -1,8 +1,8 @@
 // Original-E-Mail suchen: je Postfach ein eingebetteter Aufruf über alle Ordner, denn erledigte E-Mails werden gern verschoben. Zuerst nur Kopfdaten.
-// Erster Versuch: Eingangsdatum um den Tag der E-Mail. Zweiter: alles vom und an den Kunden, falls das Datum nicht passt (verschoben oder von Hand eingetragen).
+// Erster Versuch: Eingangsdatum um die Tage der Einträge zu dieser E-Mail. Zweiter: alles vom und an den Kunden, falls das Datum nicht passt (verschoben oder von Hand eingetragen).
 const c = $('Configuration').first().json, boxes = $('Read Mailboxes').all().map(x => x.json).filter(x => /^[A-Za-z0-9]{1,64}$/.test(String(x?.credentialId ?? '')));
-const shift = n => new Date(Date.parse(c.day + 'T12:00:00Z') + n * 86400000).toISOString(), dated = Number.isFinite(Date.parse(c.day + 'T12:00:00Z'));
-const tries = WIDE ? (c.partner ? [{ from: c.partner }, { to: c.partner }].map(filters => ({ range: {}, filters })) : []) : dated ? [{ range: { since: shift(-c.daysAround), before: shift(c.daysAround + 1) }, filters: {} }] : [];
+const noon = d => Date.parse(d + 'T12:00:00Z'), shift = (d, n) => new Date(noon(d) + n * 86400000).toISOString(), days = (Array.isArray(c.days) ? c.days : []).filter(d => Number.isFinite(noon(d)));
+const tries = WIDE ? (c.partner ? [{ from: c.partner }, { to: c.partner }].map(filters => ({ range: {}, filters })) : []) : days.map(d => ({ range: { since: shift(d, -c.daysAround), before: shift(d, c.daysAround + 1) }, filters: {} }));
 const foldersOf = b => { let all; try { all = JSON.parse(b.folders || '[]'); } catch { all = []; } return [...new Set([...String(b.folder || 'INBOX').split(',').map(x => x.trim()).filter(Boolean), ...(Array.isArray(all) ? all : [])])].slice(0, 60); };
 // Eingebettet statt als Knoten: Ohne das Zusatzpaket schlägt nur dieser Aufruf fehl. Nur lesend, nichts wird als gelesen markiert.
 const search = (b, t) => JSON.stringify({ nodes: [{ id: 'start', name: 'Start', type: 'n8n-nodes-base.executeWorkflowTrigger', typeVersion: 1.1, position: [0, 0], parameters: { inputSource: 'passthrough' } },

@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.13.0'
+VERSION = '1.13.1'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
 CORE = src('core.js')
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
@@ -421,7 +421,7 @@ draft_wf = {'name': '📇 CRM - Entwürfe', 'description': 'Setzt nach Neuigkeit
 def embedded(name, p): return {'name': name, 'type': 'n8n-nodes-base.executeWorkflow', 'typeVersion': 1.2, 'position': p, 'onError': 'continueRegularOutput', 'alwaysOutputData': True, 'parameters': {'source': 'parameter', 'workflowJson': '={{ $json.workflow }}', 'mode': 'each', 'options': {'waitForSubWorkflow': True}}}
 found = lambda plan: src('mail-view-find.js').replace("$('PLAN')", f"$('{plan}')")
 v_n, v_c = [], {}
-v_n += [passthrough('Start', [0, 0]), config([220, 0], daysAround=2, maxMails=500, maxTextChars=60000), read('Mailboxes', [440, 0]),
+v_n += [passthrough('Start', [0, 0]), config([220, 0], daysAround=5, maxMails=500, maxTextChars=60000), read('Mailboxes', [440, 0]),
         code('Plan Search', 'const WIDE = false;\n' + src('mail-view-plan.js'), [660, 0]), iff('Any Search?', '={{ $json.write === true }}', [880, 0]), embedded('Search Mails', [1100, -100]), code('Find Mail', found('Plan Search'), [1320, -100]), iff('Found?', '={{ $json.write === true }}', [1540, -100]),
         code('Plan Wider Search', 'const WIDE = true;\n' + src('mail-view-plan.js'), [1760, 100]), iff('Any Wider Search?', '={{ $json.write === true }}', [1980, 100]), embedded('Search Wider', [2200, 0]), code('Find Wider', found('Plan Wider Search'), [2420, 0]), iff('Found Wider?', '={{ $json.write === true }}', [2640, 0]),
         embedded('Load Mail', [2860, -200]), code('Document', CORE + src('mail-text.js') + src('mail-view-document.js'), [3080, -200]),

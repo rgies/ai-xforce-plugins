@@ -372,7 +372,7 @@ test("LinkedIn: Eintrag ohne Sprachmodell beim laufenden Vorgang, sonst keiner; 
 });
 
 // Original-E-Mail: Der eingebettete Abgleich („Match“) läuft hier mit; den IMAP-Knoten ersetzt `list`.
-const MAIL_ID = "ziel@dmi.example", ASK = { mailId: MAIL_ID, day: "2026-12-09", partner: "@beispiel.de", daysAround: 2, maxMails: 500, maxTextChars: 60000 };
+const MAIL_ID = "ziel@dmi.example", ASK = { mailId: MAIL_ID, days: ["2026-12-09"], partner: "@beispiel.de", daysAround: 2, maxMails: 500, maxTextChars: 60000 };
 const planned = (name, ask = ASK, boxes = [{ ...BOX, folder: "INBOX, Gesendet", folders: '["INBOX","Erledigt","Gesendet"]' }]) => run("Mail View", name, { Configuration: [ask], "Read Mailboxes": boxes });
 const matched = (x, list) => new Function("$input", JSON.parse(x.workflow).nodes.find((n) => n.name === "Match").parameters.jsCode)({ all: () => list.map((json) => ({ json })) })[0].json;
 const find = (name, plan, tried, got) => { const $ = (n) => ({ all: () => (n === plan ? tried : []).map((json) => ({ json })) }); return new Function("$input", "$", node("Mail View", name).parameters.jsCode)({ all: () => got }, $)[0].json; };
@@ -381,8 +381,9 @@ test("Original-E-Mail: sucht in allen Ordnern rund um den Tag, sonst beim Kunden
   const [a] = planned("Plan Search"), [folders, list] = ["Folders", "List"].map((n) => JSON.parse(a.workflow).nodes.find((x) => x.name === n).parameters);
   assert.match(folders.jsCode, /\["INBOX","Gesendet","Erledigt"\]/, "ausgewählte Ordner zuerst, dann alle übrigen");
   assert.deepEqual([list.operation, list.includeParts, list.emailSearchFilters, list.emailDateRange], ["getEmailsList", [], {}, { since: "2026-12-07T12:00:00.000Z", before: "2026-12-12T12:00:00.000Z" }], "nur Kopfdaten");
+  assert.deepEqual(planned("Plan Search", { ...ASK, days: ["2026-12-26", "2026-08-26"] }).map((x) => JSON.parse(x.workflow).nodes.find((n) => n.name === "List").parameters.emailDateRange.since.slice(0, 10)), ["2026-12-24", "2026-08-24"], "jeder bekannte Tag");
   assert.deepEqual(planned("Plan Wider Search").map((x) => JSON.parse(x.workflow).nodes.find((n) => n.name === "List").parameters.emailSearchFilters), [{ from: "@beispiel.de" }, { to: "@beispiel.de" }]);
-  assert.deepEqual([planned("Plan Wider Search", { ...ASK, partner: "" }), planned("Plan Search", { ...ASK, day: "" }), planned("Plan Search", ASK, [{ ...BOX, credentialId: "" }])], [[{ write: false }], [{ write: false }], [{ write: false }]]);
+  assert.deepEqual([planned("Plan Wider Search", { ...ASK, partner: "" }), planned("Plan Search", { ...ASK, days: ["", "kaputt"] }), planned("Plan Search", ASK, [{ ...BOX, credentialId: "" }])], [[{ write: false }], [{ write: false }], [{ write: false }]]);
   const m = (id, uid = 7) => ({ uid, mailboxPath: "Erledigt", envelope: { messageId: id, subject: "geheim" } });
   assert.deepEqual(matched(a, [m("<fremd@x>", 1), { error: "Ordner fehlt" }, m("<" + MAIL_ID + ">")]), { uid: 7, folder: "Erledigt" }, "nichts Fremdes verlässt die Suche");
   assert.deepEqual([matched(a, [m("<x" + MAIL_ID + ">")]), matched(a, [{}]), matched(a, [{ error: "x" }]), matched(a, [{ folder: "INBOX" }, { folder: "Erledigt" }])], [{ failed: false }, { failed: false }, { failed: true }, { failed: true }], "ohne Verbindung gibt n8n die Ordner zurück");
