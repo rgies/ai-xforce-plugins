@@ -15,7 +15,7 @@ Geprüfter Katalog der Plugins für [AI-XForce](https://github.com/rgies/ai-xfor
 | [Zoom](plugins/zoom/README.md) | Offiziell | `Zoom_Meeting` |
 
 ## Aufbau
-- `plugins/<id>/plugin.json`: Quelle des Plugins (Paketformat 1, Plugin-Vertrag 11, siehe [Workforce-Integration](https://github.com/rgies/ai-xforce-community/blob/main/docs/workforce-integration.md#plugin-paket-format-1-plugin-vertrag-11)); optional `icon.png` (PNG, quadratisch, höchstens 128×128 Pixel und 12 KB).
+- `plugins/<id>/plugin.json`: Quelle des Plugins (Paketformat 1, Plugin-Vertrag 12, siehe [Workforce-Integration](https://github.com/rgies/ai-xforce-community/blob/main/docs/workforce-integration.md#plugin-paket-format-1-plugin-vertrag-12)); optional `icon.png` (PNG, quadratisch, höchstens 128×128 Pixel und 12 KB).
 - `plugins.json`: Autor, Lizenz und Stufe (`official` oder `community`) je Plugin; nur Maintainer ändern diese Datei.
 - `dist/` und `catalog.json`: erzeugt mit `node tools/build.mjs`. Die Prüfsumme gilt der kanonischen Form `JSON.stringify(JSON.parse(Paket))`. Ältere Versionen bleiben in `dist/` und stehen im Katalog unter `previous` (Reparatur und Rückfall); nie löschen.
 - `tests/`: Tests je Plugin, ohne n8n und ohne externe Dienste (`node --test tests/*.test.mjs`).
@@ -25,9 +25,10 @@ Geprüfter Katalog der Plugins für [AI-XForce](https://github.com/rgies/ai-xfor
 Per Pull Request mit `plugins/<id>/plugin.json`, README des Plugins, Tests und dem gebauten `dist/` bzw. `catalog.json`.
 
 **Automatisch (CI, `node tools/build.mjs --check`, gleiche Regeln wie die Plugins API):**
-1. Paketformat, Version `x.y.z`, Plugin-Vertrag höchstens 11; README vorhanden.
+1. Paketformat, Version `x.y.z`, Plugin-Vertrag höchstens 12; README vorhanden.
 2. Kernbezüge nur über `requires` und nur aus der öffentlichen Kernschnittstelle (Autonomy Gate, Personnel lesend, Portal-Header-Auth, n8n-API, die drei n8n-Adressen; ab Vertrag 4 Plugin Files, ab Vertrag 5 Model Image, ab Vertrag 6 Plugin Ingress und Model Transcribe, ab Vertrag 8 Model Text, ab Vertrag 9 Search Index, ab Vertrag 11 Web Search); keine fest eingetragenen n8n-IDs.
    Modelle nur über Kern-Workflows (Vertrag 5, gilt für alle Verträge): keine Modell- oder KI-Knoten (Chat-Modelle, Embeddings, OpenAI, Gemini, Anthropic, Agent, Chains) und keine eigenen Zugänge zu Modellanbietern.
+   Zusatzpakete für n8n (`packages`, ab Vertrag 12): npm-Pakete `n8n-nodes-…` mit fester Version; jeder Knoten, den n8n nicht mitbringt, gehört zu einem davon. Der Kern installiert sie vor dem Plugin.
 3. Werkzeuge deklarativ (ab Vertrag 2), Name mit der Plugin-ID (`Google_Calendar` ↔ `google-calendar`), keine reservierten Parameter (`mcpContextHeader`, `xforce`, `mode`, `approvalId`, `tool`, `target`, `effect`, `args`, `display`), Wirkung `read`/`internal`/`external` oder je Parameterwert; der Ziel-Workflow ist nur vom Autonomy Gate aufrufbar.
 4. Werkzeugbeschreibung beginnt mit genau einem kurzen Satz (höchstens 120 Zeichen) für die Fähigkeitenansicht der Personalakte, dann Leerzeile, dann die Regeln für den Agenten (nur hier geprüft, die Plugins API prüft es nicht).
 5. Plugin-Seite genau unter `ai-xforce/plugin/<id>` mit der Header-Auth des Portals und ohne gespeicherte Läufe; öffentliche Endpunkte nur unter `…/public/` und in `access.public` genannt.
@@ -38,6 +39,7 @@ Per Pull Request mit `plugins/<id>/plugin.json`, README des Plugins, Tests und d
 **Beim Review (Maintainer):**
 6. Öffentliche Endpunkte prüfen die Echtheit jeder Anfrage (z. B. Signatur über den Rohinhalt), bevor sie den Inhalt auswerten, und verwerfen Anfragen ohne Signaturkopf oder mit Übergröße schon in der Webhook-Option *Only Run If* (sonst legt n8n je Anfrage einen Lauf mit dem ganzen Inhalt an). Reguläre Ausdrücke auf fremden Texten laufen linear.
    Code-Knoten und HTTP-Aufrufe vollständig gelesen: keine Daten an andere Ziele als die in `access` genannten, keine Geheimnisse in Tabellen, Antworten oder gespeicherten Läufen.
+   Zusatzpakete: Lizenz, Herausgeber und Quelltext genau der genannten Version gelesen, ebenso bei jeder neuen Version; nur, was n8n selbst nicht kann.
 7. Werkzeugbeschreibung erklärt Wirkung und Grenzen selbst (der Agent sieht nur sie); allgemein formuliert, ohne Annahmen über andere Plugins.
 8. Plugin-Daten in eigenen Tabellen und Zugängen, ohne Portal in n8n pflegbar; Identität und Herkunft nur aus `xforce`.
    Mit Search Index (ab Vertrag 9): Die Bereiche (`scopes`) einer Suche stammen nur aus eigenen Tabellen oder aus `xforce`, nie aus Parametern des Agenten; Läufe von außen (`xforce.external`) bekommen keine internen Texte.

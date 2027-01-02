@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.13.3'
+VERSION = '1.14.0'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
 CORE = src('core.js')
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
@@ -215,7 +215,7 @@ if (l.undo) return say(400, { error: l.statusText + '. Adresse, Server und Passw
 if (!l.ok || s?.status === 'failed') return say(502, { error: (s?.statusText || l.statusText) + '.' });
 if (p.route !== 'save') return say(200, { message: 'Postfach geprüft.' });
 const row = $('Mailbox Row').first().json.row, choice = row.folders ? 'Andere Ordner kreuzt du unter „Bearbeiten“ an.' : 'Den Ordner für Gesendetes trägst du unter „Bearbeiten“ ein.';
-return say(200, { message: (p.edited ? 'Gespeichert' : 'Postfach verbunden') + '. Gelesen werden neue E-Mails aus: ' + row.folder + '.' + (Number(row.history) ? row.folders ? ' Ältere E-Mails kommen im Hintergrund dazu.' : ' Für ältere E-Mails fehlt in n8n das Zusatzpaket „n8n-nodes-imap“.' : '') + (p.edited ? '' : ' ' + choice) });""", [5500, 0]),
+return say(200, { message: (p.edited ? 'Gespeichert' : 'Postfach verbunden') + '. Gelesen werden neue E-Mails aus: ' + row.folder + '.' + (Number(row.history) ? row.folders ? ' Ältere E-Mails kommen im Hintergrund dazu.' : ' Für ältere E-Mails fehlt in n8n das Zusatzpaket „n8n-nodes-imap“: unter Einstellungen → Plugins das CRM reparieren.' : '') + (p.edited ? '' : ' ' + choice) });""", [5500, 0]),
        iff('Older Mails?', "={{ $('Plan').first().json.route === 'save' && Number($('Mailbox Row').first().json.row.history) > 0 }}", [5060, -300]), call('Start History', 'PLUGIN_WORKFLOW:History', [5280, -400], wait=False, onError='continueRegularOutput')]
 chain(mc, 'Start', 'Configuration', 'Read Mailboxes', 'Plan', 'Route'); link(mc, 'Route', 'Save Access', 'Access', 'Stop Reader', 'Result')
 chain(mc, 'Save Access', 'Access', 'Access Saved?'); link(mc, 'Access Saved?', 'Test Access', 'Result'); chain(mc, 'Test Access', 'Login', 'Keep?'); link(mc, 'Keep?', 'List Folders', 'Undo Access'); link(mc, 'Undo Access', 'Result')
@@ -492,7 +492,9 @@ pn.append(note("""## 📇 CRM - Seite
 **Läufe** werden nicht gespeichert (Kundendaten).""", 380))
 page_wf = {'name': '📇 CRM - Seite', 'description': 'Seiten des Plugins crm im Hauptmenü des Portals: Unternehmen, Vorgänge, offene Fragen und Kontakte ansehen und pflegen (Plugin-API).', 'nodes': pn, 'connections': pc, 'settings': {**SETTINGS, 'callerPolicy': 'none'}}
 
-bundle = {'format': 1, 'id': 'crm', 'name': 'CRM', 'version': VERSION, 'pluginApi': 8,
+bundle = {'format': 1, 'id': 'crm', 'name': 'CRM', 'version': VERSION, 'pluginApi': 12,
+  # Liest Ordnernamen, ältere E-Mails und Originale; n8n selbst kann das nicht. Neue Version nur nach Prüfung (README des Repositorys).
+  'packages': [{'name': 'n8n-nodes-imap', 'version': '3.2.0'}],
   'description': 'Einfaches CRM im Hauptmenü: Heute dran mit fertigen Entwürfen für E-Mail und LinkedIn, Unternehmen mit Personen, Vorgängen, nächstem Schritt, gemeinsamem Verlauf und offenen Fragen zum Beantworten. Schritte lassen sich an KI-Mitarbeiter und Teams abgeben. Hält sich auf Wunsch aus E-Mail-Postfächern aktuell: sofort, stündlich oder nachts, auf Wunsch samt älteren E-Mails. Rechte je Benutzer; KI-Mitarbeiter arbeiten über das Werkzeug Crm mit.',
   'requires': ['WORKFLOW:Autonomy Gate', 'WORKFLOW:Model Text', 'TABLE:Personnel', 'CREDENTIAL:Portal Header Auth', 'CREDENTIAL:n8n API', 'CONFIG:n8n API Base URL'],
   'access': {'internet': ['IMAP-Server der verbundenen Postfächer (nur lesend)'], 'coreData': ['Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern)', 'Name und Recht des angemeldeten Benutzers (vom Portal)', 'n8n-API: Zugang und Lese-Workflow je Postfach anlegen', 'E-Mail-Adressen der KI-Mitarbeiter (gelten beim Abgleich als intern)'],

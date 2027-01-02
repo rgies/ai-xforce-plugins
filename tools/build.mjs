@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
 const BASE = "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/";
-const PLUGIN_API = 11; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
+const PLUGIN_API = 12; // höchster Plugin-Vertrag, den der aktuelle Kern versteht
 const meta = JSON.parse(readFileSync(join(root, "plugins.json"), "utf8"));
 const fail = (m) => { console.error("FEHLER: " + m); process.exit(1); };
 const ID = /^[a-z][a-z0-9-]{1,39}$/, VER = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/, TOOL = /^[A-Z][A-Za-z0-9]*(_[A-Z][A-Za-z0-9]*)*$/, KEY = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
@@ -21,6 +21,8 @@ const INGRESS = ["WORKFLOW:Plugin Ingress", "WORKFLOW:Model Transcribe"]; // ab 
 const TEXT = ["WORKFLOW:Model Text"]; // ab Plugin-Vertrag 8: Texte mit dem Systemmodell Schnell auswerten
 const INDEX = ["WORKFLOW:Search Index"]; // ab Plugin-Vertrag 9: Suche nach Bedeutung und Wortlaut in eigenen Texten
 const SEARCH = ["WORKFLOW:Web Search"]; // ab Plugin-Vertrag 11: belegte Websuche
+// Plugin-Vertrag 12: freie n8n-Zusatzpakete (npm) mit fester Version; der Kern installiert sie mit.
+const PACKAGE = /^(@[a-z0-9][a-z0-9._-]{0,60}\/)?n8n-nodes-[a-z0-9][a-z0-9._-]{0,80}$/;
 const CHANNELS = ["email", "internalchat", "portalchat", "portalchatrestricted", "portalhumanchat", "teamdelegation", "teamplan", "mcp"]; // Kanäle des Kerns
 // Plugin-Vertrag 5 (alle Verträge): Modelle nur über Kern-Workflows, keine Modell-Knoten und keine eigenen Zugänge zu Modellanbietern.
 const MODEL_NODE = /^@n8n\/n8n-nodes-langchain\.(lmChat|lmOpenAi|lmCohere|embeddings|openAi$|googleGemini|anthropic|mistralAi|ollama|perplexity|xAiGrok|deepSeek|groq|agent|chainLlm|chainSummarization|chainRetrievalQa|informationExtractor|textClassifier|sentimentAnalysis)/;
@@ -66,6 +68,13 @@ export function validate(p, id) {
   // Die Plugins API veröffentlicht alle Workflows eines Plugins gleichzeitig; n8n lehnt feste Verweise auf unveröffentlichte Workflows ab.
   // Deshalb eigene Workflows nur als Ausdruck aufrufen ("={{ '{{PLUGIN_WORKFLOW:<key>}}' }}"); den prüft n8n erst beim Aufruf.
   need(!wfs.some((w) => (w.workflow?.nodes ?? []).some((n) => /^\{\{PLUGIN_WORKFLOW:/.test(String(n.parameters?.workflowId?.value ?? "")))), "Plugin-Workflows rufen einander nur über einen Ausdruck auf (sie werden gleichzeitig veröffentlicht)");
+  // Zusatzpakete (ab Vertrag 12): fester Name und feste Version. Jeder Knoten, den n8n nicht mitbringt, muss aus einem genannten Paket stammen, auch in eingebetteten Workflows.
+  const packages = p.packages ?? [];
+  need(Array.isArray(packages) && packages.length <= 5 && packages.every((x) => PACKAGE.test(x?.name) && VER.test(x?.version)) && new Set(packages.map((x) => x?.name)).size === packages.length, "Zusatzpakete: höchstens 5, Name n8n-nodes-… und feste Version x.y.z");
+  need(!packages.length || p.pluginApi >= 12, "Zusatzpakete erst ab Plugin-Vertrag 12");
+  const foreign = [...new Set([...text.matchAll(/((?:@[a-z0-9._-]+\/)?n8n-nodes-[a-z0-9_-]+)\.[A-Za-z]/g)].map((x) => x[1]))].filter((n) => n !== "n8n-nodes-base" && n !== "@n8n/n8n-nodes-langchain");
+  const unnamed = foreign.filter((n) => !(Array.isArray(packages) ? packages : []).some((x) => x?.name === n));
+  need(!unnamed.length, "Knoten aus einem Zusatzpaket, das nicht in packages steht: " + unnamed.join(", "));
   // Selbst angelegte Workflows und Zugänge (ab Vertrag 8): Tabelle und Textspalten mit den IDs, damit der Kern sie beim Entfernen aufräumt.
   if (p.managed !== undefined) {
     const t = tables.find((x) => x.key === p.managed?.table), cols = [p.managed?.workflow, p.managed?.credential].filter((x) => x !== undefined);
@@ -168,7 +177,7 @@ if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
       .sort((a, b) => cmp(b[1], a[1])).slice(0, 50).map((x) => { const t = readFileSync(join(root, "dist", x[0]), "utf8"); return { version: x[1], pluginApi: JSON.parse(t).pluginApi, bundleUrl: BASE + x[0], sha256: hash(t) }; });
     const ic = icon(id);
     entries.push({ id, name: p.name, version: p.version, description: p.description, author: m.author, license: m.license, tier: m.tier, pluginApi: p.pluginApi,
-      bundleUrl: BASE + file, sha256: hash(body), access: p.access ?? {}, requires: p.requires ?? [], tools: (p.tools ?? []).map((t) => t.name), ...(ic ? { icon: ic } : {}), previous });
+      bundleUrl: BASE + file, sha256: hash(body), access: p.access ?? {}, requires: p.requires ?? [], tools: (p.tools ?? []).map((t) => t.name), ...(p.packages?.length ? { packages: p.packages } : {}), ...(ic ? { icon: ic } : {}), previous });
   }
   const catalog = JSON.stringify({ format: 1, plugins: entries }, null, 1) + "\n";
   if (check) { if (readFileSync(join(root, "catalog.json"), "utf8") !== catalog) fail("catalog.json ist nicht aktuell (node tools/build.mjs)."); console.log("Katalog aktuell:", entries.length, "Plugin(s)"); }

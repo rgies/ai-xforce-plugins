@@ -5,8 +5,8 @@
 **Aufwand:** etwa 5 Minuten für das erste Postfach.
 
 ## Voraussetzungen
-- AI-XForce mit Plugin-Vertrag 10 (Portal und n8n-Kern aktuell, PostgreSQL mit pgvector; Version 1.0 läuft mit Vertrag 9), Rolle Administrator.
-- Das freie n8n-Zusatzpaket [`n8n-nodes-imap`](https://www.npmjs.com/package/n8n-nodes-imap): in n8n unter *Settings → Community nodes → Install*. n8n selbst kann ältere E-Mails nicht nachlesen.
+- AI-XForce mit Plugin-Vertrag 12 (Portal und n8n-Kern aktuell, PostgreSQL mit pgvector; Version 1.1 läuft mit Vertrag 10), Rolle Administrator.
+- Der Server erreicht `registry.npmjs.org`: Das freie n8n-Zusatzpaket [`n8n-nodes-imap`](https://www.npmjs.com/package/n8n-nodes-imap) installiert das Plugin selbst mit (ab 1.2). n8n allein kann ältere E-Mails nicht nachlesen.
 - Ein Postfach mit IMAP-Zugang. Microsoft 365 und Exchange Online erlauben IMAP nicht mehr mit Passwort und gehen deshalb noch nicht.
 
 ## Schritt 1 · Sammelpostfächer verbinden
@@ -70,7 +70,7 @@ Das Tageslimit (Voreinstellung 100 Fragen) gilt für alle KI-Mitarbeiter zusamme
 ## Wenn etwas nicht klappt
 | Anzeige | Ursache | Lösung |
 |---|---|---|
-| „In n8n fehlt das freie Zusatzpaket“ | `n8n-nodes-imap` ist nicht installiert | in n8n installieren, dann noch einmal verbinden |
+| „In n8n fehlt das freie Zusatzpaket“ | `n8n-nodes-imap` wurde in n8n entfernt oder lädt nicht | *Einstellungen → Plugins → Installiert → Reparieren*, dann noch einmal verbinden |
 | „Anmeldung fehlgeschlagen“ | Server, Benutzername oder Passwort falsch; oft ist ein App-Passwort nötig | Angaben prüfen |
 | *Gestört* mit Ordnername | Ordner umbenannt, Mailserver nicht erreichbar oder Passwort geändert | Mail Brain versucht es weiter, in immer größeren Abständen (höchstens 6 Stunden); sofort mit **Jetzt lesen** |
 | „Speichern fehlgeschlagen“ | Suchindex oder Embedding-Modell nicht erreichbar | nichts zu tun, dieselben E-Mails kommen beim nächsten Versuch |
