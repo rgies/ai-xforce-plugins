@@ -46,12 +46,16 @@ const LINKEDIN_FORM = { antwort: 'antwort auf kommentar', post: 'antwort auf nac
 const needsPaste = x => x.kind === 'linkedin' && (x.mode === 'post' || !/„/.test(x.news?.text ?? ''));
 /** Diese Fälle klärt der Lauf selbst: Er setzt den nächsten Schritt, statt danach zu fragen. */
 const SETTLE_KINDS = ['news', 'none'];
+/** Ergebnis einer abgegebenen Aufgabe für eine E-Mail, die noch hinausgehen muss: Der Entwurf übernimmt es. */
+const GROUNDWORK = 'Vorarbeit zu: ', isGroundwork = e => e?.kind === 'Notiz' && String(e.text).startsWith(GROUNDWORK);
+/** Steht für diesen Vorgang gerade ein passender E-Mail-Entwurf da? */
+const mailDraft = (state, d, set, boxes) => { const x = draftsOn(set, boxes) ? parseDraft(d) : null; return x?.art === 'mail' && draftKey(draftInput(state, d, 'todo'), styleOf(set)) === d.draftKey ? x : null; };
 /** Eingabe ohne Adressen und Telefonnummern; ohne Vorgang mit Kontakt keine. */
 const draftInput = (state, d, kind, x) => {
   const c = state.contactById.get(Number(d.contactId)), all = state.entriesOf(d.id).filter(e => !isLog(e));
   if (kind === 'linkedin') return { aufgabe: 'linkedin', form: LINKEDIN_FORM[x.mode] ?? '', person: [c?.name, c?.role, c?.company].filter(Boolean).join(', '), anrede: c?.salutation || '', kommentar: x.mode === 'antwort' ? hide(x.news?.text, 1500) : '', verlauf: all.filter(e => !isOpenQuestion(e) && e !== x.news).slice(0, 5).map(e => ({ datum: german(e.date), art: e.kind, text: hide(e.text, 300) })) };
   return { aufgabe: kind === 'todo' ? 'entwurf' : 'schritt', empfaenger: [c?.name, c?.role, c?.company].filter(Boolean).join(', '), anrede: c?.salutation || '', vorgang: { titel: d.title, stufe: d.stage, naechsterSchritt: hide(d.nextStep, 300), termin: german(d.dueDate) },
-    verlauf: all.filter(e => !isOpenQuestion(e)).slice(0, 8).map(e => ({ datum: german(e.date), art: e.kind, text: hide(e.text, 400), ...(e.answer ? { antwort: hide(e.answer, 300), beantwortetAm: german(e.answeredAt) } : {}) })), offeneFragen: all.filter(isOpenQuestion).slice(0, 5).map(e => hide(e.text, 300)) };
+    verlauf: all.filter(e => !isOpenQuestion(e)).slice(0, 8).map((e, i) => ({ datum: german(e.date), art: e.kind, text: hide(e.text, !i && isGroundwork(e) ? 2500 : 400), ...(e.answer ? { antwort: hide(e.answer, 300), beantwortetAm: german(e.answeredAt) } : {}) })), offeneFragen: all.filter(isOpenQuestion).slice(0, 5).map(e => hide(e.text, 300)) };
 };
 const draftKey = (input, style) => hashOf(DRAFT_VERSION + style + JSON.stringify(input));
 const parseDraft = d => { try { const x = JSON.parse(d.draft || 'null'); return x && typeof x === 'object' ? x : null; } catch { return null; } };

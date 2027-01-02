@@ -44,15 +44,17 @@ const plan = () => {
       const who = doer(t), log = text => entryRow({ kind: STEP_CHANGE, text }, author, 'Aufgabe ' + t.id), mine = isHanded(old) && !isClosed(old), free = extra => ({ deal: { id: Number(old.id), row: { ...dealRow(old, {}, author, '').row, task: '', ...extra } } });
       if (back || v.status === 'cancelled') return save({ ...(mine ? step({ dueDate: old.dueDate || today }, { task: '' }) : free()), entries: [log((back ? 'Zurückgeholt von ' : 'Ohne Ergebnis beendet von ') + who + ': ' + t.title)], message: back ? 'Wieder bei dir. Die Aufgabe selbst bleibt unter Aufgaben bestehen.' : 'Die Aufgabe „' + cut(t.title, 100) + '“ endete ohne Ergebnis. Der Schritt ist wieder bei dir.' });
       if (v.status !== 'done') no(409, 'Diese Aufgabe ist noch nicht abgeschlossen.');
-      // Wie „Erledigt“: Das Ergebnis zählt als Neuigkeit, daraus leitet das CRM den nächsten Schritt ab.
-      const text = block(v.result, 20000), entry = entryRow({ kind: 'Notiz', text: 'Erledigt: ' + t.step + (text ? '\nErgebnis: ' + (text.length > 3400 ? text.slice(0, 3400) + '… (vollständig in der Aufgabe)' : text) : '') }, who, 'Aufgabe ' + t.id + ' · ' + t.title);
+      // Eine E-Mail ist mit dem Ergebnis nicht verschickt: Der Schritt bleibt und kommt mit neuem Entwurf zurück.
+      const text = block(v.result, 20000), letter = mine && t.mail === true, entry = entryRow({ kind: 'Notiz', text: (letter ? GROUNDWORK : 'Erledigt: ') + t.step + (text ? '\nErgebnis: ' + (text.length > 3400 ? text.slice(0, 3400) + '… (vollständig in der Aufgabe)' : text) : '') }, who, 'Aufgabe ' + t.id + ' · ' + t.title);
+      if (letter) return save({ ...step({ dueDate: today }, { task: '' }), entries: [entry], draft: true, message: 'Ergebnis von ' + who + ' ist da. Die E-Mail verschickst du selbst.' });
+      // Sonst wie „Erledigt“: Das Ergebnis zählt als Neuigkeit, daraus leitet das CRM den nächsten Schritt ab.
       return save({ ...(mine ? step({ nextStep: '', dueDate: '' }, { task: '', stepAt: new Date(Date.parse(nowIso()) - 3600000).toISOString() }) : free()), entries: [entry], draft: !isClosed(old), message: 'Ergebnis von ' + who + ' steht in der Akte.' });
     }
     if (isClosed(old)) no(409, 'Dieser Vorgang ist schon abgeschlossen.');
     if (b.action === 'today-give') {
       const id = Number(v.task), title = line(v.title, 150), who = line(v.assignee, 120); if (!(id > 0) || !title || !who) no(400, 'Aufgabe fehlt.');
       if (taskOf(old)) no(409, 'Dieser Vorgang ist schon abgegeben.'); if (!old.nextStep) no(409, 'Der Stand hat sich geändert. Bitte die Seite neu öffnen.');
-      const t = { id, title, who, kind: line(v.kind, 20), step: old.nextStep };
+      const t = { id, title, who, kind: line(v.kind, 20), step: old.nextStep, ...(mailDraft(state, old, rows('Read Settings')[0], rows('Read Mailboxes')) ? { mail: true } : {}) };
       return save({ ...step({}, { task: JSON.stringify(t) }), entries: [entryRow({ kind: STEP_CHANGE, text: 'Abgegeben an ' + doer(t) + ': ' + title }, author, 'Aufgabe ' + id)], message: 'Abgegeben an ' + doer(t) + '. Das Ergebnis kommt hierher zurück.' });
     }
     if (b.action === 'today-mail') {

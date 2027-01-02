@@ -113,14 +113,14 @@ Die Startseite beantwortet eine Frage: Bei welchen Kunden musst du heute selbst 
 **Was du tun kannst**
 - **E-Mail senden:** Der Entwurf lässt sich direkt ändern. Der Knopf öffnet dein Mailprogramm mit dem fertigen Text, verschickt wird erst dort. Ohne Antwort ist der Kunde nach 7 Tagen wieder dran. Mit verbundenem Postfach trägt der Abgleich die gesendete E-Mail ein; findet er am nächsten Tag keine, fragt das CRM nach.
 - **Erledigt:** Der Schritt steht im Verlauf, auf Wunsch mit deiner Notiz. Das CRM setzt gleich den nächsten und sagt, wann der Kunde wieder dran ist. Das gilt auch, wenn du außerhalb des CRM geantwortet hast; mit verbundenem Postfach merkt es das beim nächsten Abgleich selbst.
-- **Abgeben** (ab 1.10): Steht etwas anderes als eine E-Mail oder ein Termin an, übernimmt es auf Wunsch ein KI-Mitarbeiter, ein Team oder ein Kollege, siehe unten.
+- **Abgeben** (ab 1.10, bei E-Mails ab 1.13.3): Den Schritt übernimmt auf Wunsch ein KI-Mitarbeiter, ein Team oder ein Kollege, siehe unten. Nur bei Terminen und offenen Zahlungen gibt es den Knopf nicht.
 - **Später:** morgen, in 1 Woche oder in 1 Monat. **Ruht:** in 90 Tagen; meldet sich der Kunde vorher, ist er sofort wieder dran.
 
 **Einen Schritt abgeben** (ab 1.10, für alle mit Recht auf Aufgaben)
-1. *Abgeben* öffnet das gewohnte Fenster *Neue Aufgabe*, ausgefüllt mit Schritt, Kunde und den letzten Einträgen, ohne E-Mail-Adressen und Telefonnummern. Deine *Notiz dazu* steht vorn in der Beschreibung. Du wählst, wer es übernimmt, und startest.
+1. *Abgeben* öffnet das gewohnte Fenster *Neue Aufgabe*, ausgefüllt mit Schritt, Kunde und den letzten Einträgen, ohne E-Mail-Adressen und Telefonnummern. Deine *Notiz dazu* steht vorn in der Beschreibung. Du wählst, wer es übernimmt, und startest. Gibt es einen E-Mail-Entwurf, geht er mit, samt dem, was noch offen ist.
 2. Der Vorgang verschwindet aus der Liste und steht unter **Abgegeben**, mit dem Stand der Aufgabe. Schreibt der Kunde inzwischen, kommt der Vorgang trotzdem wieder dran.
 3. Ist das Ergebnis da, steht es oben in *Heute dran*: **Abnehmen** oder mit einem Satz **Zurückgeben**, dann geht die Arbeit gleich weiter. Ein Team legt dir vorher Ziel und Vorgehen zur Freigabe vor.
-4. Nach der Abnahme steht das Ergebnis in der Akte, und das CRM setzt den nächsten Schritt.
+4. Nach der Abnahme steht das Ergebnis in der Akte, und das CRM setzt den nächsten Schritt. War es eine E-Mail, kommt sie mit dem übernommenen Text zurück: Verschicken tust du sie selbst.
 
 *Gut zu wissen:* Abgegeben wird nur auf deinen Klick. Mehr als die mitgeschickten Einträge sieht ein KI-Mitarbeiter nur mit der Fähigkeit *Crm*; mit ihr erkennt er auch, was schon vergeben ist. Das Ergebnis kommt in die Akte, sobald jemand mit dem Recht *Bearbeiten*, der die Aufgabe sehen darf, *Heute dran* öffnet. **Zurückholen** löst nur die Verbindung; die Aufgabe beendest du unter *Aufgaben*. Ein Lauf kostet so viel wie jede andere Aufgabe, das Ausfüllen nichts.
 
@@ -183,7 +183,7 @@ Steht ein Unternehmen doppelt in der Liste, öffne eines davon, wähle **Bearbei
 | Abgleich „Teilweise“ | Das Sprachmodell hat für einzelne Firmen nicht geantwortet | nichts zu tun, bis zu drei Versuche |
 | *Heute dran*: „Gesendet? Im Postfach nicht gefunden“ | E-Mail nicht abgeschickt, der Ordner für Gesendetes ist nicht ausgewählt, oder der Abgleich hielt sie für unwichtig | senden oder *Ist raus*; Ordner unter *Bearbeiten* beim Postfach prüfen |
 | *Heute dran*: Feld statt E-Mail-Entwurf | Entwürfe aus, Tageslimit erreicht oder der Entwurf wurde verworfen | *KI-Auswertung → Einstellen*; sonst selbst schreiben |
-| *Heute dran*: Knopf *Abgeben* fehlt | Für diesen Schritt gibt es einen E-Mail-Entwurf oder einen Termin, der Vorgang ist schon abgegeben, oder dir fehlt das Recht auf Aufgaben | *Benutzer → Berechtigungen → Aufgaben* prüfen |
+| *Heute dran*: Knopf *Abgeben* fehlt | Der Schritt ist ein Termin oder eine offene Zahlung, der Vorgang ist schon abgegeben, oder dir fehlt das Recht auf Aufgaben | *Benutzer → Berechtigungen → Aufgaben* prüfen |
 | *Abgegeben*: „Aufgabe nicht verfügbar“ | Aufgabe gelöscht, oder du darfst sie nicht sehen | *Zurückholen*, dann ist der Schritt wieder bei dir |
 | „Diese E-Mail liegt in keinem verbundenen Postfach mehr.“ | gelöscht, oder das Postfach ist nicht verbunden | im Mailprogramm nachsehen |
 | Original-E-Mail anzeigen: „Postfach ist gerade nicht erreichbar …“ | Mailserver, Passwort oder fehlendes Zusatzpaket | Postfach auf der Einrichtungsseite prüfen; Paket `n8n-nodes-imap` in n8n installieren |
