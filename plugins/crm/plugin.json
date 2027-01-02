@@ -2,7 +2,7 @@
  "format": 1,
  "id": "crm",
  "name": "CRM",
- "version": "1.14.0",
+ "version": "1.14.1",
  "pluginApi": 12,
  "packages": [
   {
@@ -31,7 +31,8 @@
   ],
   "notes": [
    "Speichert Kontaktdaten und Kundenverlauf in eigenen Tabellen dieser Installation.",
-   "E-Mail-Abgleich nur mit verbundenem Postfach: Text möglicher Kunden-E-Mails geht an das Systemmodell Schnell (Kosten je Aufruf, Tageslimit einstellbar); danach wird er hier gelöscht. Auf Wunsch einmalig auch ältere E-Mails (3 oder 12 Monate, eigenes Kontingent von 1.000 Aufrufen am Tag).",
+   "E-Mail-Abgleich nur mit verbundenem Postfach: Text möglicher Kunden-E-Mails geht an das Systemmodell Schnell (Kosten je Aufruf, Tageslimit einstellbar); danach wird er hier gelöscht.",
+   "Ältere E-Mails nur auf Wunsch (3 oder 12 Monate, einmalig): derselbe Weg, eigenes Kontingent von 1.000 Modellaufrufen am Tag.",
    "Original-E-Mail zu einem Eintrag: Wer das CRM lesen darf, kann sie ansehen. Sie wird auf Klick aus dem Postfach geholt und nicht gespeichert.",
    "Lage je Unternehmen (mit verbundenem Postfach an, sonst aus, umschaltbar): Vorgänge und Verlauf gehen nachts an das Systemmodell Schnell, ohne E-Mail-Adressen und Telefonnummern.",
    "„Heute dran“ (Voreinstellung wie die Lage, umschaltbar): Mit denselben Angaben setzt das Modell nach Neuigkeiten den nächsten Schritt und schreibt E-Mails vor; das Plugin verschickt nie etwas.",

@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.2.0'
+VERSION = '1.2.1'
 # Version der LinkedIn-Schnittstelle (JJJJMM). LinkedIn schaltet jede nach etwa zwölf Monaten ab: rechtzeitig mit einem Update anheben.
 LINKEDIN_VERSION = '202609'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
@@ -324,7 +324,7 @@ page_wf = workflow('📣 LinkedIn - Seite', 'Portalseite des Plugins: Verbindung
 plugin = {'format': 1, 'id': 'linkedin', 'name': 'LinkedIn', 'version': VERSION, 'pluginApi': 11,
     'description': 'Beiträge auf Profil und Unternehmensseite veröffentlichen: Text, Bild oder Karussell, sofort oder zum Termin, immer mit Freigabe durch einen Menschen. Mit Kennzahlen je Beitrag und für das ganze Profil, für Menschen und KI-Mitarbeiter. Dazu Kontakte: neue Vorschläge mit Begründung und erster Nachricht, wer neu folgt und wer Beiträge mag oder kommentiert.',
     'requires': ['WORKFLOW:Autonomy Gate', 'WORKFLOW:Plugin Files', 'WORKFLOW:Web Search', 'WORKFLOW:Model Text', 'CREDENTIAL:Portal Header Auth', 'CREDENTIAL:n8n API', 'CONFIG:n8n API Base URL', 'CONFIG:Public n8n URL'],
-    'access': {'internet': ['api.linkedin.com', 'www.linkedin.com'], 'coreData': ['Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern, Freigabe)', 'Name und Recht des angemeldeten Benutzers (vom Portal)', 'Bilder und PDF des Auftrags, die ein KI-Mitarbeiter mitgibt (Plugin Files)', 'n8n-API: eigenen LinkedIn-Zugang einrichten und sein Änderungsdatum lesen, auf Wunsch Postfach-Zugang und Lese-Workflow anlegen', 'Websuche und Systemmodell „Schnell“ (Web Search, Model Text) für die Kontakte'],
+    'access': {'internet': ['api.linkedin.com', 'www.linkedin.com'], 'coreData': ['Geprüfter Laufkontext vom Autonomy Gate (KI-Mitarbeiter, intern/extern, Freigabe)', 'Name und Recht des angemeldeten Benutzers (vom Portal)', 'Bilder und PDF des Auftrags, die ein KI-Mitarbeiter mitgibt (Plugin Files)', 'n8n-API: LinkedIn-Zugang einrichten, Änderungsdatum lesen, auf Wunsch Postfach-Zugang und Lese-Workflow anlegen', 'Websuche und Systemmodell „Schnell“ (Web Search, Model Text) für die Kontakte'],
         'notes': ['Veröffentlicht im Namen des angemeldeten LinkedIn-Kontos, nie ohne Freigabe durch einen Menschen.', 'Bilder und PDF gehen schon beim Vorlegen zu LinkedIn, sichtbar werden sie erst mit dem Beitrag.', 'Speichert eigene Beitragstexte und Summen (Aufrufe, Reaktionen …), aus der LinkedIn-Schnittstelle nie Personen.', 'Kontakte (freiwillig): speichert Namen, Funktion, Firma und Profiladresse aus öffentlicher Websuche, aus LinkedIn-Mails und aus dem, was ihr selbst übernehmt; nach 90 Tagen gelöscht.', 'Ein verbundenes Postfach wird nur gelesen, und nur E-Mails von linkedin.com.', 'Es ruft keine LinkedIn-Seiten ab und sendet keine Nachrichten oder Anfragen.', 'Modellkosten nur für Kontakte: rund 3,5 US-Cent je Suche.']},
     'menu': {'label': 'LinkedIn', 'pages': [{'key': 'posts', 'label': 'Beiträge'}, {'key': 'queue', 'label': 'Entwürfe und Termine'}, {'key': 'contacts', 'label': 'Kontakte'}],
              'levels': {'reader': 'Beiträge, Entwürfe, Kennzahlen und Kontakte ansehen.', 'editor': 'Zusätzlich Entwürfe schreiben und ändern, vorhandene Beiträge verfolgen, Kontakte bearbeiten und aktualisieren.', 'manager': 'Zusätzlich veröffentlichen, planen und löschen, im Namen des verbundenen Kontos, und die Kontaktsuche einstellen.'}},

@@ -57,3 +57,7 @@ test("Zusatzpakete (Vertrag 12): fremde Knoten nur aus genannten Paketen mit fes
   }
   assert.deepEqual(JSON.parse(readFileSync(new URL("../catalog.json", import.meta.url), "utf8")).plugins.filter((p) => p.packages).map((p) => [p.id, p.packages]), [["crm", [{ name: "n8n-nodes-imap", version: "3.2.0" }]], ["mail-brain", [{ name: "n8n-nodes-imap", version: "3.2.0" }]]]);
 });
+
+test("Zugriffe: zu lange Texte fallen auf, bevor das Portal die ganze Liste ausblendet", () => {
+  for (const [key, max] of [["notes", 200], ["coreData", 120], ["internet", 253]]) { const p = copy(); p.access = { ...p.access, [key]: ["x".repeat(max)] }; assert.doesNotMatch(errs(p), /access\./); p.access[key] = ["kurz", "x".repeat(max + 1)]; assert.match(errs(p), new RegExp("access\\." + key)); }
+});

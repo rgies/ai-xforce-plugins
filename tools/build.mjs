@@ -75,6 +75,11 @@ export function validate(p, id) {
   const foreign = [...new Set([...text.matchAll(/((?:@[a-z0-9._-]+\/)?n8n-nodes-[a-z0-9_-]+)\.[A-Za-z]/g)].map((x) => x[1]))].filter((n) => n !== "n8n-nodes-base" && n !== "@n8n/n8n-nodes-langchain");
   const unnamed = foreign.filter((n) => !(Array.isArray(packages) ? packages : []).some((x) => x?.name === n));
   need(!unnamed.length, "Knoten aus einem Zusatzpaket, das nicht in packages steht: " + unnamed.join(", "));
+  // Zugriffe für die Bestätigung im Portal: Ist ein Text zu lang, blendet das Portal die ganze Liste aus.
+  for (const [k, n] of [["internet", 253], ["coreData", 120], ["notes", 200]]) {
+    const list = p.access?.[k] ?? [], long = Array.isArray(list) ? list.filter((x) => typeof x !== "string" || x.length > n) : [k];
+    need(!long.length && list.length <= 20, `access.${k}: höchstens 20 Texte mit je ${n} Zeichen: ` + long.map((x) => String(x).slice(0, 50) + "…").join(", "));
+  }
   // Selbst angelegte Workflows und Zugänge (ab Vertrag 8): Tabelle und Textspalten mit den IDs, damit der Kern sie beim Entfernen aufräumt.
   if (p.managed !== undefined) {
     const t = tables.find((x) => x.key === p.managed?.table), cols = [p.managed?.workflow, p.managed?.credential].filter((x) => x !== undefined);
