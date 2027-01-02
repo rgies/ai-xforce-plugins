@@ -51,6 +51,10 @@ const load = (history = 'Read Entries') => {
 };
 const isOpenQuestion = e => e.kind === 'Frage' && !String(e.answer ?? '').trim();
 const isClosed = d => CLOSED.includes(d.stage);
+/** Autor der Einträge aus älteren E-Mails. */
+const IMPORT_AUTHOR = 'E-Mail-Import';
+/** Vorgeschichte: nur aus älteren E-Mails entstanden, kein Schritt, kein Termin. Gilt nicht als zu erledigen, bis etwas Neues dazukommt. */
+const isImported = (state, d) => { if (d.nextStep || d.dueDate) return false; const l = state.entriesOf(d.id); return l.length > 0 && l.every(e => e.author === IMPORT_AUTHOR); };
 const isOverdue = d => !isClosed(d) && !!d.dueDate && d.dueDate < today;
 const who = c => c ? [c.company, c.name].filter(Boolean).join(' · ') : '';
 /** Laufende vor beendeten, dann nach Termin (ohne Termin zuletzt), dann zuletzt angelegt. */

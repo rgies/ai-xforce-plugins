@@ -47,7 +47,25 @@ Ohne neue E-Mails gibt es keinen Modellaufruf und keine Kosten. Bei *Stündlich*
 
 Das **Tageslimit für Modellaufrufe** (Voreinstellung 40) begrenzt die Kosten; was darüber hinausgeht, wartet bis nach Mitternacht. *Letzte Abgleiche* zeigt die Kosten je Lauf und im laufenden Monat. Grundlage ist die Preistabelle der Installation (Standard-Tarif, US-Dollar), die Rechnung des Anbieters kann abweichen. Zur Größenordnung: Mit einem kleinen Modell kostet ein Aufruf meist deutlich unter 0,001 $.
 
-Gelesen wird ab dem Tag der Verbindung. Ältere E-Mails übergeht das CRM, auch wenn du sie später in einen ausgewählten Ordner verschiebst. **Jetzt abgleichen** in der Liste der Postfächer startet sofort einen Lauf; *Letzte Abgleiche* zeigt, was dabei herauskam.
+### Ältere E-Mails nachlesen (ab 1.12, freiwillig)
+Damit das CRM nicht leer startet: Unter **Ältere E-Mails** wählst du beim Verbinden oder später unter **Bearbeiten**, wie weit es vor dem Verbinden einmalig zurückliest: *Nur neue* (Voreinstellung), *3 Monate* oder *12 Monate*. Dafür braucht n8n das Zusatzpaket `n8n-nodes-imap` (siehe Ordner).
+
+| Frage | Antwort |
+|---|---|
+| Was entsteht? | Kontakte, Vorgänge mit Stufe und Verlauf, Autor ist „E-Mail-Import“, mit dem Datum der E-Mail. |
+| Was entsteht nicht? | Keine nächsten Schritte, Termine oder Fragen. In *Heute dran* erscheint davon nichts; in den Listen steht „Aus älteren E-Mails“, bis etwas Neues dazukommt oder du einen nächsten Schritt einträgst. |
+| Und schon vorhandene Vorgänge? | Sie bekommen nur Einträge im Verlauf. Stufe, nächster Schritt und Termin bleiben. |
+| Wie lange dauert es? | Es läuft im Hintergrund, Monat für Monat, bei vielen E-Mails über Stunden oder einige Tage. Den Stand zeigt die Liste der Postfächer. Von 1:30 bis 3:00 Uhr macht es Pause. |
+| Was kostet es? | Je Firma und Monat mit E-Mails ein Modellaufruf, mit einem kleinen Modell grob 0,001 $. Höchstens 1.000 Aufrufe am Tag, sie zählen nicht zum Tageslimit. Die Kosten stehen bei *Letzte Abgleiche* und *KI-Auswertung*. |
+
+*Gut zu wissen:*
+- Verlängern liest nur den älteren Teil nach, ein neuer Ordner kommt ganz dazu. *Nur neue* bricht einen laufenden Import ab; was schon eingetragen ist, bleibt.
+- Liegt ein Thema aus den letzten Wochen noch offen, trage den nächsten Schritt in der Akte ein. Danach läuft der Vorgang wie jeder andere.
+- Wem ihr nur geschrieben habt, ohne dass etwas zurückkam, legt der Import nicht als neuen Kontakt an. Benachrichtigungen von LinkedIn übergeht er.
+- Ist die *Lage je Unternehmen* eingeschaltet, schreibt das CRM sie danach für die neuen Unternehmen, im Rahmen des Tageslimits über mehrere Nächte.
+
+### Was sonst gilt
+Ohne diese Einstellung liest das CRM ab dem Tag der Verbindung. Ältere E-Mails, die du später in einen ausgewählten Ordner verschiebst, übergeht es. **Jetzt abgleichen** in der Liste der Postfächer startet sofort einen Lauf; *Letzte Abgleiche* zeigt, was dabei herauskam.
 
 **Was der Abgleich darf und was nicht**
 - Er liest nur: Nichts wird als gelesen markiert, verschoben, gelöscht oder beantwortet.
@@ -57,7 +75,7 @@ Gelesen wird ab dem Tag der Verbindung. Ältere E-Mails übergeht das CRM, auch 
 
 **Datenschutz und Kosten**
 - Interne E-Mails (eigene Postfächer, alle KI-Mitarbeiter und Adressen derselben Firmen-Domains), Newsletter, automatische Antworten und Absender mit gescheiterter Echtheitsprüfung sortiert das Plugin ohne Sprachmodell aus. Davon bleiben nur Zeitpunkt und Grund.
-- Von den übrigen speichert es Absender, Betreff und den neuen Text ohne Zitate (höchstens 3.000 Zeichen, nie Anhänge) bis zum nächsten Abgleich. Dann geht der Text an das Systemmodell *Schnell* und wird hier gelöscht. Vermerke ohne Inhalt verschwinden nach 30 Tagen.
+- Von den übrigen speichert es Absender, Betreff und den neuen Text ohne Zitate (höchstens 3.000 Zeichen, bei älteren E-Mails 1.500, nie Anhänge) bis zum nächsten Abgleich. Dann geht der Text an das Systemmodell *Schnell* und wird hier gelöscht. Vermerke ohne Inhalt verschwinden nach 30 Tagen.
 - Ein Aufruf je Firma mit neuen E-Mails, dazu nachts einer je Vorgang, in dem es etwas zusammenzufassen gibt. Höchstens so viele am Tag, wie das Tageslimit erlaubt.
 - E-Mails sind fremder Inhalt. Das Modell hat keine Werkzeuge, es macht nur Vorschläge, die das Plugin prüft. Eine gefälschte E-Mail kann trotzdem einen falschen Eintrag auslösen: Vor Zahlungen oder Zusagen die Quelle ansehen.
 
@@ -154,6 +172,7 @@ Steht ein Unternehmen doppelt in der Liste, öffne eines davon, wähle **Bearbei
 | Postfach: „Anmeldung fehlgeschlagen“ | Server, Benutzername oder Passwort falsch; oft ist ein App-Passwort nötig | Postfach bearbeiten und das richtige Passwort eintragen |
 | Postfach „Gestört“: Verbindung unterbrochen | Mailserver nicht erreichbar oder Passwort geändert | Der nächste Abgleich versucht es erneut und holt Versäumtes nach; sofort mit *Jetzt abgleichen* |
 | Postfach „Prüfen“: noch nichts gelesen aus einem Ordner | nach drei Tagen ohne E-Mail, meist ein falscher Ordnername | Postfach bearbeiten und den richtigen Ordner auswählen; die übrigen Ordner laufen weiter |
+| Postfach „Prüfen“: Ältere E-Mails … | Zusatzpaket `n8n-nodes-imap` fehlt, Ordner umbenannt oder Mailserver nicht erreichbar | Ursache beheben; das CRM versucht es von selbst weiter, in Abständen von höchstens 6 Stunden. Neue E-Mails laufen weiter |
 | Abgleich „Teilweise“ | Das Sprachmodell hat für einzelne Firmen nicht geantwortet | nichts zu tun, bis zu drei Versuche |
 | *Heute dran*: „Gesendet? Im Postfach nicht gefunden“ | E-Mail nicht abgeschickt, der Ordner für Gesendetes ist nicht ausgewählt, oder der Abgleich hielt sie für unwichtig | senden oder *Ist raus*; Ordner unter *Bearbeiten* beim Postfach prüfen |
 | *Heute dran*: Feld statt E-Mail-Entwurf | Entwürfe aus, Tageslimit erreicht oder der Entwurf wurde verworfen | *KI-Auswertung → Einstellen*; sonst selbst schreiben |
@@ -164,7 +183,7 @@ Steht ein Unternehmen doppelt in der Liste, öffne eines davon, wähle **Bearbei
 
 ## Daten und Betrieb ohne Portal
 - Tabellen *plugin crm · Contacts*, *· Deals*, *· Entries*, auch direkt in n8n pflegbar: `Deals.contactId` und `Entries.dealId` verweisen auf die `id`, Datumsfelder sind Text `JJJJ-MM-TT`, eine offene Frage ist ein Eintrag mit `kind` = `Frage` und leerem `answer`. Ein Unternehmen hat keine eigene Tabelle: Es sind alle Zeilen in *Contacts* mit derselben `company`; eine Zeile ohne `name` trägt seine eigenen Angaben (Zentrale, Notiz). `brief`, `briefKey` und `briefAt` schreibt nur der Workflow *plugin crm · Briefs*; geleert entsteht die Lage in der nächsten Nacht neu. In *Deals* stehen seit 1.7 zusätzlich `stepAt` (seit wann der nächste Schritt gilt), `mailedAt` (E-Mail geöffnet, noch nicht im Postfach gefunden) sowie `draft` und `draftKey` (schreibt nur der Workflow *plugin crm · Drafts*), seit 1.10 `task` (abgegebene Aufgabe als JSON; geleert ist der Schritt wieder bei euch); in *Contacts* `salutation` (`Du`, `Sie` oder leer).
-- E-Mail-Abgleich: *· Mailboxes* (Postfächer ohne Passwort), *· Mails* (vorgemerkte E-Mails), *· MailRuns* (Protokoll); `Entries.mailId` ist die Kennung der E-Mail. Je Postfach gibt es einen Workflow *plugin crm · Postfach …*, nicht von Hand ändern. Uhrzeit und Grenzen stehen im Workflow *plugin crm · Mail Sync*.
+- E-Mail-Abgleich: *· Mailboxes* (Postfächer ohne Passwort), *· Mails* (vorgemerkte E-Mails), *· MailRuns* (Protokoll); `Entries.mailId` ist die Kennung der E-Mail. Je Postfach gibt es einen Workflow *plugin crm · Postfach …*, nicht von Hand ändern. Uhrzeit und Grenzen stehen im Workflow *plugin crm · Mail Sync*. Ältere E-Mails liest *plugin crm · History*, Lesestand in `Mailboxes.historyState`; wartende stehen mit `status` = `history` in *Mails*, höchstens ein Monat auf einmal, und werden nach der Auswertung geleert.
 - Das Plugin läuft ohne Portal weiter, auch der Abgleich; KI-Mitarbeiter nutzen es dann wie gewohnt.
 - Löschen eines Kontakts entfernt ihn samt Vorgängen und Verlauf endgültig. In Sicherungen der Datenbank bleibt er bis zu deren Ablauf.
 - Entfernen des Plugins ohne Haken *mit Daten* lässt Tabellen und Postfächer stehen; gelesen wird dann nichts mehr. Nach einer Neuinstallation verbindet der nächste Abgleich die Postfächer wieder. Mit Haken verschwinden auch die gespeicherten Zugänge.

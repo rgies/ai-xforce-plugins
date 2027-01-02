@@ -23,7 +23,7 @@ if (edited && !password && (String(edited.host) !== host || Number(edited.port) 
 if (!old && !password) return fail(400, 'Passwort fehlt.');
 if (!old && boxes.length >= 20) return fail(409, 'Höchstens 20 Postfächer.');
 if (password.length > 1024) return fail(400, 'Passwort zu lang.');
-const row = { address, host, port, login, folder, unknown: v.unknown === 'ignore' ? 'ignore' : 'check' }, data = { host, port, user: login, ...(password ? { password } : {}), secure: port === 993, allowUnauthorizedCerts: false };
+const row = { address, host, port, login, folder, unknown: v.unknown === 'ignore' ? 'ignore' : 'check', history: [0, 3, 12].includes(Number(v.history ?? NaN)) ? Number(v.history) : Number(old?.history ?? 0) }, data = { host, port, user: login, ...(password ? { password } : {}), secure: port === 993, allowUnauthorizedCerts: false };
 const reuse = old && ID.test(old.credentialId);
 return [{ json: { route: 'save', edited: !!edited, box: { ...(old ?? { id: -1, credentialId: '', workflowId: '', status: '', lastMailAt: '', folderState: '', folders: '' }), ...row }, created: !reuse, workflowUrl: base + '/workflows/' + (old && ID.test(old.workflowId) ? old.workflowId : 'none'),
   method: reuse ? 'PATCH' : 'POST', url: base + '/credentials' + (reuse ? '/' + old.credentialId : ''), request: reuse ? { data, isPartialData: true } : { name: 'plugin crm · Postfach ' + address, type: 'imap', data } } }];

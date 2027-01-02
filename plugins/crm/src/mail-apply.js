@@ -1,7 +1,11 @@
 // Abgleich, Teil 2: Vorschläge des Modells prüfen und in Schreibaufträge übersetzen. Was nicht belegt oder erlaubt ist, fällt weg.
 // Der Abgleich ergänzt nur: nie löschen, nie vorhandene Kontaktdaten überschreiben, Stufen nur vorwärts, abschließen darf nur ein Mensch.
 const cfg = $('Configuration').first().json, plan = $('Plan Reviews').first().json, state = load(), answers = plan.calls.length ? $('Evaluate Mails').all().map(x => x.json) : [], problem = answers.find(a => a.error)?.error;
-const AUTHOR = 'E-Mail-Abgleich', contacts = new Map(), deals = new Map(), entries = [], mails = [...plan.closed], stats = { logged: 0, created: 0, failed: 0 };
+// Ältere E-Mails ergänzen nur Kontakte und Verlauf: keine Fragen, keine nächsten Schritte. Die Stufe setzen sie nur bei Vorgängen, die selbst aus älteren E-Mails stammen.
+const imported = $('Gate').first().json.kind === 'import', AUTHOR = imported ? IMPORT_AUTHOR : 'E-Mail-Abgleich', own = x => Number(x.id) < 0 || isImported(state, state.dealById.get(Number(x.id)));
+// Antwortet das Modell auf keinen von mehreren Aufrufen, ist es gestört: Das zählt beim Import nicht als Versuch.
+const outage = imported && plan.calls.length > 1 && !answers.some(a => a.data);
+const contacts = new Map(), deals = new Map(), entries = [], mails = [...plan.closed], stats = { logged: 0, created: 0, failed: 0 };
 const clean = (v, n) => block(String(v ?? '').replace(/\b(?:https?:\/\/|www\.)\S+/gi, '[Link]'), n), one = (v, n) => line(clean(v, 4000), n);
 const contactOf = key => contacts.get(key) ?? (Number(key) > 0 && state.contactById.has(Number(key)) ? { key, id: Number(key), row: state.contactById.get(Number(key)), changed: false } : null);
 const dealOf = id => { const key = String(id); if (!deals.has(key)) { const d = state.dealById.get(Number(id)); if (!d) return null; deals.set(key, { key, id: Number(d.id), row: dealRow(d, {}, AUTHOR, '').row, contactKey: null, changed: false }); } return deals.get(key); };
@@ -10,7 +14,7 @@ plan.calls.forEach((call, i) => {
   const a = answers.find(x => x.ref === call.ref) ?? {}, d = a.data, seen = new Map(call.mails.map(m => [m.id, new Set()]));
   if (!d || typeof d !== 'object' || !Array.isArray(d.entries)) {
     const why = line(typeof problem === 'string' ? problem : problem?.message ?? 'Auswertung fehlgeschlagen', 200);
-    for (const m of call.mails) { const attempts = m.attempts + 1, over = attempts >= cfg.maxAttempts; stats.failed++; mails.push({ id: m.id, status: over ? 'failed' : 'pending', result: why, attempts }); }
+    for (const m of call.mails) { const attempts = m.attempts + (outage ? 0 : 1), over = attempts >= (imported ? cfg.importAttempts : cfg.maxAttempts); stats.failed++; mails.push({ id: m.id, status: over ? 'failed' : imported ? 'history' : 'pending', result: why, attempts }); }
     return;
   }
   const mailOf = n => call.mails[Number(n) - 1], parties = new Map(call.mails.flatMap(m => m.outside).map(p => [p.email, p]));
@@ -34,17 +38,18 @@ plan.calls.forEach((call, i) => {
     if (Number(id) > 0) return call.dealIds.includes(Number(id)) ? dealOf(Number(id)) : null;
     const t = one(title, 160), k = norm(t); if (!k) return null;
     const twin = call.dealIds.map(dealOf).find(x => x && !isClosed(x.row) && norm(x.row.title) === k); if (twin) return twin;
-    if (!fresh.has(k)) { if (fresh.size >= 2) return null; const key = 'neu-' + i + '-' + fresh.size, s = stageOf(stage), x = { key, id: -1, row: dealRow(null, { title: t, stage: s && !isClosed({ stage: s }) ? s : 'Interesse' }, AUTHOR, '').row, contactKey: partner(m), changed: true }; deals.set(key, x); fresh.set(k, x); stats.created++; }
+    if (!fresh.has(k)) { if (fresh.size >= 2) return null; const key = 'neu-' + i + '-' + fresh.size, s = stageOf(stage), x = { key, id: -1, row: dealRow(null, { title: t, stage: s && (imported || !isClosed({ stage: s })) ? s : 'Interesse' }, AUTHOR, '').row, contactKey: partner(m), changed: true }; deals.set(key, x); fresh.set(k, x); stats.created++; }
     return fresh.get(k);
   };
   const source = m => line('E-Mail vom ' + german(m.day) + (m.direction === 'out' ? ' an ' + (m.outside[0]?.name || m.outside[0]?.email || '') : ' von ' + (m.senderName || m.sender)) + (m.subject ? ': „' + m.subject + '“' : ''), 200);
   const add = (x, m, kind, text, day) => entries.push({ dealKey: x.key, row: { ...entryRow({ kind, text, date: day }, AUTHOR, source(m)).row, mailId: m.messageId } });
-  const ask = (x, m, text) => { const t = one(text, 600), k = norm(t); if (!k) return; const old = Number(x.id) > 0 ? state.entriesOf(x.id).filter(e => e.kind === 'Frage').map(e => norm(e.text)) : []; if (old.includes(k) || entries.some(e => e.dealKey === x.key && e.row.kind === 'Frage' && norm(e.row.text) === k)) return; add(x, m, 'Frage', t, today); };
+  const ask = (x, m, text) => { if (imported) return; const t = one(text, 600), k = norm(t); if (!k) return; const old = Number(x.id) > 0 ? state.entriesOf(x.id).filter(e => e.kind === 'Frage').map(e => norm(e.text)) : []; if (old.includes(k) || entries.some(e => e.dealKey === x.key && e.row.kind === 'Frage' && norm(e.row.text) === k)) return; add(x, m, 'Frage', t, today); };
   for (const e of d.entries.slice(0, 20)) {
     const m = mailOf(e?.mail); let text = clean(e?.text, 1200); if (!m || !text) continue;
     const x = target(m, e.deal, e.newDeal, e.stage); if (!x || seen.get(m.id).has(x.key)) continue; seen.get(m.id).add(x.key);
     const s = stageOf(e.stage), before = x.row, change = {}, step = one(e.nextStep, 300), due = day(e.dueDate), date = due && due >= today ? due : '';
-    if (!isClosed(before)) {
+    if (imported) { if (s && own(x) && !isClosed(before) && STAGES.indexOf(s) > STAGES.indexOf(before.stage)) change.stage = s; }
+    else if (!isClosed(before)) {
       if (s && !isClosed({ stage: s }) && STAGES.indexOf(s) > STAGES.indexOf(before.stage)) change.stage = s;
       if (step && norm(step) !== norm(before.nextStep)) { change.nextStep = step;
         // Ohne Termin: Sind wir am Zug, gleich wieder vorlegen; wartet ihr auf den Kunden, nach einer Woche.
@@ -53,7 +58,7 @@ plan.calls.forEach((call, i) => {
     }
     add(x, m, 'E-Mail', text, m.day); stats.logged++;
     if (s && isClosed({ stage: s }) && !isClosed(before)) ask(x, m, 'Laut E-Mail vom ' + german(m.day) + ' ist der Vorgang „' + s + '“. Soll er abgeschlossen werden?');
-    if (change.stage) add(x, m, STAGE_CHANGE, before.stage + ' → ' + change.stage, today);
+    if (change.stage) add(x, m, STAGE_CHANGE, before.stage + ' → ' + change.stage, imported ? m.day : today);
     if (Object.keys(change).length) { x.row = { ...before, ...change, stepAt: nowIso(), mailedAt: '' }; x.changed = true; }
   }
   const q = d.question, qm = mailOf(q?.mail), qx = qm && Number(q.deal) > 0 && call.dealIds.includes(Number(q.deal)) ? dealOf(Number(q.deal)) : qm && fresh.size === 1 ? [...fresh.values()][0] : null;
@@ -72,7 +77,7 @@ for (const n of plan.linkedin ?? []) {
   stats.logged++; done('eingetragen');
 }
 // Erledigtes behält nur Datum und Ergebnis; Inhalt, Absender und Betreff werden gelöscht.
-const original = new Map(rows('Read Mails').map(m => [Number(m.id), m])), keep = m => { const o = m.status === 'pending' ? original.get(m.id) : null; return { ...m, sender: o?.sender ?? '', senderName: o?.senderName ?? '', participants: o?.participants ?? '[]', subject: o?.subject ?? '', text: o?.text ?? '' }; };
+const original = new Map(rows('Read Mails').map(m => [Number(m.id), m])), keep = m => { const o = ['pending', 'history'].includes(m.status) ? original.get(m.id) : null; return { ...m, sender: o?.sender ?? '', senderName: o?.senderName ?? '', participants: o?.participants ?? '[]', subject: o?.subject ?? '', text: o?.text ?? '' }; };
 // Neue Kontakte nur, wenn ein Vorgang sie braucht; Ergänzungen zu vorhandenen immer.
 const needed = new Set([...deals.values()].map(x => x.contactKey).filter(Boolean));
 return [{ json: { contacts: [...contacts.values()].filter(c => c.changed && (c.id > 0 || needed.has(c.key))).map(({ key, id, row }) => ({ key, id, row })),
