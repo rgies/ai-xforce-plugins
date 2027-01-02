@@ -1,7 +1,7 @@
 // Werkzeug Crm: Aufrufer und Herkunft liefert das Autonomy Gate in xforce. Gelöscht wird hier nie.
 const i = $('Start').first().json, x = i.xforce, state = load();
 const brief = d => { const c = state.contactById.get(Number(d.contactId)), last = state.entriesOf(d.id)[0], open = state.entriesOf(d.id).filter(isOpenQuestion).length;
-  return { deal: Number(d.id), title: d.title, contact: who(c), stage: d.stage, ...(d.nextStep ? { nextStep: d.nextStep } : {}), ...(d.dueDate ? { dueDate: d.dueDate } : {}), ...(isOverdue(d) ? { overdue: true } : {}), ...(d.owner ? { owner: d.owner } : {}), ...(isHanded(d) ? { handedTo: doer(taskOf(d)) } : {}), ...(open ? { openQuestions: open } : {}), ...(last?.date ? { lastEntry: last.date } : {}) }; };
+  return { deal: Number(d.id), title: d.title, contact: who(c), stage: d.stage, ...(d.nextStep ? { nextStep: d.nextStep } : {}), ...(d.dueDate ? { dueDate: d.dueDate } : {}), ...(isOverdue(d) ? { overdue: true } : {}), ...(d.owner ? { owner: d.owner } : {}), ...(isHanded(d) ? { handedTo: doer(taskOf(d)) } : {}), ...(open ? { openQuestions: open } : {}), ...(last?.date ? { lastEntry: last.date } : {}), ...(!isClosed(d) && isImported(state, d) ? { note: 'Vorgeschichte aus älteren E-Mails, nicht zu erledigen.' } : {}) }; };
 const card = c => ({ contactId: Number(c.id), ...Object.fromEntries(['name', 'company', 'role', 'email', 'phone', 'linkedin', 'note'].filter(k => c[k]).map(k => [k, c[k]])) });
 const done = o => ({ route: 'respond', result: { ok: true, ...o } });
 const plan = () => {
@@ -17,7 +17,7 @@ const plan = () => {
     const words = norm(i.query).split(' ').filter(Boolean), stage = line(i.stage, 40) ? stageOf(i.stage) ?? no(400, 'Stufe unbekannt. Möglich: ' + STAGES.join(', ') + '.') : null;
     const hit = t => words.every(w => norm(t).includes(w));
     // Ohne Suchwort und Stufe nur laufende Vorgänge; mit Suchwort auch beendete.
-    const deals = state.deals.filter(d => (stage ? d.stage === stage : words.length || !isClosed(d)) && hit([d.title, who(state.contactById.get(Number(d.contactId))), d.nextStep, d.owner].join(' '))).sort(dealOrder);
+    const deals = state.deals.filter(d => (stage ? d.stage === stage : words.length || !isClosed(d)) && hit([d.title, who(state.contactById.get(Number(d.contactId))), d.nextStep, d.owner].join(' '))).sort((a, b) => Number(isImported(state, a)) - Number(isImported(state, b)) || dealOrder(a, b));
     const contacts = words.length ? state.contacts.filter(c => hit(who(c) + ' ' + (c.email ?? '')) && !deals.some(d => Number(d.contactId) === Number(c.id))) : [];
     return done({ total: deals.length, deals: deals.slice(0, 40).map(brief), ...(contacts.length ? { contactsWithoutDeal: contacts.slice(0, 10).map(card) } : {}) });
   }

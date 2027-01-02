@@ -1,4 +1,4 @@
-// Eingang eines Postfachs: aussortieren, was nie Kundensache ist, und den Rest bis zum nächtlichen Abgleich vormerken. Ohne Sprachmodell.
+// Eingang eines Postfachs: aussortieren, was nie Kundensache ist, und den Rest bis zum Abgleich vormerken. Ohne Sprachmodell. Ältere E-Mails (history) laufen durch dieselben Regeln.
 const rows = name => $(name).all().map(x => x.json).filter(r => r && r.id !== undefined);
 const boxes = rows('Read Mailboxes'), contacts = rows('Read Contacts'), known = new Set(rows('Read Mails').map(m => m.messageId)), isOwn = ownership(boxes, rows('Read Personnel'));
 const people = new Set(contacts.map(c => String(c.email ?? '').toLowerCase()).filter(Boolean));
@@ -29,15 +29,18 @@ for (const { json: m } of $('Start').all()) {
     : !notice && ((h('auto-submitted') && !/^no\b/i.test(h('auto-submitted'))) || h('x-autoreply') || h('x-autorespond')) ? 'automatische Antwort'
     : /\bdmarc=fail\b/i.test(h('authentication-results')) ? 'Absender nicht vertrauenswürdig'
     : !outside.length ? 'intern'
+    : m.history ? (at < m.floor || at > new Date(box.createdAt).toISOString() ? 'außerhalb des Zeitraums' : notice || /@linkedin\.com$/i.test(from.email) ? 'LinkedIn' : bulk && !people.has(from.email) ? 'Newsletter' : box.unknown === 'ignore' && !contactsFor(contacts, emails).length ? 'unbekannter Kontakt' : '')
     : at < oldest(box) ? 'alte E-Mail'
     : notice ? (hits.length ? '' : 'LinkedIn: niemand aus dem CRM')
     : bulk && !people.has(from.email) ? 'Newsletter oder automatische Nachricht'
     : box.unknown === 'ignore' && !contactsFor(contacts, emails).length ? 'unbekannter Kontakt' : '';
   const base = { mailboxId: Number(box.id), messageId, receivedAt: at, attempts: 0 };
+  // Aus älteren E-Mails bleibt von Aussortiertem gar nichts: Der Lesestand verhindert, dass sie wiederkommen.
+  if (reason && m.history) continue;
   // Aussortiertes nur zählen: weder Absender noch Betreff noch Text speichern.
   if (reason) { out.push({ json: { ...base, sender: '', senderName: '', participants: '[]', direction: '', subject: '', text: '', status: 'ignored', result: reason } }); continue; }
   if (notice) { out.push({ json: { ...base, sender: 'linkedin', senderName: notice.name, participants: JSON.stringify([{ url: notice.url, profile: notice.profile }]), direction: 'in', subject: notice.type, text: notice.text, status: 'pending', result: '' } }); continue; }
-  const text = block(fresh(tidy(plain), subject), 3000);
-  out.push({ json: { ...base, sender: from.email, senderName: from.name, participants: JSON.stringify(outside), direction: isOwn(from.email) ? 'out' : 'in', subject, text, status: 'pending', result: '' } });
+  const text = block(fresh(tidy(plain), subject), m.history ? 1500 : 3000);
+  out.push({ json: { ...base, sender: from.email, senderName: from.name, participants: JSON.stringify(outside), direction: isOwn(from.email) ? 'out' : 'in', subject, text, status: m.history ? 'history' : 'pending', result: '' } });
 }
 return out.map(({ json }) => ({ json: { id: -1, row: json } }));

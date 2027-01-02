@@ -15,7 +15,8 @@ const agendaOf = (state, d, checkedDay = '') => {
   // Neu ist, was nach dem letzten Schritt dazukam; zehn Minuten Spielraum, weil Vorgang und Eintrag nacheinander gespeichert werden.
   // Die eigene E-Mail zählt mit, solange ihr nicht schon auf Antwort wartet: Wer außerhalb des CRM geantwortet hat, muss hier nichts abhaken.
   // Eine LinkedIn-Benachrichtigung schreibt nur der Abgleich, auch Tage später: Hier zählt allein, wann sie eingetragen wurde.
-  const news = told.find(e => { if (noticeOf(e)) { const at = Date.parse(e.createdAt), from = Date.parse(step); return Number.isFinite(at) && Number.isFinite(from) ? at > from : e.date > stepDay; } const on = e.kind === 'Frage' ? e.answeredAt : e.date, at = Date.parse(e.kind === 'Frage' ? e.updatedAt : e.createdAt); return (mailWay(e) !== 'an' || !waits(d.nextStep)) && !(e.kind === 'Frage' && e.answeredBy === SYNC_AUTHOR) && !!on && on >= stepDay && (Number.isFinite(at) && Number.isFinite(limit) ? at > limit : on > stepDay); });
+  // Nachgetragenes aus älteren E-Mails ist nie neu.
+  const news = told.find(e => { if (e.author === IMPORT_AUTHOR) return false; if (noticeOf(e)) { const at = Date.parse(e.createdAt), from = Date.parse(step); return Number.isFinite(at) && Number.isFinite(from) ? at > from : e.date > stepDay; } const on = e.kind === 'Frage' ? e.answeredAt : e.date, at = Date.parse(e.kind === 'Frage' ? e.updatedAt : e.createdAt); return (mailWay(e) !== 'an' || !waits(d.nextStep)) && !(e.kind === 'Frage' && e.answeredBy === SYNC_AUTHOR) && !!on && on >= stepDay && (Number.isFinite(at) && Number.isFinite(limit) ? at > limit : on > stepDay); });
   if (noticeOf(news)) { const n = noticeOf(news); return { kind: 'linkedin', ...n, rank: 1, due: today, reason: LINKEDIN_REASON[n.mode], tone: 'warn', news }; }
   if (news) return { kind: 'news', rank: 2, due: today, reason: 'Was ist als Nächstes zu tun?', news };
   // Abgegeben: nichts zu tun, bis das Ergebnis da ist.
@@ -32,8 +33,8 @@ const agendaOf = (state, d, checkedDay = '') => {
   if (d.dueDate) return { kind: 'todo', rank: 1, due, reason: d.dueDate < today ? 'Fällig ' + ago(d.dueDate) : 'Heute', ...(d.dueDate < today ? { tone: 'warn' } : {}) };
   return { kind: 'todo', rank: 3, due, reason: daysSince(stepDay) ? 'Offen ' + ago(stepDay) : 'Offen' };
 };
-/** Alle laufenden Vorgänge mit Wiedervorlage, die dringendsten zuerst. */
-const agenda = (state, checkedDay) => state.deals.filter(d => !isClosed(d)).map(d => ({ d, ...agendaOf(state, d, checkedDay) })).sort((a, b) => a.rank - b.rank || a.due.localeCompare(b.due) || Number(a.d.id) - Number(b.d.id));
+/** Alle laufenden Vorgänge mit Wiedervorlage, die dringendsten zuerst; ohne die Vorgeschichte aus älteren E-Mails. */
+const agenda = (state, checkedDay) => state.deals.filter(d => !isClosed(d) && !isImported(state, d)).map(d => ({ d, ...agendaOf(state, d, checkedDay) })).sort((a, b) => a.rank - b.rank || a.due.localeCompare(b.due) || Number(a.d.id) - Number(b.d.id));
 
 // Entwürfe: was das Modell sieht und woran Seite und Lauf erkennen, ob ein Entwurf noch passt.
 const DRAFT_VERSION = 2, STYLE = 'Freundlich, klar und persönlich. Kurze Sätze. Gruß „Viele Grüße“.';
