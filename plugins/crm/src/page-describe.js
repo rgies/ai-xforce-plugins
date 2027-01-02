@@ -14,7 +14,7 @@ const checkedDay = rows('Read Mailboxes').length ? rows('Read MailRuns').filter(
 const plan = agenda(state, checkedDay), due = plan.filter(x => x.due <= today);
 const counts = { today: due.length, questions: questions.length };
 // Original-E-Mail auf Klick, solange ein Postfach verbunden ist.
-const canRead = rows('Read Mailboxes').length > 0, mailView = e => canRead && mailRef(e) ? { view: { label: 'E-Mail anzeigen', action: 'mail-view' } } : {};
+const canRead = rows('Read Mailboxes').length > 0, mailView = e => canRead && mailRef(e) ? { view: { label: 'Original-E-Mail anzeigen', action: 'mail-view' } } : {};
 const openCount = id => state.entriesOf(id).filter(isOpenQuestion).length;
 
 if (b.page === undefined) {
@@ -159,7 +159,7 @@ if (b.page === 'today' && b.item === undefined) {
     // Den nächsten Schritt führt der Lauf nach; gefragt wird nur, wo er nichts ableiten konnte oder ausgeschaltet ist.
     const form = kind === 'news' || kind === 'none' ? { fields: [{ name: 'nextStep', label: 'Nächster Schritt', type: 'text', required: true, default: d.nextStep || undefined, placeholder: 'Einladung annehmen' }, { name: 'dueDate', label: 'Wann?', type: 'date', default: d.dueDate > today ? d.dueDate : undefined, help: 'Leer = heute.' }], submit: { label: 'Nächsten Schritt speichern', action: 'today-step' } }
       : kind === 'todo' && !mail ? { fields: [{ name: 'text', label: meeting ? 'Was kam heraus?' : 'Notiz dazu', type: 'textarea', placeholder: 'Freiwillig. Hilft dem CRM beim nächsten Schritt.' }], submit: { label: 'Erledigt', action: 'today-done' } } : undefined;
-    return { id: String(d.id), title: cut(c?.company || c?.name || d.title, 120), note: cut([c?.company && c?.name, d.title].filter(Boolean).join(' · '), 200) || undefined, avatar: face(c), reason: meeting && d.dueDate === today ? 'Termin heute' : reason, ...(tone ? { tone } : {}), text, ...(hint ? { hint: cut(hint, 400) } : {}), open: { page: 'deals', item: String(d.id) }, ...(canRead && originOf(state, d) ? { view: { label: 'E-Mail anzeigen', action: 'deal-mail' } } : {}),
+    return { id: String(d.id), title: cut(c?.company || c?.name || d.title, 120), note: cut([c?.company && c?.name, d.title].filter(Boolean).join(' · '), 200) || undefined, avatar: face(c), reason: meeting && d.dueDate === today ? 'Termin heute' : reason, ...(tone ? { tone } : {}), text, ...(hint ? { hint: cut(hint, 400) } : {}), open: { page: 'deals', item: String(d.id) }, ...(canRead && originOf(state, d) ? { view: { label: 'Original-E-Mail anzeigen', action: 'deal-mail' } } : {}),
       ...(edit ? { ...(mail ? { mail: { to: mailTo(c), subject: mail.betreff, body: mail.text.replace(/\[Name\]/g, me), action: 'today-mail' } } : {}), ...(form ? { form } : {}), ...(kind === 'todo' && form && !meeting && !taskOf(d) ? { handover: handover(d) } : {}),
         actions: [...(mail && kind === 'todo' ? [{ label: 'Erledigt', action: 'today-done' }] : []), ...(kind === 'pay' ? [{ label: 'Bezahlt', action: 'today-paid', primary: true }] : kind === 'sent' ? [{ label: 'Ist raus', action: 'today-sent', primary: !mail }] : []), LATER, ...(kind === 'pay' || kind === 'sent' ? [] : [REST])] } : { actions: [] }) };
   };

@@ -74,7 +74,7 @@ Ohne diese Einstellung liest das CRM ab dem Tag der Verbindung. Ältere E-Mails,
 - Jeder Eintrag nennt seine E-Mail als Quelle, Autor ist „E-Mail-Abgleich“. Dieselbe E-Mail wird nie zweimal eingetragen, auch nicht aus zwei Postfächern.
 
 **Original-E-Mail ansehen** (ab 1.13)
-- **E-Mail anzeigen** in *Heute dran* und im Verlauf öffnet die E-Mail, aus der ein Eintrag stammt, direkt im Portal: Absender, Empfänger, Datum, Namen der Anhänge und der ganze Text mit Zitaten. In *Heute dran* ist es die jüngste E-Mail des Kunden.
+- **Original-E-Mail anzeigen** in *Heute dran* und im Verlauf öffnet die E-Mail, aus der ein Eintrag stammt, direkt im Portal: Absender, Empfänger, Datum, Namen der Anhänge und der ganze Text mit Zitaten. In *Heute dran* ist es die jüngste E-Mail des Kunden.
 - Das CRM holt sie auf Klick aus dem verbundenen Postfach, egal bei welchem Anbieter und in welchem Ordner sie inzwischen liegt. Gespeichert wird sie nicht, als gelesen markiert auch nicht. Das dauert meist wenige Sekunden und kostet nichts.
 - Ansehen kann sie jeder, der das CRM lesen darf, aber nur E-Mails, die schon zu einem Eintrag gehören.
 - *Voraussetzungen:* Portal ab 2027-01-02 (ein älteres zeigt den Knopf nicht), verbundenes Postfach und in n8n das freie Zusatzpaket `n8n-nodes-imap`. Anhänge öffnest du im Mailprogramm. Benachrichtigungen von LinkedIn lassen sich so nicht öffnen, weil sie Anmelde-Links enthalten.
@@ -186,7 +186,7 @@ Steht ein Unternehmen doppelt in der Liste, öffne eines davon, wähle **Bearbei
 | *Heute dran*: Knopf *Abgeben* fehlt | Für diesen Schritt gibt es einen E-Mail-Entwurf oder einen Termin, der Vorgang ist schon abgegeben, oder dir fehlt das Recht auf Aufgaben | *Benutzer → Berechtigungen → Aufgaben* prüfen |
 | *Abgegeben*: „Aufgabe nicht verfügbar“ | Aufgabe gelöscht, oder du darfst sie nicht sehen | *Zurückholen*, dann ist der Schritt wieder bei dir |
 | „Diese E-Mail liegt in keinem verbundenen Postfach mehr.“ | gelöscht, oder das Postfach ist nicht verbunden | im Mailprogramm nachsehen |
-| E-Mail anzeigen: „Postfach ist gerade nicht erreichbar …“ | Mailserver, Passwort oder fehlendes Zusatzpaket | Postfach auf der Einrichtungsseite prüfen; Paket `n8n-nodes-imap` in n8n installieren |
+| Original-E-Mail anzeigen: „Postfach ist gerade nicht erreichbar …“ | Mailserver, Passwort oder fehlendes Zusatzpaket | Postfach auf der Einrichtungsseite prüfen; Paket `n8n-nodes-imap` in n8n installieren |
 | KI-Mitarbeiter: „Mehrere Kontakte passen“ | Name mehrfach vorhanden | Person mit Firma oder E-Mail nennen |
 | KI-Mitarbeiter: „in Läufen von außen nicht verfügbar“ | Lauf kam von einem fremden Absender | gewollt; intern beauftragen |
 
