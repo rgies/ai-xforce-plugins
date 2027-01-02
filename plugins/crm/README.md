@@ -5,7 +5,8 @@ Ein einfaches CRM im Hauptmenü des Portals: Wer ist heute dran, bei welchem Unt
 **Aufwand:** etwa 2 Minuten, mit E-Mail-Abgleich 5.
 
 ## Voraussetzungen
-- AI-XForce mit Plugin-Vertrag 8 (ab Version 1.2; Version 1.1 läuft mit Vertrag 7), Rolle Administrator.
+- AI-XForce mit Plugin-Vertrag 12 (ab Version 1.14; ältere Versionen laufen mit Vertrag 8), Rolle Administrator.
+- Der Server erreicht `registry.npmjs.org`: Das freie n8n-Zusatzpaket [`n8n-nodes-imap`](https://www.npmjs.com/package/n8n-nodes-imap) installiert das Plugin selbst mit (ab 1.14).
 - Zuerst AI-XForce aktualisieren (Portal und n8n-Kern), dann das Plugin. Die Startseite *Heute dran* (ab 1.7) braucht ein Portal ab dem 30.12.2026, die LinkedIn-Schritte (ab 1.8) und *Abgeben* (ab 1.10) eines ab dem 31.12.2026; ein älteres zeigt Hinweis oder Eintrag ohne Entwurf, alles andere läuft.
 - Für den E-Mail-Abgleich: ein Postfach mit IMAP-Zugang. Microsoft 365 und Exchange Online erlauben IMAP nicht mehr mit Passwort und gehen deshalb noch nicht.
 
@@ -32,7 +33,7 @@ Das CRM hält sich selbst aus deinen E-Mails aktuell, nachts, stündlich oder so
 
 1. *Einstellungen → Plugins → CRM → Neues Postfach verbinden*: Adresse, Passwort und IMAP-Server eintragen (Anleitung des Anbieters, Stichwort „IMAP“), dann **Prüfen und verbinden**. Bei Google (Gmail, Workspace) ein [App-Passwort](https://support.google.com/accounts/answer/185833) anlegen, Server `imap.gmail.com`.
 2. Weitere Postfächer genauso, bis zu 20. Später ändern: **Bearbeiten** beim Postfach (für die ersten vier; weitere noch einmal eintragen; in älteren Portalen stehen die Knöpfe unter der Liste). Das Formular ist ausgefüllt, ein leeres Passwort bleibt unverändert. Nur für einen anderen Server oder Benutzernamen ist es erneut nötig.
-3. *Ordner:* Beim Verbinden wählt das CRM den Posteingang und den Ordner für Gesendetes aus, denn mit deinen Antworten und Angeboten kennt es beide Seiten. Unter **Bearbeiten** kreuzt du andere an, höchstens 10. Diese Auswahl braucht das freie n8n-Zusatzpaket [`n8n-nodes-imap`](https://www.npmjs.com/package/n8n-nodes-imap) (in n8n: *Settings → Community nodes → Install*). Ohne das Paket liest das CRM zunächst nur den Posteingang, und du trägst die Ordner unter **Bearbeiten** mit Komma getrennt ein, z. B. `INBOX, Gesendete Objekte` oder `INBOX, [Gmail]/Gesendet`; der Name muss genau stimmen.
+3. *Ordner:* Beim Verbinden wählt das CRM den Posteingang und den Ordner für Gesendetes aus, denn mit deinen Antworten und Angeboten kennt es beide Seiten. Unter **Bearbeiten** kreuzt du andere an, höchstens 10. Fehlt in n8n das Zusatzpaket `n8n-nodes-imap` (etwa von Hand entfernt), liest das CRM zunächst nur den Posteingang, und du trägst die Ordner unter **Bearbeiten** mit Komma getrennt ein, z. B. `INBOX, Gesendete Objekte` oder `INBOX, [Gmail]/Gesendet`; der Name muss genau stimmen.
 4. *E-Mails von Unbekannten:* „Prüfen“ legt neue Anfragen an. „Nicht auswerten“ beachtet nur Kontakte, die schon im CRM stehen; das passt für Postfächer mit viel Privatem.
 
 5. *Takt und Kosten:* In Schritt 4, **KI-Auswertung → Einstellen**, wählst du, wann neue E-Mails ausgewertet werden:
@@ -48,7 +49,7 @@ Ohne neue E-Mails gibt es keinen Modellaufruf und keine Kosten. Bei *Stündlich*
 Das **Tageslimit für Modellaufrufe** (Voreinstellung 40) begrenzt die Kosten; was darüber hinausgeht, wartet bis nach Mitternacht. *Letzte Abgleiche* zeigt die Kosten je Lauf und im laufenden Monat. Grundlage ist die Preistabelle der Installation (Standard-Tarif, US-Dollar), die Rechnung des Anbieters kann abweichen. Zur Größenordnung: Mit einem kleinen Modell kostet ein Aufruf meist deutlich unter 0,001 $.
 
 ### Ältere E-Mails nachlesen (ab 1.12, freiwillig)
-Damit das CRM nicht leer startet: Unter **Ältere E-Mails** wählst du beim Verbinden oder später unter **Bearbeiten**, wie weit es vor dem Verbinden einmalig zurückliest: *Nur neue* (Voreinstellung), *3 Monate* oder *12 Monate*. Dafür braucht n8n das Zusatzpaket `n8n-nodes-imap` (siehe Ordner).
+Damit das CRM nicht leer startet: Unter **Ältere E-Mails** wählst du beim Verbinden oder später unter **Bearbeiten**, wie weit es vor dem Verbinden einmalig zurückliest: *Nur neue* (Voreinstellung), *3 Monate* oder *12 Monate*.
 
 | Frage | Antwort |
 |---|---|
@@ -77,7 +78,7 @@ Ohne diese Einstellung liest das CRM ab dem Tag der Verbindung. Ältere E-Mails,
 - **Original-E-Mail anzeigen** in *Heute dran* und im Verlauf öffnet die E-Mail, aus der ein Eintrag stammt, direkt im Portal: Absender, Empfänger, Datum, Namen der Anhänge und der ganze Text mit Zitaten. In *Heute dran* ist es die jüngste E-Mail des Kunden.
 - Das CRM holt sie auf Klick aus dem verbundenen Postfach, egal bei welchem Anbieter und in welchem Ordner sie inzwischen liegt. Gespeichert wird sie nicht, als gelesen markiert auch nicht. Das dauert meist wenige Sekunden und kostet nichts.
 - Ansehen kann sie jeder, der das CRM lesen darf, aber nur E-Mails, die schon zu einem Eintrag gehören.
-- *Voraussetzungen:* Portal ab 2027-01-02 (ein älteres zeigt den Knopf nicht), verbundenes Postfach und in n8n das freie Zusatzpaket `n8n-nodes-imap`. Anhänge öffnest du im Mailprogramm. Benachrichtigungen von LinkedIn lassen sich so nicht öffnen, weil sie Anmelde-Links enthalten.
+- *Voraussetzungen:* Portal ab 2027-01-02 (ein älteres zeigt den Knopf nicht), verbundenes Postfach. Anhänge öffnest du im Mailprogramm. Benachrichtigungen von LinkedIn lassen sich so nicht öffnen, weil sie Anmelde-Links enthalten.
 - *Von Hand oder von KI-Mitarbeitern eingetragen:* Solche Einträge haben keine Kennung und deshalb keinen Knopf. Wer sie kennt (Kopfzeile *Message-ID*), trägt sie in n8n in `Entries.mailId` ein.
 
 **Datenschutz und Kosten**
@@ -179,14 +180,14 @@ Steht ein Unternehmen doppelt in der Liste, öffne eines davon, wähle **Bearbei
 | Postfach: „Anmeldung fehlgeschlagen“ | Server, Benutzername oder Passwort falsch; oft ist ein App-Passwort nötig | Postfach bearbeiten und das richtige Passwort eintragen |
 | Postfach „Gestört“: Verbindung unterbrochen | Mailserver nicht erreichbar oder Passwort geändert | Der nächste Abgleich versucht es erneut und holt Versäumtes nach; sofort mit *Jetzt abgleichen* |
 | Postfach „Prüfen“: noch nichts gelesen aus einem Ordner | nach drei Tagen ohne E-Mail, meist ein falscher Ordnername | Postfach bearbeiten und den richtigen Ordner auswählen; die übrigen Ordner laufen weiter |
-| Postfach „Prüfen“: Ältere E-Mails … | Zusatzpaket `n8n-nodes-imap` fehlt, Ordner umbenannt oder Mailserver nicht erreichbar | Ursache beheben; das CRM versucht es von selbst weiter, in Abständen von höchstens 6 Stunden. Neue E-Mails laufen weiter |
+| Postfach „Prüfen“: Ältere E-Mails … | Zusatzpaket `n8n-nodes-imap` fehlt, Ordner umbenannt oder Mailserver nicht erreichbar | Paket: *Einstellungen → Plugins → Installiert → Reparieren*, sonst Ursache beheben; das CRM versucht es von selbst weiter, in Abständen von höchstens 6 Stunden. Neue E-Mails laufen weiter |
 | Abgleich „Teilweise“ | Das Sprachmodell hat für einzelne Firmen nicht geantwortet | nichts zu tun, bis zu drei Versuche |
 | *Heute dran*: „Gesendet? Im Postfach nicht gefunden“ | E-Mail nicht abgeschickt, der Ordner für Gesendetes ist nicht ausgewählt, oder der Abgleich hielt sie für unwichtig | senden oder *Ist raus*; Ordner unter *Bearbeiten* beim Postfach prüfen |
 | *Heute dran*: Feld statt E-Mail-Entwurf | Entwürfe aus, Tageslimit erreicht oder der Entwurf wurde verworfen | *KI-Auswertung → Einstellen*; sonst selbst schreiben |
 | *Heute dran*: Knopf *Abgeben* fehlt | Der Schritt ist ein Termin oder eine offene Zahlung, der Vorgang ist schon abgegeben, oder dir fehlt das Recht auf Aufgaben | *Benutzer → Berechtigungen → Aufgaben* prüfen |
 | *Abgegeben*: „Aufgabe nicht verfügbar“ | Aufgabe gelöscht, oder du darfst sie nicht sehen | *Zurückholen*, dann ist der Schritt wieder bei dir |
 | „Diese E-Mail liegt in keinem verbundenen Postfach mehr.“ | gelöscht, oder das Postfach ist nicht verbunden | im Mailprogramm nachsehen |
-| Original-E-Mail anzeigen: „Postfach ist gerade nicht erreichbar …“ | Mailserver, Passwort oder fehlendes Zusatzpaket | Postfach auf der Einrichtungsseite prüfen; Paket `n8n-nodes-imap` in n8n installieren |
+| Original-E-Mail anzeigen: „Postfach ist gerade nicht erreichbar …“ | Mailserver, Passwort oder fehlendes Zusatzpaket | Postfach auf der Einrichtungsseite prüfen; Paket `n8n-nodes-imap` fehlt: *Einstellungen → Plugins → Installiert → Reparieren* |
 | KI-Mitarbeiter: „Mehrere Kontakte passen“ | Name mehrfach vorhanden | Person mit Firma oder E-Mail nennen |
 | KI-Mitarbeiter: „in Läufen von außen nicht verfügbar“ | Lauf kam von einem fremden Absender | gewollt; intern beauftragen |
 

@@ -24,7 +24,7 @@ test("Kernschnittstelle, Werkzeuge, Webhooks, Läufe und feste IDs", () => {
   assert.match(errs(p), /access\.public/); p.access.public = ["ai-xforce/plugin/google-calendar/public/cb"]; assert.equal(errs(p), "");
   p = copy(); p.workflows[1].workflow.settings.saveDataSuccessExecution = "all"; assert.match(errs(p), /speichert Läufe/);
   p = copy(); p.workflows[0].workflow.nodes.find((n) => n.credentials).credentials.googleOAuth2Api.id = "AbCdEfGh12345678"; assert.match(errs(p), /Zugang ohne Platzhalter/);
-  p = copy(); p.pluginApi = 12; assert.match(errs(p), /Plugin-API/);
+  p = copy(); p.pluginApi = 13; assert.match(errs(p), /Plugin-API/);
   p = copy(); p.requires.push("WORKFLOW:Model Text"); assert.match(errs(p), /kein öffentlicher Kernbaustein/, "Model Text erst ab Vertrag 8");
   p = copy(); p.requires.push("WORKFLOW:Search Index"); p.pluginApi = 8; assert.match(errs(p), /kein öffentlicher Kernbaustein/, "Search Index erst ab Vertrag 9"); p.pluginApi = 9; assert.equal(errs(p), "");
   p = copy(); p.requires.push("WORKFLOW:Web Search"); p.pluginApi = 10; assert.match(errs(p), /kein öffentlicher Kernbaustein/, "Web Search erst ab Vertrag 11"); p.pluginApi = 11; assert.equal(errs(p), "");
@@ -46,4 +46,14 @@ test("Hauptmenü (Vertrag 7): Unterseiten, Stufen und ihre Texte", () => {
   assert.match(check((p) => { p.menu.pages.push({ ...p.menu.pages[0] }); }), /Unterseiten/, "Schlüssel doppelt");
   assert.match(check((p) => { p.menu.pages[0].level = "admin"; }), /Unterseiten/);
   assert.match(check((p) => { delete p.menu.levels.editor; }), /levels/);
+});
+
+test("Zusatzpakete (Vertrag 12): fremde Knoten nur aus genannten Paketen mit fester Version, auch in eingebetteten Workflows", () => {
+  for (const id of ["crm", "mail-brain"]) {
+    const source = JSON.parse(readFileSync(new URL(`../plugins/${id}/plugin.json`, import.meta.url), "utf8")), check = (change) => { const p = structuredClone(source); change(p); return validate(p, id).join(" | "); };
+    assert.equal(check(() => {}), "", id); assert.match(check((p) => { delete p.packages; }), /nicht in packages steht: n8n-nodes-imap/, id);
+    assert.match(check((p) => { p.pluginApi = 11; }), /erst ab Plugin-Vertrag 12/); for (const version of ["latest", "^3.2.0", ""]) assert.match(check((p) => { p.packages[0].version = version; }), /feste Version/);
+    assert.match(check((p) => { p.packages.push({ name: "lodash", version: "1.0.0" }); }), /Zusatzpakete/);
+  }
+  assert.deepEqual(JSON.parse(readFileSync(new URL("../catalog.json", import.meta.url), "utf8")).plugins.filter((p) => p.packages).map((p) => [p.id, p.packages]), [["crm", [{ name: "n8n-nodes-imap", version: "3.2.0" }]], ["mail-brain", [{ name: "n8n-nodes-imap", version: "3.2.0" }]]]);
 });

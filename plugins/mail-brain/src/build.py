@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
 CORE = src('common.js')
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
@@ -201,7 +201,9 @@ pn.append(note("""## 🧠 Mail Brain - Seite
 **Läufe** werden nicht gespeichert (Passwort beim Verbinden).""", 240))
 page_wf = {'name': '🧠 Mail Brain - Seite', 'description': 'Seiten des Plugins mail-brain: Einrichtung für Administratoren und eigenes Postfach im Profil (Plugin-API).', 'nodes': pn, 'connections': pc, 'settings': {**SETTINGS, 'callerPolicy': 'none'}}
 
-bundle = {'format': 1, 'id': 'mail-brain', 'name': 'Mail Brain', 'version': VERSION, 'pluginApi': 10,
+bundle = {'format': 1, 'id': 'mail-brain', 'name': 'Mail Brain', 'version': VERSION, 'pluginApi': 12,
+  # Nur damit lassen sich ältere E-Mails nachlesen. Neue Version nur nach Prüfung (README des Repositorys).
+  'packages': [{'name': 'n8n-nodes-imap', 'version': '3.2.0'}],
   'description': 'Das intelligente E-Mail-Gedächtnis: KI-Mitarbeiter beantworten Fragen aus gemeinsamen Postfächern wie Vertrieb oder Support, über alle Postfächer hinweg und mit Quellen. Auf Wunsch verbindet jeder auch sein eigenes Postfach, das nur er selbst befragen kann. Sucht nach Bedeutung und Wortlaut, liest neue und auf Wunsch ältere E-Mails ein, nur lesend.',
   'requires': ['WORKFLOW:Autonomy Gate', 'WORKFLOW:Search Index', 'WORKFLOW:Model Text', 'CREDENTIAL:Portal Header Auth', 'CREDENTIAL:n8n API', 'CONFIG:n8n API Base URL'],
   'access': {'internet': ['IMAP-Server der verbundenen Postfächer (nur lesend)'], 'coreData': ['Geprüfter Laufkontext vom Autonomy Gate (intern/extern, Person, eigener Einzelchat)', 'Suchindex des Kerns (nur eigener Bestand)', 'n8n-API: Zugang je Postfach anlegen und löschen'],

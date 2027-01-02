@@ -19,7 +19,7 @@ const BOX = { id: 1, address: "vertrieb@firma.de", host: "imap.firma.de", port: 
 const usage = (n = 10) => ({ usage: { inputTokens: n }, costUsd: 0.001 });
 
 test("Prüfliste, Vertrag 10, keine gespeicherten Läufe, nur lesend", () => {
-  assert.deepEqual(validate(p, "mail-brain"), []); assert.equal(p.pluginApi, 10); assert.deepEqual(p.profile, { label: "Mein Postfach" });
+  assert.deepEqual(validate(p, "mail-brain"), []); assert.equal(p.pluginApi, 12); assert.deepEqual(p.packages, [{ name: "n8n-nodes-imap", version: "3.2.0" }]); assert.deepEqual(p.profile, { label: "Mein Postfach" });
   assert.deepEqual(p.managed, { table: "Mailboxes", credential: "credentialId" });
   for (const w of p.workflows) assert.deepEqual([w.workflow.settings.saveDataSuccessExecution, w.workflow.settings.saveDataErrorExecution, w.workflow.settings.saveManualExecutions], ["none", "none", false], w.key);
   assert.ok(!p.workflows.some((w) => w.workflow.nodes.some((n) => /emailSend|gmail|outlook/i.test(n.type))));

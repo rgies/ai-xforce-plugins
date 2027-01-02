@@ -4,14 +4,14 @@
   {
    "id": "crm",
    "name": "CRM",
-   "version": "1.13.3",
+   "version": "1.14.0",
    "description": "Einfaches CRM im Hauptmenü: Heute dran mit fertigen Entwürfen für E-Mail und LinkedIn, Unternehmen mit Personen, Vorgängen, nächstem Schritt, gemeinsamem Verlauf und offenen Fragen zum Beantworten. Schritte lassen sich an KI-Mitarbeiter und Teams abgeben. Hält sich auf Wunsch aus E-Mail-Postfächern aktuell: sofort, stündlich oder nachts, auf Wunsch samt älteren E-Mails. Rechte je Benutzer; KI-Mitarbeiter arbeiten über das Werkzeug Crm mit.",
    "author": "AI-XForce",
    "license": "Apache-2.0",
    "tier": "official",
-   "pluginApi": 8,
-   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/crm-1.13.3.xforce-plugin.json",
-   "sha256": "d8ac93d0c3d6df8a2b36492569a1440195c7a107bcf7935d9fbcd882129d8458",
+   "pluginApi": 12,
+   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/crm-1.14.0.xforce-plugin.json",
+   "sha256": "8fb50e1696b3747d70e773534134780e8f95fb20f025cecd9d058153bb3aa8ee",
    "access": {
     "internet": [
      "IMAP-Server der verbundenen Postfächer (nur lesend)"
@@ -43,8 +43,20 @@
    "tools": [
     "Crm"
    ],
+   "packages": [
+    {
+     "name": "n8n-nodes-imap",
+     "version": "3.2.0"
+    }
+   ],
    "icon": "data:image/png;base64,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",
    "previous": [
+    {
+     "version": "1.13.3",
+     "pluginApi": 8,
+     "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/crm-1.13.3.xforce-plugin.json",
+     "sha256": "d8ac93d0c3d6df8a2b36492569a1440195c7a107bcf7935d9fbcd882129d8458"
+    },
     {
      "version": "1.13.2",
      "pluginApi": 8,
@@ -597,14 +609,14 @@
   {
    "id": "mail-brain",
    "name": "Mail Brain",
-   "version": "1.1.0",
+   "version": "1.2.0",
    "description": "Das intelligente E-Mail-Gedächtnis: KI-Mitarbeiter beantworten Fragen aus gemeinsamen Postfächern wie Vertrieb oder Support, über alle Postfächer hinweg und mit Quellen. Auf Wunsch verbindet jeder auch sein eigenes Postfach, das nur er selbst befragen kann. Sucht nach Bedeutung und Wortlaut, liest neue und auf Wunsch ältere E-Mails ein, nur lesend.",
    "author": "AI-XForce",
    "license": "Apache-2.0",
    "tier": "official",
-   "pluginApi": 10,
-   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/mail-brain-1.1.0.xforce-plugin.json",
-   "sha256": "ae811ae641d7a82f35f623f7a76026d93587aae5eb2bc2e5a07090e7d27de23c",
+   "pluginApi": 12,
+   "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/mail-brain-1.2.0.xforce-plugin.json",
+   "sha256": "92a718d40080aee9f000acf82d9d5ac9d0078bb367d956e7c883697a7a60356f",
    "access": {
     "internet": [
      "IMAP-Server der verbundenen Postfächer (nur lesend)"
@@ -634,8 +646,20 @@
    "tools": [
     "Mail_Brain_Ask"
    ],
+   "packages": [
+    {
+     "name": "n8n-nodes-imap",
+     "version": "3.2.0"
+    }
+   ],
    "icon": "data:image/png;base64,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",
    "previous": [
+    {
+     "version": "1.1.0",
+     "pluginApi": 10,
+     "bundleUrl": "https://raw.githubusercontent.com/rgies/ai-xforce-plugins/main/dist/mail-brain-1.1.0.xforce-plugin.json",
+     "sha256": "ae811ae641d7a82f35f623f7a76026d93587aae5eb2bc2e5a07090e7d27de23c"
+    },
     {
      "version": "1.0.0",
      "pluginApi": 9,
