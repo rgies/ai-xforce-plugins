@@ -26,6 +26,8 @@ const agendaOf = (state, d, checkedDay = '') => {
   if (!d.nextStep) return { kind: 'none', rank: 3, due: d.dueDate || stepDay, reason: 'Was ist als Nächstes zu tun?' };
   const waiting = waits(d.nextStep), touch = [stepDay, last?.date ?? ''].sort().at(-1), due = d.dueDate || (waiting ? addDays(touch, FOLLOW_UP_DAYS) : addDays(stepDay, OWN_DAYS));
   if (!waiting && mailWay(last) === 'von') return { kind: 'todo', rank: 0, due, reason: daysSince(last.date) ? 'Wartet ' + ago(last.date) + ' auf Antwort' : 'Wartet auf deine Antwort', tone: 'warn' };
+  // Die abgenommene E-Mail eines KI-Mitarbeiters ist noch nicht verschickt: ganz nach oben, sonst sucht man sie.
+  if (!waiting && isGroundwork(last)) return { kind: 'todo', rank: -1, due, reason: line(last.author, 60) + ' hat die E-Mail vorbereitet, noch nicht verschickt', tone: 'warn' };
   // Eine vertagte Benachrichtigung kommt als solche wieder.
   const late = REPLY_STEP.test(d.nextStep) ? told.find(noticeOf) : null;
   if (late) { const n = noticeOf(late); return { kind: 'linkedin', ...n, rank: 3, due, reason: LINKEDIN_REASON[n.mode], news: late }; }

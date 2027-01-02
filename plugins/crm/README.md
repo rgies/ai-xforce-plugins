@@ -119,9 +119,9 @@ Die Startseite beantwortet eine Frage: Bei welchen Kunden musst du heute selbst 
 
 **Einen Schritt abgeben** (ab 1.10, für alle mit Recht auf Aufgaben)
 1. *Abgeben* öffnet das gewohnte Fenster *Neue Aufgabe*, ausgefüllt mit Schritt, Kunde und den letzten Einträgen, ohne E-Mail-Adressen und Telefonnummern. Deine *Notiz dazu* steht vorn in der Beschreibung. Du wählst, wer es übernimmt, und startest. Gibt es einen E-Mail-Entwurf, geht er mit, samt dem, was noch offen ist.
-2. Der Vorgang verschwindet aus der Liste und steht unter **Abgegeben**, mit dem Stand der Aufgabe. Schreibt der Kunde inzwischen, kommt der Vorgang trotzdem wieder dran.
+2. Der Vorgang ist dann abgegeben und zeigt den Stand der Aufgabe: ausgegraut in der Liste, solange ein KI-Mitarbeiter daran arbeitet (neuere Portale), sonst unter **Abgegeben**. Schreibt der Kunde inzwischen, kommt der Vorgang trotzdem wieder dran.
 3. Ist das Ergebnis da, steht es oben in *Heute dran*: **Abnehmen** oder mit einem Satz **Zurückgeben**, dann geht die Arbeit gleich weiter. Ein Team legt dir vorher Ziel und Vorgehen zur Freigabe vor.
-4. Nach der Abnahme steht das Ergebnis in der Akte, und das CRM setzt den nächsten Schritt. War es eine E-Mail, kommt sie mit dem übernommenen Text zurück: Verschicken tust du sie selbst.
+4. Nach der Abnahme steht das Ergebnis in der Akte, und das CRM setzt den nächsten Schritt. War es eine E-Mail, steht sie mit dem übernommenen Text ganz oben (*Pia hat die E-Mail vorbereitet, noch nicht verschickt*): Senden tust du sie selbst.
 
 *Gut zu wissen:* Abgegeben wird nur auf deinen Klick. Mehr als die mitgeschickten Einträge sieht ein KI-Mitarbeiter nur mit der Fähigkeit *Crm*; mit ihr erkennt er auch, was schon vergeben ist. Das Ergebnis kommt in die Akte, sobald jemand mit dem Recht *Bearbeiten*, der die Aufgabe sehen darf, *Heute dran* öffnet. **Zurückholen** löst nur die Verbindung; die Aufgabe beendest du unter *Aufgaben*. Ein Lauf kostet so viel wie jede andere Aufgabe, das Ausfüllen nichts.
 
