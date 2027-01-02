@@ -473,7 +473,7 @@ test("Original-E-Mail: Knopf nur mit Beleg und Postfach; geholt wird nur, was am
   const Mailboxes = [{ id: 1, address: "info@firma.de", folder: "INBOX", credentialId: "CR1", status: "ok" }], d = db({ ...SEED, Entries, Mailboxes });
   const views = (x, page = { page: "deals", item: "1" }) => section(x.page("reader", { action: "describe", ...page }), "history").entries.filter((e) => e.view).map((e) => e.id).sort();
   assert.deepEqual(views(d), ["1", "2", "7"]); assert.deepEqual(views(d, { page: "companies", item: "1" }), ["1", "2", "7", "8"]); assert.deepEqual(views(db({ ...SEED, Entries })), [], "ohne Postfach kein Knopf");
-  const item = section(d.page("reader", { action: "describe", page: "today" }), "today").items.find((x) => x.id === "1"); assert.deepEqual(item.view, { label: "E-Mail anzeigen", action: "deal-mail" });
+  const item = section(d.page("reader", { action: "describe", page: "today" }), "today").items.find((x) => x.id === "1"); assert.deepEqual(item.view, { label: "Original-E-Mail anzeigen", action: "deal-mail" });
   // Der Plan steht im Aufruf des Workflows; hier läuft nur die Planung.
   const call = (body, seed = { ...SEED, Entries, Mailboxes }) => { const $ = (n) => ({ first: () => ({ json: { body: { page: "deals", viewer: { name: "Rita", level: "reader" }, ...body } } }), all: () => items(seed[n.replace("Read ", "")] ?? []) }); return new Function("$", "$now", wf("Page").nodes.find((n) => n.name === "Plan Request").parameters.jsCode)($, $now)[0].json; };
   assert.deepEqual(call({ action: "deal-mail", rowId: "1" }), { route: "mail", call: { mailId: "m1@x", days: ["2026-12-19"], partner: "@example.org" } }, "die E-Mail des Kunden, nicht die eigene neuere");

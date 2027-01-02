@@ -2,7 +2,7 @@
 import json, os
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'plugin.json')
-VERSION = '1.13.1'
+VERSION = '1.13.2'
 src = lambda name: open(os.path.join(HERE, name), encoding='utf-8').read()
 CORE = src('core.js')
 N8N = {'n8nApi': {'id': '{{CREDENTIAL:n8n API}}', 'name': 'n8n API - AI Workforce'}}
@@ -431,7 +431,7 @@ return [{ json: { status: down ? 502 : 404, body: { version: 1, error: down ? 'D
 chain(v_c, 'Start', 'Configuration', 'Read Mailboxes', 'Plan Search', 'Any Search?'); link(v_c, 'Any Search?', 'Search Mails', 'Plan Wider Search'); chain(v_c, 'Search Mails', 'Find Mail', 'Found?'); link(v_c, 'Found?', 'Load Mail', 'Plan Wider Search')
 chain(v_c, 'Plan Wider Search', 'Any Wider Search?'); link(v_c, 'Any Wider Search?', 'Search Wider', 'Not Found'); chain(v_c, 'Search Wider', 'Find Wider', 'Found Wider?'); link(v_c, 'Found Wider?', 'Load Mail', 'Not Found'); chain(v_c, 'Load Mail', 'Document')
 v_n.append(note("""## 📇 CRM - Original-E-Mail
-**Funktion:** holt auf Klick („E-Mail anzeigen“) die E-Mail, aus der ein Eintrag im Verlauf stammt, aus den verbundenen Postfächern. Aufruf nur von *CRM - Seite*, nur zu Einträgen mit gespeicherter Kennung (`mailId`).
+**Funktion:** holt auf Klick („Original-E-Mail anzeigen“) die E-Mail, aus der ein Eintrag im Verlauf stammt, aus den verbundenen Postfächern. Aufruf nur von *CRM - Seite*, nur zu Einträgen mit gespeicherter Kennung (`mailId`).
 
 **Ablauf:** In allen Ordnern die Kopfdaten rund um den Tag der E-Mail lesen und die genaue Message-ID vergleichen (*Search Mails*). Ohne Treffer alles vom und an den Kunden durchsehen (*Search Wider*), dann genau diese E-Mail mit Text holen (*Load Mail*).
 
