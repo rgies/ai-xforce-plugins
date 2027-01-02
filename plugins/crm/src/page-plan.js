@@ -24,6 +24,14 @@ const plan = () => {
   const contact = id => state.contactById.get(Number(id)) ?? no(404, 'Kontakt nicht gefunden.');
   // Formulare schicken leere Felder nicht mit: Ein angezeigtes, geleertes Feld wird geleert.
   const all = (...keys) => Object.fromEntries(keys.map(k => [k, v[k] ?? '']));
+  // Original-E-Mail lesen: nur zu einem Eintrag, der sie schon als Beleg trägt, nie eine frei gewählte aus dem Postfach.
+  if (b.action === 'mail-view' || b.action === 'deal-mail') {
+    may(1);
+    const e = b.action === 'deal-mail' ? originOf(state, deal(b.rowId)) : state.entries.find(x => String(x.id) === String(b.rowId)), ref = mailRef(e);
+    if (!ref) no(404, 'Zu diesem Eintrag ist keine E-Mail hinterlegt.'); if (!rows('Read Mailboxes').length) no(409, 'Es ist kein Postfach verbunden.');
+    const mail = String(state.contactById.get(Number(state.dealById.get(Number(e.dealId))?.contactId))?.email ?? '').toLowerCase(), domain = domainOf(mail);
+    return { route: 'mail', call: { ...ref, partner: domain && !FREE.has(domain) ? '@' + domain : mail } };
+  }
   // Heute dran: Jeder Knopf legt fest, wann der Vorgang wieder vorgelegt wird.
   if (/^today-/.test(b.action)) {
     may(2);

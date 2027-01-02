@@ -370,3 +370,43 @@ test("LinkedIn: Eintrag ohne Sprachmodell beim laufenden Vorgang, sonst keiner; 
   const q = nodes(twins, LI_COMMENT()).entries[0]; assert.equal(q.row.kind, "Frage"); assert.match(q.row.text, /Beispiel GmbH · Erika Muster; Andere AG · Erika Muster\)\. Wer war es\?$/);
   assert.equal(nodes(twins.map((c) => c.id === 1 ? { ...c, linkedin: "https://www.linkedin.com/in/erika-m" } : c), LI_MESSAGE()).entries[0].row.kind, "LinkedIn", "Profil entscheidet");
 });
+
+// Original-E-Mail: Der eingebettete Abgleich („Match“) läuft hier mit; den IMAP-Knoten ersetzt `list`.
+const MAIL_ID = "ziel@dmi.example", ASK = { mailId: MAIL_ID, day: "2026-12-09", partner: "@beispiel.de", daysAround: 2, maxMails: 500, maxTextChars: 60000 };
+const planned = (name, ask = ASK, boxes = [{ ...BOX, folder: "INBOX, Gesendet", folders: '["INBOX","Erledigt","Gesendet"]' }]) => run("Mail View", name, { Configuration: [ask], "Read Mailboxes": boxes });
+const matched = (x, list) => new Function("$input", JSON.parse(x.workflow).nodes.find((n) => n.name === "Match").parameters.jsCode)({ all: () => list.map((json) => ({ json })) })[0].json;
+const find = (name, plan, tried, got) => { const $ = (n) => ({ all: () => (n === plan ? tried : []).map((json) => ({ json })) }); return new Function("$input", "$", node("Mail View", name).parameters.jsCode)({ all: () => got }, $)[0].json; };
+
+test("Original-E-Mail: sucht in allen Ordnern rund um den Tag, sonst beim Kunden; nur die genaue Kennung zählt", () => {
+  const [a] = planned("Plan Search"), [folders, list] = ["Folders", "List"].map((n) => JSON.parse(a.workflow).nodes.find((x) => x.name === n).parameters);
+  assert.match(folders.jsCode, /\["INBOX","Gesendet","Erledigt"\]/, "ausgewählte Ordner zuerst, dann alle übrigen");
+  assert.deepEqual([list.operation, list.includeParts, list.emailSearchFilters, list.emailDateRange], ["getEmailsList", [], {}, { since: "2026-12-07T12:00:00.000Z", before: "2026-12-12T12:00:00.000Z" }], "nur Kopfdaten");
+  assert.deepEqual(planned("Plan Wider Search").map((x) => JSON.parse(x.workflow).nodes.find((n) => n.name === "List").parameters.emailSearchFilters), [{ from: "@beispiel.de" }, { to: "@beispiel.de" }]);
+  assert.deepEqual([planned("Plan Wider Search", { ...ASK, partner: "" }), planned("Plan Search", { ...ASK, day: "" }), planned("Plan Search", ASK, [{ ...BOX, credentialId: "" }])], [[{ write: false }], [{ write: false }], [{ write: false }]]);
+  const m = (id, uid = 7) => ({ uid, mailboxPath: "Erledigt", envelope: { messageId: id, subject: "geheim" } });
+  assert.deepEqual(matched(a, [m("<fremd@x>", 1), { error: "Ordner fehlt" }, m("<" + MAIL_ID + ">")]), { uid: 7, folder: "Erledigt" }, "nichts Fremdes verlässt die Suche");
+  assert.deepEqual([matched(a, [m("<x" + MAIL_ID + ">")]), matched(a, [{}]), matched(a, [{ error: "x" }]), matched(a, [{ folder: "INBOX" }, { folder: "Erledigt" }])], [{ failed: false }, { failed: false }, { failed: true }, { failed: true }], "ohne Verbindung gibt n8n die Ordner zurück");
+  // Kennungen stammen aus fremden E-Mails: Sie dürfen den eingebetteten Code nicht verlassen.
+  const [evil] = planned("Plan Search", { ...ASK, mailId: '");throw(1);("' }); assert.deepEqual(matched(evil, [m("<a@b>")]), { failed: false });
+  assert.ok(wf("Mail View").nodes.filter((n) => n.type.endsWith("executeWorkflow")).every((n) => n.onError === "continueRegularOutput")); assert.equal(wf("Mail View").settings.saveDataSuccessExecution, "none");
+});
+
+test("Original-E-Mail: richtiges Postfach auch nach gescheiterten Aufrufen; gelöscht ist nicht dasselbe wie nicht erreichbar", () => {
+  const boxes = ["a", "b", "c"].map((x) => ({ address: x + "@firma.de", credentialId: "CR" + x }));
+  const hit = find("Find Mail", "Plan Search", boxes, [{ json: { error: "Anmeldung" }, pairedItem: { item: 0 } }, { json: { uid: 7, folder: "Erledigt" }, pairedItem: { item: 2 } }]);
+  assert.deepEqual([hit.write, hit.address, hit.folder], [true, "c@firma.de", "Erledigt"]); const get = JSON.parse(hit.workflow).nodes[1];
+  assert.deepEqual([get.credentials.imap.id, get.parameters.mailboxPath.value, get.parameters.emailSearchFilters.uid, get.parameters.limit], ["CRc", "Erledigt", "7", 1]);
+  assert.deepEqual(find("Find Wider", "Plan Wider Search", boxes, [{ json: { failed: false } }]), { write: false, tried: 3, failed: 2 });
+  const lost = (...x) => { const $ = (n) => { const r = { "Find Mail": x[0], "Find Wider": x[1] }[n]; return { isExecuted: !!r, first: () => ({ json: r }) }; }; return new Function("$", node("Mail View", "Not Found").parameters.jsCode)($)[0].json; };
+  assert.equal(lost({ tried: 2, failed: 2 }, { tried: 4, failed: 4 }).status, 502); assert.match(lost({ tried: 2, failed: 2 }).body.error, /n8n-nodes-imap/);
+  assert.equal(lost({ tried: 2, failed: 0 }, { tried: 4, failed: 0 }).body.error, "Diese E-Mail liegt in keinem verbundenen Postfach mehr. Wahrscheinlich wurde sie gelöscht."); assert.match(lost({ tried: 2, failed: 1 }).body.error, /nicht erreichbar/);
+});
+
+test("Original-E-Mail: reiner Text mit Kopfdaten, auch aus HTML; eine andere E-Mail wird nie gezeigt", () => {
+  const show = (m, ask = ASK) => run("Mail View", "Document", { Configuration: [ask], "Find Mail": [{ address: "info@firma.de", folder: "Erledigt" }] }, [m])[0], envelope = { messageId: "<" + MAIL_ID + ">", subject: "AW: Workshop", date: "2026-12-09T15:05:48.000Z", from: [{ name: "Muster, Erika", address: "erika@beispiel.de" }], to: [{ address: "info@firma.de" }], cc: [{ name: "Max", address: "max@beispiel.de" }] };
+  const r = show({ envelope, textContent: "Hallo,\r\n\r\npasst.\r\n\r\n> Zitat", attachmentsInfo: [{ filename: "Angebot.pdf" }, {}] });
+  assert.deepEqual([r.status, r.body.document], [200, { title: "AW: Workshop", body: "Hallo,\n\npasst.\n\n> Zitat", items: [["Von", "Muster, Erika <erika@beispiel.de>"], ["An", "info@firma.de"], ["Kopie", "Max <max@beispiel.de>"], ["Gesendet", "09.12.2026, 16:05"], ["Anhänge", "Angebot.pdf"], ["Liegt in", "info@firma.de · Erledigt"]].map(([label, value]) => ({ label, value })) }]);
+  assert.equal(show({ envelope, htmlContent: "<style>p{}</style><p>Gr&uuml;&szlig;e</p><script>alert(1)</script><img src=x>" }).body.document.body, "Grüße");
+  const long = show({ envelope: { messageId: MAIL_ID }, textContent: "x".repeat(200) }, { ...ASK, maxTextChars: 100 }).body.document; assert.deepEqual([long.title, long.body.length, /Gekürzt/.test(long.hint)], ["Ohne Betreff", 100, true]);
+  for (const m of [{}, { error: "x" }, { envelope: { ...envelope, messageId: "<andere@x>" }, textContent: "geheim" }]) assert.equal(show(m).status, 502);
+});

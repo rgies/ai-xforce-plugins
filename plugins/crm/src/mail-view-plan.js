@@ -1,0 +1,16 @@
+// Original-E-Mail suchen: je Postfach ein eingebetteter Aufruf über alle Ordner, denn erledigte E-Mails werden gern verschoben. Zuerst nur Kopfdaten.
+// Erster Versuch: Eingangsdatum um den Tag der E-Mail. Zweiter: alles vom und an den Kunden, falls das Datum nicht passt (verschoben oder von Hand eingetragen).
+const c = $('Configuration').first().json, boxes = $('Read Mailboxes').all().map(x => x.json).filter(x => /^[A-Za-z0-9]{1,64}$/.test(String(x?.credentialId ?? '')));
+const shift = n => new Date(Date.parse(c.day + 'T12:00:00Z') + n * 86400000).toISOString(), dated = Number.isFinite(Date.parse(c.day + 'T12:00:00Z'));
+const tries = WIDE ? (c.partner ? [{ from: c.partner }, { to: c.partner }].map(filters => ({ range: {}, filters })) : []) : dated ? [{ range: { since: shift(-c.daysAround), before: shift(c.daysAround + 1) }, filters: {} }] : [];
+const foldersOf = b => { let all; try { all = JSON.parse(b.folders || '[]'); } catch { all = []; } return [...new Set([...String(b.folder || 'INBOX').split(',').map(x => x.trim()).filter(Boolean), ...(Array.isArray(all) ? all : [])])].slice(0, 60); };
+// Eingebettet statt als Knoten: Ohne das Zusatzpaket schlägt nur dieser Aufruf fehl. Nur lesend, nichts wird als gelesen markiert.
+const search = (b, t) => JSON.stringify({ nodes: [{ id: 'start', name: 'Start', type: 'n8n-nodes-base.executeWorkflowTrigger', typeVersion: 1.1, position: [0, 0], parameters: { inputSource: 'passthrough' } },
+  { id: 'folders', name: 'Folders', type: 'n8n-nodes-base.code', typeVersion: 2, position: [220, 0], parameters: { mode: 'runOnceForAllItems', jsCode: 'return ' + JSON.stringify(foldersOf(b)) + '.map(folder => ({ json: { folder } }));' } },
+  { id: 'list', name: 'List', type: 'n8n-nodes-imap.imap', typeVersion: 1, position: [440, 0], onError: 'continueRegularOutput', alwaysOutputData: true, credentials: { imap: { id: b.credentialId, name: 'Postfach' } }, parameters: { authentication: 'coreImapAccount', resource: 'email', operation: 'getEmailsList', mailboxPath: { __rl: true, mode: 'path', value: '={{ $json.folder }}' },
+    emailDateRange: t.range, emailFlags: {}, emailSearchFilters: t.filters, limit: c.maxMails, includeParts: [] } },
+  // Nur der genaue Treffer verlässt den Aufruf, nie fremde E-Mails. Ohne Verbindung reicht n8n die Ordner unverändert durch (`folder`).
+  { id: 'match', name: 'Match', type: 'n8n-nodes-base.code', typeVersion: 2, position: [660, 0], parameters: { mode: 'runOnceForAllItems', jsCode: 'const id = ' + JSON.stringify(c.mailId) + ', all = $input.all().map(x => x.json), hit = all.find(m => Number(m.uid) > 0 && String(m.envelope?.messageId ?? \'\').replace(/[<>\\s]/g, \'\') === id);\nreturn [{ json: hit ? { uid: Number(hit.uid), folder: hit.mailboxPath } : { failed: all.length > 0 && all.every(m => m.error || m.folder) } }];' } }],
+  connections: { Start: { main: [[{ node: 'Folders', type: 'main', index: 0 }]] }, Folders: { main: [[{ node: 'List', type: 'main', index: 0 }]] }, List: { main: [[{ node: 'Match', type: 'main', index: 0 }]] } }, settings: { executionOrder: 'v1', saveDataSuccessExecution: 'none', saveDataErrorExecution: 'none' } });
+const list = boxes.flatMap(b => tries.map(t => ({ write: true, address: b.address, credentialId: b.credentialId, workflow: search(b, t) })));
+return (list.length ? list : [{ write: false }]).map(json => ({ json }));
