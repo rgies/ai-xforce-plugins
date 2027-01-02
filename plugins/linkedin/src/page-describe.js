@@ -34,8 +34,8 @@ const level = { reader: 1, editor: 2, manager: 3 }[b.viewer?.level] ?? 0, edit =
 const live = posts.filter(p => p.status === 'published').sort((a, c) => String(c.publishedAt).localeCompare(String(a.publishedAt))), queue = posts.filter(p => p.status !== 'published');
 const RANK = { unclear: 0, failed: 1, publishing: 2, scheduled: 3, draft: 4 }, STATE = { unclear: ['Unklar', 'error'], failed: ['Fehlgeschlagen', 'error'], publishing: ['Wird veröffentlicht', 'neutral'], scheduled: ['Geplant', 'ok'], draft: ['Entwurf', 'warn'], published: ['Online', 'ok'] };
 const counts = { queue: queue.length, contacts: openOf(rows('Read People')).length }, FORMAT = p => ({ image: 'Bild', document: 'Karussell' }[p.media] ?? 'Text'), head = p => cut(line(p.text, 400) || 'Beitrag ohne Text', 110);
-// Einordnung am eigenen Üblichen: Median der Aufrufe je Ziel, erst ab fünf Beiträgen, die mindestens sieben Tage online sind.
-const median = {}; for (const t of ['person', 'organization']) { const l = live.filter(p => p.target === t && has(p.impressions) && Date.now() - Date.parse(p.publishedAt) > 7 * 86400000).slice(0, 30).map(p => p.impressions).sort((a, c) => a - c); if (l.length >= 5) median[t] = l.length % 2 ? l[(l.length - 1) / 2] : (l[l.length / 2 - 1] + l[l.length / 2]) / 2; }
+// Einordnung am eigenen Üblichen, siehe usual() in core.js.
+const median = { person: usual(live, 'person'), organization: usual(live, 'organization') };
 const versus = p => has(p.impressions) && median[p.target] > 0 ? p.impressions / median[p.target] : null, times = f => f.toLocaleString('de-DE', { maximumFractionDigits: 1 }) + '×\u00a0üblich';
 const targets = [authorOf(s, 'person') && { value: 'person', label: 'Profil: ' + s.personName }, org && { value: 'organization', label: 'Unternehmensseite: ' + org.name }].filter(Boolean);
 const targetField = { name: 'target', label: 'Wo erscheint er?', type: 'select', required: true, default: targets[0]?.value, options: targets };

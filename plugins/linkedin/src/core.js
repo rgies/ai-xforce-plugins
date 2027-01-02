@@ -33,6 +33,9 @@ const has = v => typeof v === 'number' && Number.isFinite(v);
 const interactions = m => ['reactions', 'comments', 'reshares', 'saves'].reduce((s, k) => s + (has(m[k]) ? m[k] : 0), 0);
 /** Interaktionen je Aufruf in Prozent (eine Nachkommastelle) oder null. */
 const rate = m => has(m.impressions) && m.impressions > 0 ? Math.round(interactions(m) / m.impressions * 1000) / 10 : null;
+/** Das eigene Übliche: Median der Aufrufe der letzten 30 Beiträge eines Ziels, die mindestens sieben Tage online sind; null unter fünf. Beiträge neueste zuerst. */
+const mature = (posts, target) => posts.filter(p => p.status === 'published' && p.target === target && has(p.impressions) && Date.now() - Date.parse(p.publishedAt) > 7 * 86400000);
+const usual = (posts, target) => { const l = mature(posts, target).slice(0, 30).map(p => p.impressions).sort((a, c) => a - c); return l.length < 5 ? null : l.length % 2 ? l[(l.length - 1) / 2] : (l[l.length / 2 - 1] + l[l.length / 2]) / 2; };
 // Ein Lauf, der mitten im Senden abbricht, lässt „wird veröffentlicht“ stehen; ab 10 Minuten gilt der Ausgang als unklar.
 const stateOf = p => p.status === 'publishing' && !(Date.now() - Date.parse(p.attemptAt ?? '') < 600000) ? 'unclear' : p.status;
 /** Verständliche Ursache zu einer Antwort von LinkedIn. */
