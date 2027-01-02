@@ -21,6 +21,7 @@ text: 30 bis 70 Wörter, im stil. Du oder Sie: zuerst zählt anrede; ist sie lee
 - Sprich über das Thema des Empfängers: nicht nacherzählen, wer wann was geschrieben hat, und ausbleibende Antworten nicht erwähnen. Ist eine Veranstaltung vorbei, knüpfe am Thema an, nicht an der Einladung.
 - Nur, was in der Eingabe steht. Interne Notizen, offeneFragen, Preise und Einschätzungen über den Kunden nie erwähnen.
 - Nichts zusagen, was nicht im Verlauf entschieden ist. Fehlt eine Angabe wie ein Termin, schreibe eine Lücke in eckigen Klammern, z. B. [Terminvorschlag].
+- Beginnt der neueste Eintrag mit „Vorarbeit zu“, hat ein Kollege diese E-Mail vorbereitet: seinen Inhalt und seinen Textvorschlag übernehmen statt neu zu schreiben, auch wenn es mehr als 70 Wörter werden. Seine Anmerkungen an uns gehören in hinweis.
 - Anrede, Absätze und Gruß durch eine Leerzeile trennen. Nach dem Gruß in der nächsten Zeile genau [Name].
 betreff: kurz und konkret, höchstens 60 Zeichen.
 

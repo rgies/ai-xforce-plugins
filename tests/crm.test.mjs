@@ -406,6 +406,20 @@ test("Abgeben: Vorlage ohne Adressen, verknüpfen, Ergebnis zurück in die Akte"
   assert.deepEqual([d.t.Deals[0].task, d.t.Deals[0].nextStep, d.t.Deals[0].dueDate], ["", "", ""]); assert.match(today().items[0].text, /Ergebnis: # Angebot/);
 });
 
+test("Abgeben mit E-Mail-Entwurf: Entwurf geht mit; nach dem Ergebnis ist die E-Mail noch zu verschicken", () => {
+  const seed = draft(TODAY_SEED({ dueDate: TODAY }, [{ kind: "E-Mail", text: "Erika fragt nach Terminen.", date: "2026-12-18" }]), () => ({ ...LETTER, hinweis: "Termin klären." })).after, d = db(seed), items = () => section(d.page("editor", { action: "describe", page: "today" }), "today").items;
+  const act = (action, rowId, values) => d.page("editor", { action, page: "today", rowId, values }), h = items()[0].handover; assert.ok(items()[0].mail, "E-Mail senden bleibt"); assert.equal(h.note, undefined, "ohne Formular kein Notizfeld");
+  assert.match(h.description, /E-Mail an den Kunden[\s\S]*verschicken werde ich sie selbst[\s\S]*Betreff „Workshop“[\s\S]*passt dir ein Termin im Januar\?[\s\S]*Liebe Grüße\nErik\nNoch offen: Termin klären\.[\s\S]*Verlauf/); assert.match(h.outcome, /fertige Text der E-Mail/); assert.doesNotMatch(h.description, /@example/);
+  const task = { task: "12", title: "Erika antworten", assignee: "Bernd", kind: "agent", status: "open", result: "" }; act("today-give", "1", task); assert.equal(JSON.parse(d.t.Deals[0].task).mail, true);
+  assert.equal(act("today-result", "task-1", { ...task, status: "done", result: "Hallo Erika,\npasst dir der 12. Januar?" }).message, "Ergebnis von Bernd ist da. Die E-Mail verschickst du selbst.");
+  const e = d.t.Entries.at(-1); assert.deepEqual([e.text, e.author], ["Vorarbeit zu: Bei Erika nachfragen\nErgebnis: Hallo Erika,\npasst dir der 12. Januar?", "Bernd"]); assert.deepEqual([d.t.Deals[0].nextStep, d.t.Deals[0].dueDate, d.t.Deals[0].task], ["Bei Erika nachfragen", TODAY, ""], "nicht erledigt");
+  // Der neue Entwurf übernimmt das Ergebnis; es gilt nicht als Neuigkeit vom Kunden.
+  e.createdAt = AT(TODAY, "08:00"); const long = structuredClone(d.t); long.Entries.at(-1).text = "Vorarbeit zu: x\nErgebnis: " + "wort ".repeat(300) + "ENDE";
+  assert.match(draft(long, () => LETTER).calls[0].request.input, /ENDE/, "ganz, nicht nach 400 Zeichen gekürzt");
+  const r = draft(d.t, (x) => { assert.match(x.verlauf[0].text, /^Vorarbeit zu: .*12\. Januar/); return { ...LETTER, text: "Hallo Erika,\n\npasst dir der 12. Januar?\n\nLiebe Grüße\n[Name]" }; }, { step: () => assert.fail("kein neuer Schritt") }); assert.equal(r.calls.length, 1);
+  const i = due(r.after).items[0]; assert.match(i.mail.body, /12\. Januar/); assert.match(i.text, /^Zu tun: Bei Erika nachfragen\nBernd hat die E-Mail vorbereitet, das ganze Ergebnis steht in der Akte\.$/); assert.ok(i.handover);
+});
+
 test("Abgeben: Neues vom Kunden geht vor, zurückholen, abbrechen, beendeter Vorgang", () => {
   const act = (action, deal = {}, values = {}, entries = []) => { const d = db(TODAY_SEED({ task: GIVEN(), stepAt: AT("2027-01-03"), ...deal }, entries)), r = d.page("editor", { action, page: "today", rowId: "task-1", values }); return { d, r, row: d.t.Deals[0], last: d.t.Entries.at(-1), items: section(d.page("editor", { action: "describe", page: "today" }), "today").items }; };
   assert.deepEqual(due(TODAY_SEED({ task: GIVEN(), dueDate: TODAY })).items.map((i) => i.id), ["task-1"], "auch fällig bleibt es abgegeben");
