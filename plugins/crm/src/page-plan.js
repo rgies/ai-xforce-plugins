@@ -30,7 +30,9 @@ const plan = () => {
     const e = b.action === 'deal-mail' ? originOf(state, deal(b.rowId)) : state.entries.find(x => String(x.id) === String(b.rowId)), ref = mailRef(e);
     if (!ref) no(404, 'Zu diesem Eintrag ist keine E-Mail hinterlegt.'); if (!rows('Read Mailboxes').length) no(409, 'Es ist kein Postfach verbunden.');
     const mail = String(state.contactById.get(Number(state.dealById.get(Number(e.dealId))?.contactId))?.email ?? '').toLowerCase(), domain = domainOf(mail);
-    return { route: 'mail', call: { ...ref, partner: domain && !FREE.has(domain) ? '@' + domain : mail } };
+    // Der Tag eines Eintrags muss nicht der seiner E-Mail sein. Oft nennt ihn ein anderer Eintrag zu derselben E-Mail.
+    const days = [...new Set([ref.day, ...state.entries.map(mailRef).filter(r => r?.mailId === ref.mailId).map(r => r.day)])].filter(Boolean).slice(0, 5);
+    return { route: 'mail', call: { mailId: ref.mailId, days, partner: domain && !FREE.has(domain) ? '@' + domain : mail } };
   }
   // Heute dran: Jeder Knopf legt fest, wann der Vorgang wieder vorgelegt wird.
   if (/^today-/.test(b.action)) {

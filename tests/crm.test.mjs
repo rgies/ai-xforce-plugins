@@ -476,8 +476,9 @@ test("Original-E-Mail: Knopf nur mit Beleg und Postfach; geholt wird nur, was am
   const item = section(d.page("reader", { action: "describe", page: "today" }), "today").items.find((x) => x.id === "1"); assert.deepEqual(item.view, { label: "E-Mail anzeigen", action: "deal-mail" });
   // Der Plan steht im Aufruf des Workflows; hier läuft nur die Planung.
   const call = (body, seed = { ...SEED, Entries, Mailboxes }) => { const $ = (n) => ({ first: () => ({ json: { body: { page: "deals", viewer: { name: "Rita", level: "reader" }, ...body } } }), all: () => items(seed[n.replace("Read ", "")] ?? []) }); return new Function("$", "$now", wf("Page").nodes.find((n) => n.name === "Plan Request").parameters.jsCode)($, $now)[0].json; };
-  assert.deepEqual(call({ action: "deal-mail", rowId: "1" }), { route: "mail", call: { mailId: "m1@x", day: "2026-12-19", partner: "@example.org" } }, "die E-Mail des Kunden, nicht die eigene neuere");
-  assert.deepEqual(call({ action: "mail-view", rowId: "8", values: { mailId: "fremd@x" } }).call, { mailId: "m8@x", day: "2026-11-27", partner: "@example.org" });
+  assert.deepEqual(call({ action: "deal-mail", rowId: "1" }), { route: "mail", call: { mailId: "m1@x", days: ["2026-12-19"], partner: "@example.org" } }, "die E-Mail des Kunden, nicht die eigene neuere");
+  assert.deepEqual(call({ action: "mail-view", rowId: "8", values: { mailId: "fremd@x" } }).call, { mailId: "m8@x", days: ["2026-11-27"], partner: "@example.org" });
+  assert.deepEqual(call({ action: "mail-view", rowId: "8" }, { ...SEED, Mailboxes, Entries: [...Entries, entry(9, { mailId: "m8@x", source: "", date: "2026-08-26" })] }).call.days, ["2026-11-27", "2026-08-26"], "ein anderer Eintrag zu derselben E-Mail kennt den richtigen Tag");
   assert.equal(call({ action: "mail-view", rowId: "1" }, { ...SEED, Entries, Mailboxes, Contacts: [{ ...SEED.Contacts[0], email: "erika@gmail.com" }] }).call.partner, "erika@gmail.com", "Freemail: nur diese Adresse");
   assert.deepEqual([["mail-view", "3"], ["mail-view", "5"], ["mail-view", "99"], ["deal-mail", "99"]].map(([action, rowId]) => call({ action, rowId }).status), [404, 404, 404, 404]);
   assert.equal(call({ action: "mail-view", rowId: "1", viewer: {} }).status, 403); assert.equal(call({ action: "mail-view", rowId: "1" }, { ...SEED, Entries }).status, 409);
